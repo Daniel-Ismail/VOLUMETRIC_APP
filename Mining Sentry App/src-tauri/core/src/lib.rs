@@ -1,5 +1,6 @@
 //! Measurement core of Mining Sentry.
 
+pub mod parser;
 pub mod units;
 
 /// Version of the core crate.
