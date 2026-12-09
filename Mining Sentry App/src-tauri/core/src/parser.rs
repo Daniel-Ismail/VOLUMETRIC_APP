@@ -49,11 +49,23 @@ const MAX_PARTIAL: usize = 4096;
 /// One complete frame of a sensor.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
+    /// The sensor number as the board sends it, from 1 (S1); 0 is possible on a
+    /// garbled header. The rest of the core numbers sensors from 0: see
+    /// [`Frame::index`].
     pub sensor: u8,
     /// Rows and columns of the frame (4 or 8).
     pub res: u8,
     /// Distances in mm, row-major, `res * res` long.
     pub values: Vec<f32>,
+}
+
+impl Frame {
+    /// The sensor's index from 0, as the filter and the tare use it, when the
+    /// board's number is one of 1..=`n`; `None` otherwise.
+    pub fn index(&self, n: usize) -> Option<usize> {
+        let s = usize::from(self.sensor);
+        (1..=n).contains(&s).then(|| s - 1)
+    }
 }
 
 /// Console mode of the board, as announced by its banners.
@@ -104,6 +116,12 @@ pub struct FrameParser {
     pub bad_frames: u32,
     open: Option<OpenFrame>,
     partial: Vec<u8>,
+}
+
+impl Default for FrameParser {
+    fn default() -> Self {
+        FrameParser::new()
+    }
 }
 
 /// Whitespace as the viewer's `str.strip` and `str.split` see it.

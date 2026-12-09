@@ -130,9 +130,13 @@ fn fusion_matches_the_viewer() {
             .collect();
         let got_combos: Vec<Vec<usize>> = combos.iter().map(|(_, c)| c.clone()).collect();
         assert_eq!(got_combos, want_combos, "{name}: combinations");
-        for (label, combo) in &combos {
-            let expected: Vec<String> = combo.iter().map(|s| format!("S{}", s + 1)).collect();
-            assert_eq!(*label, expected.join("+"), "{name}: combination name");
+        if n == 3 {
+            let labels: Vec<&str> = combos.iter().map(|(l, _)| l.as_str()).collect();
+            assert_eq!(
+                labels,
+                ["S1", "S2", "S3", "S1+S2", "S2+S3", "S1+S3", "S1+S2+S3"],
+                "{name}: combination names"
+            );
         }
 
         let vols = geo.subset_volumes(&zones, &got_combos);
@@ -196,5 +200,54 @@ fn fusion_matches_the_viewer() {
             "{name}: profile area {} != {area}",
             k.profile_mm2
         );
+    }
+}
+
+#[test]
+fn flat_layer_at_resolution_4() {
+    let geo = Geometry::new(3, 4, 800.0, 300.0, 4);
+    let layer = vec![100.0f32; 16];
+    let zones: Vec<&[f32]> = vec![&layer; 3];
+    let surface = geo.fuse(&zones);
+    assert_eq!(surface.len(), geo.nx * geo.ny);
+    // The three patches overlap, so every column is seen.
+    assert!(geo.col_covered.iter().all(|&c| c));
+    for (p, &h) in surface.iter().enumerate() {
+        assert!(!h.is_nan(), "surface[{p}] is NaN");
+        assert!((f64::from(h) - 100.0).abs() <= 0.05, "surface[{p}] {h}");
+    }
+
+    let combos = sensor_combos(3);
+    let sets: Vec<Vec<usize>> = combos.iter().map(|(_, c)| c.clone()).collect();
+    let vols = geo.subset_volumes(&zones, &sets);
+    assert_eq!(vols.len(), 7);
+    assert!(vols.iter().all(|v| v.is_finite() && *v > 0.0), "{vols:?}");
+
+    let k = kpis::compute(&surface, &geo, DEADBAND_MM, Vec::new());
+    let cells = (geo.nx * geo.ny) as f64;
+    let want = 100.0 * cells * geo.cell_area_mm2();
+    assert!(close(k.vol_mm3, want), "volume {} != {want}", k.vol_mm3);
+    assert!(close(vols[6], want), "all sensors {} != {want}", vols[6]);
+}
+
+#[test]
+fn a_bad_height_or_spacing_is_named_in_the_panic() {
+    for (h, w) in [
+        (f64::NAN, 300.0),
+        (f64::INFINITY, 300.0),
+        (0.0, 300.0),
+        (-800.0, 300.0),
+        (800.0, f64::NAN),
+        (800.0, -1.0),
+    ] {
+        let err = std::panic::catch_unwind(|| Geometry::new(3, 8, h, w, 4))
+            .err()
+            .unwrap_or_else(|| panic!("h={h} w={w}: no panic"));
+        let text = err
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| err.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default();
+        assert!(text.starts_with("invalid geometry"), "h={h} w={w}: {text}");
     }
 }

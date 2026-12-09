@@ -1,6 +1,8 @@
 mod common;
 
-use mining_sentry_core::filter::{FillMode, FilterSettings, ZoneFilter, orient, unorient};
+use mining_sentry_core::filter::{
+    DEADBAND_MM, FillMode, FilterSettings, ZoneFilter, apply_deadband, orient, unorient,
+};
 use serde_json::Value;
 
 use common::{load, num};
@@ -215,4 +217,114 @@ fn bad_frames_do_not_panic() {
     );
     assert_eq!(FillMode::parse("AVG"), Some(FillMode::Avg));
     assert_eq!(FillMode::Zero.name(), "ZERO");
+}
+
+/// Two sensors at res 8 with some zones always too high: S1 has `n1`, S2 has `n2`.
+fn two_sensor_frames(n1: usize, n2: usize) -> (Vec<f32>, Vec<f32>) {
+    let mut a = vec![100.0f32; 64];
+    let mut b = vec![100.0f32; 64];
+    for z in 0..n1 {
+        a[z * 3] = f32::INFINITY;
+    }
+    for z in 0..n2 {
+        b[z * 4 + 1] = f32::INFINITY;
+    }
+    (a, b)
+}
+
+const TWO_SENSOR_SETTINGS: FilterSettings = FilterSettings {
+    on: true,
+    max_height_mm: 680.0,
+    spike_mm: 120.0,
+    confirm: 3,
+    fill: FillMode::Avg,
+    around: 1,
+};
+
+#[test]
+fn several_sensors_and_a_silent_one() {
+    let s = TWO_SENSOR_SETTINGS;
+
+    // Both sending, neither window dirty.
+    let (a, b) = two_sensor_frames(2, 3);
+    let mut filter = ZoneFilter::new(2, 8);
+    let mut t = 0.0;
+    while t <= 12.0 {
+        filter.apply(0, &a, t, &s);
+        filter.apply(1, &b, t + 0.1, &s);
+        t += 0.5;
+    }
+    assert_eq!(
+        filter.blocked_text(&NAMES).as_deref(),
+        Some("blocked zones S1 2  S2 3  ·  clean the windows")
+    );
+
+    // Both sending, a quarter of S2's zones blocked.
+    let (a, b) = two_sensor_frames(2, 16);
+    let mut filter = ZoneFilter::new(2, 8);
+    let mut t = 0.0;
+    let mut last = None;
+    while t <= 12.0 {
+        filter.apply(0, &a, t, &s);
+        last = Some(filter.apply(1, &b, t + 0.1, &s));
+        t += 0.5;
+    }
+    assert!(last.unwrap().dirty);
+    assert_eq!(
+        filter.blocked_text(&NAMES).as_deref(),
+        Some("WINDOW DIRTY S2  ·  blocked zones S1 2  S2 16")
+    );
+    assert_eq!(filter.blocked_zones().len(), 18);
+
+    // S2 stops sending after t = 12.1 s: its zones stay listed for less than
+    // STALE_S, then drop out, and the window is no longer reported dirty.
+    let out = filter.apply(0, &a, 13.5, &s);
+    assert!(out.dirty);
+    assert_eq!(filter.blocked_zones().len(), 18);
+    let out = filter.apply(0, &a, 13.6, &s);
+    assert!(!out.dirty);
+    let zones = filter.blocked_zones();
+    assert_eq!(zones.len(), 2);
+    assert!(zones.iter().all(|z| z.sensor == 0));
+    assert_eq!(
+        filter.blocked_text(&NAMES).as_deref(),
+        Some("S1 2 zones blocked 14 s  ·  clean the window")
+    );
+
+    // S2 sends again: its zones are back at once, still blocked since t = 0.1 s.
+    let out = filter.apply(1, &b, 14.0, &s);
+    assert!(out.dirty);
+    assert_eq!(filter.blocked_zones().len(), 18);
+}
+
+#[test]
+fn deadband_zeroes_low_zones_and_keeps_nan() {
+    let mut h = [f32::NAN, 14.9, 15.0, 100.0, -3.0, 0.0];
+    apply_deadband(&mut h, DEADBAND_MM as f32);
+    assert!(h[0].is_nan());
+    assert_eq!(&h[1..], &[0.0, 15.0, 100.0, 0.0, 0.0]);
+}
+
+#[test]
+fn the_refresh_drops_a_silent_sensor_without_other_frames() {
+    let s = TWO_SENSOR_SETTINGS;
+    let (a, _) = two_sensor_frames(16, 0);
+    let mut filter = ZoneFilter::new(2, 8);
+    let mut t = 0.0;
+    while t <= 11.0 {
+        filter.apply(0, &a, t, &s);
+        t += 0.5;
+    }
+    assert!(filter.dirty());
+    assert_eq!(
+        filter.blocked_text(&NAMES).as_deref(),
+        Some("S1 WINDOW DIRTY  ·  16 zones blocked 11 s")
+    );
+    // The last frame came at 11 s; the once-a-second refresh clears it at 12.5 s.
+    filter.update_blocked(12.4);
+    assert!(filter.dirty());
+    filter.update_blocked(12.5);
+    assert!(!filter.dirty());
+    assert!(filter.blocked_zones().is_empty());
+    assert_eq!(filter.blocked_text(&NAMES), None);
 }

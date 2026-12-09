@@ -1,6 +1,8 @@
 mod common;
 
-use mining_sentry_core::filter::{DEADBAND_MM, FillMode, FilterSettings, ZoneFilter};
+use mining_sentry_core::filter::{
+    DEADBAND_MM, FillMode, FilterSettings, ZoneFilter, apply_deadband,
+};
 use mining_sentry_core::tare::{Tare, TareTest, TestMode};
 use serde_json::{Value, json};
 
@@ -160,11 +162,7 @@ fn tare_matches_the_viewer() {
                 let raw = tare.heights(sensor, &distances, belt);
                 let mut filter = ZoneFilter::new(n, res);
                 let mut heights = filter.apply(sensor, &raw, 0.0, &settings).heights;
-                for h in heights.iter_mut() {
-                    if (*h as f64) < DEADBAND_MM {
-                        *h = 0.0;
-                    }
-                }
+                apply_deadband(&mut heights, DEADBAND_MM as f32);
                 let want_h = grid(&want["heights"]);
                 assert_eq!(heights.len(), want_h.len(), "{name}");
                 for (z, (&g, &w)) in heights.iter().zip(&want_h).enumerate() {

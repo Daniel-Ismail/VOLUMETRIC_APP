@@ -12,7 +12,7 @@ publish = false
 
 [lib]
 name = "mining_sentry_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [[bin]]
 name = "MiningSentry"

@@ -89,11 +89,20 @@ impl Geometry {
     ///
     /// # Panics
     ///
-    /// If `n` or `mesh` is 0 or `res` is less than 2.
+    /// If `n` or `mesh` is 0, `res` is less than 2, `h_mm` is not a positive number or
+    /// `spacing_mm` is not a number of 0 or more (NaN and infinity included). A belt
+    /// height kept within 50..=10000 mm and a spacing within 0..=10000 mm, the limits of
+    /// the settings, never panic.
     pub fn new(n: usize, res: usize, h_mm: f64, spacing_mm: f64, mesh: usize) -> Geometry {
         assert!(
-            n >= 1 && res >= 2 && mesh >= 1,
-            "invalid geometry: n={n} res={res} mesh={mesh}"
+            n >= 1
+                && res >= 2
+                && mesh >= 1
+                && h_mm.is_finite()
+                && h_mm > 0.0
+                && spacing_mm.is_finite()
+                && spacing_mm >= 0.0,
+            "invalid geometry: n={n} res={res} mesh={mesh} height={h_mm} mm spacing={spacing_mm} mm"
         );
         let half = h_mm * (FOV_DEG / 2.0).to_radians().tan();
         let zone = 2.0 * half / res as f64;
@@ -204,6 +213,10 @@ impl Geometry {
     ///
     /// `heights` holds the zones of each sensor, row-major. Anything else (a wrong number of
     /// sensors or zones) is a programming error and gives a map of NaN.
+    ///
+    /// A NaN zone height stays local: it makes NaN only the mesh points whose weights use
+    /// that zone (the original's dense product would spread it further; zone heights from
+    /// [`crate::tare::Tare::heights`] are never NaN, so in practice this does not happen).
     pub fn fuse(&self, heights: &[&[f32]]) -> Vec<f32> {
         let mut out = vec![f32::NAN; self.nx * self.ny];
         if !self.fits(heights) {

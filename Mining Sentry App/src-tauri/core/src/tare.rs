@@ -50,9 +50,12 @@ struct Snapshot {
 /// their notes, not the undo history.
 #[derive(Debug, Clone)]
 pub struct Tare {
-    /// The active resolution: frames of `res` x `res` zones use `zones`.
+    /// The active resolution: frames of `res` x `res` zones use `zones`. Switch
+    /// resolutions with [`Tare::for_resolution`] rather than writing this field:
+    /// writing it relabels the matrices, and [`Tare::to_json`] would then drop them.
     pub res: usize,
-    /// Per sensor, the active resolution's matrix, row-major, in mm.
+    /// Per sensor (from 0, sensor 0 is S1), the active resolution's matrix,
+    /// row-major, in mm.
     pub zones: Vec<Option<Vec<f32>>>,
     /// The matrices of the other resolutions.
     others: BTreeMap<usize, Matrices>,
@@ -128,7 +131,8 @@ impl Tare {
         self.undo.push(snap);
     }
 
-    /// Zone heights (mm) of one frame of `sensor`, before the outlier filter:
+    /// Zone heights (mm) of one frame of `sensor` (from 0; see
+    /// [`crate::parser::Frame::index`]), before the outlier filter:
     /// the empty-belt distance minus the distance read, 0 where the reading is not
     /// above 0, and kept within 0 and the belt height.
     ///
@@ -379,7 +383,7 @@ impl TareTest {
         }
     }
 
-    /// Adds one frame of `sensor`. Frames of any square size are kept per
+    /// Adds one frame of `sensor` (from 0). Frames of any square size are kept per
     /// resolution; an empty frame, one that is not square and a sensor out of
     /// range are skipped. Readings not above 0, NaN and infinite ones are invalid.
     /// `now` is not needed: every frame fed belongs to the test.

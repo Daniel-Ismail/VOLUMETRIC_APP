@@ -15,11 +15,19 @@
 //! With the filter on, a removed zone is filled as [`FillMode`] says. A zone that
 //! has been removed for [`BLOCKED_S`] or longer without a break is reported as
 //! blocked, and a quarter of one sensor's zones blocked means a dirty window.
+//! Only sensors that are still sending count: a sensor without a frame for
+//! [`STALE_S`] shows nothing blocked.
+//!
+//! Sensors are numbered from 0 here (sensor 0 is named S1), unlike
+//! [`crate::parser::Frame::sensor`], which is the board's number from 1.
 
 use std::collections::VecDeque;
 
 /// Heights at or below this (mm) are empty belt; they are never lone spikes.
 pub const DEADBAND_MM: f64 = 15.0;
+/// A sensor without a frame for this long (s) is not sending: its blocked zones
+/// are no longer reported.
+pub const STALE_S: f64 = 1.5;
 /// HOLD keeps a removed zone's last good reading at most this long (s).
 pub const HOLD_S: f64 = 1.0;
 /// A zone removed this long without a break (s) is blocked.
@@ -28,6 +36,16 @@ pub const BLOCKED_S: f64 = 10.0;
 pub const DIRTY_FRAC: f64 = 0.25;
 /// Largest fill square: this many zones each side.
 pub const FILL_AROUND_MAX: u32 = 7;
+
+/// Sets the zone heights below `deadband_mm` to 0 (empty belt); NaN stays NaN.
+///
+/// The last step of a frame's heights: after [`ZoneFilter::apply`], before
+/// [`crate::geometry::Geometry::fuse`].
+pub fn apply_deadband(heights: &mut [f32], deadband_mm: f32) {
+    for h in heights.iter_mut().filter(|h| **h < deadband_mm) {
+        *h = 0.0;
+    }
+}
 
 /// The zone matrix as the board sends it (row-major, `res` x `res`) in the order
 /// the view uses: rows and columns swapped first, then the columns mirrored
@@ -127,8 +145,9 @@ pub struct FilterStats {
     /// Lone spikes that reached CONFIRM frames in a row with this frame (counted
     /// only when CONFIRM is above 1).
     pub confirmed: u32,
-    /// The largest height (mm) above the highest neighbour among this frame's lone
-    /// spikes, 0 when there is none. For display only; no reference covers it.
+    /// The largest height (mm) above the highest neighbour over all lone zones of
+    /// this frame, confirmed ones included; 0 when there is none. For display
+    /// only; no reference covers it.
     pub excess_mm: f32,
 }
 
@@ -149,6 +168,7 @@ pub struct FilterOutput {
 /// A zone removed for [`BLOCKED_S`] or longer without a break.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BlockedZone {
+    /// The sensor, from 0 (sensor 0 is S1).
     pub sensor: usize,
     pub row: usize,
     pub col: usize,
@@ -312,8 +332,9 @@ pub struct ZoneFilter {
     bad_since: Vec<f64>,
     /// Per zone: the last reading that was not removed.
     last_good: Vec<f32>,
-    /// Per sensor: a frame has arrived since the last reset.
-    seen: Vec<bool>,
+    /// Per sensor: when its last frame arrived, NaN before the first one since
+    /// the last reset.
+    last_rx: Vec<f64>,
     /// Per sensor: its blocked zones, row-major.
     blocked: Vec<Vec<BlockedZone>>,
     stats: SpikeStats,
@@ -328,7 +349,7 @@ impl ZoneFilter {
             spike_run: Vec::new(),
             bad_since: Vec::new(),
             last_good: Vec::new(),
-            seen: Vec::new(),
+            last_rx: Vec::new(),
             blocked: Vec::new(),
             stats: SpikeStats::new(n, res),
         };
@@ -343,7 +364,7 @@ impl ZoneFilter {
         self.spike_run = vec![0; total];
         self.bad_since = vec![f64::NAN; total];
         self.last_good = vec![f32::NAN; total];
-        self.seen = vec![false; self.n];
+        self.last_rx = vec![f64::NAN; self.n];
         self.blocked = vec![Vec::new(); self.n];
         self.stats.reset(res);
     }
@@ -354,8 +375,8 @@ impl ZoneFilter {
     }
 
     /// Filters one frame of zone heights (mm, row-major in view order) of `sensor`
-    /// that arrived at `now` (seconds, any steady clock), then updates the blocked
-    /// zones of every sensor that has sent a frame.
+    /// (from 0) that arrived at `now` (seconds, any steady clock), then updates the
+    /// blocked zones of every sensor as [`ZoneFilter::update_blocked`] does.
     pub fn apply(
         &mut self,
         sensor: usize,
@@ -365,6 +386,10 @@ impl ZoneFilter {
     ) -> FilterOutput {
         let r = self.res;
         let rr = r * r;
+        if let Some(t) = self.last_rx.get_mut(sensor) {
+            // Any frame shows the sensor is still sending, also one of the wrong size.
+            *t = now;
+        }
         if sensor >= self.n || heights.len() != rr || rr == 0 {
             return FilterOutput {
                 heights: heights.to_vec(),
@@ -399,8 +424,11 @@ impl ZoneFilter {
                 }
                 let z = i * r + j;
                 excess[z] = work[z] - top;
-                // A NaN excess (no valid neighbour) counts as lone.
-                lone[z] = work[z] > DEADBAND_MM && (excess[z].is_nan() || excess[z] > s.spike_mm);
+                // Not at or below SPIKE, as in the original: a NaN excess (no valid
+                // neighbour) counts as lone, and so does every zone above the
+                // deadband when SPIKE itself is NaN.
+                lone[z] = work[z] > DEADBAND_MM
+                    && (excess[z] > s.spike_mm || excess[z].is_nan() || s.spike_mm.is_nan());
             }
         }
 
@@ -458,9 +486,7 @@ impl ZoneFilter {
             }
         }
 
-        self.seen[sensor] = true;
-        let stale: Vec<bool> = self.seen.iter().map(|&seen| !seen).collect();
-        self.update_blocked(now, &stale);
+        self.update_blocked(now);
 
         let mut blocked = vec![false; rr];
         for z in &self.blocked[sensor] {
@@ -481,14 +507,18 @@ impl ZoneFilter {
         }
     }
 
-    /// Re-evaluates the blocked zones at `now`. Sensors flagged in `stale` (no
-    /// recent frames), or beyond its end, are skipped and show nothing blocked.
-    pub fn update_blocked(&mut self, now: f64, stale: &[bool]) {
+    /// Re-evaluates the blocked zones of every sensor at `now`; call it about once
+    /// a second, so that the blocked zones of a sensor that stopped sending drop
+    /// out even when no other frame arrives. A sensor without a frame for
+    /// [`STALE_S`] or longer, or none since the last reset, shows nothing blocked.
+    pub fn update_blocked(&mut self, now: f64) {
         let r = self.res;
         let rr = r * r;
         for s in 0..self.n {
             let mut zones = Vec::new();
-            if !stale.get(s).copied().unwrap_or(true) {
+            // A sensor never seen (NaN) and a NaN clock are not fresh.
+            let fresh = now - self.last_rx[s] < STALE_S;
+            if fresh {
                 for (z, &t) in self.bad_since[s * rr..(s + 1) * rr].iter().enumerate() {
                     let age = now - t;
                     if age >= BLOCKED_S {
@@ -510,8 +540,9 @@ impl ZoneFilter {
         self.blocked.iter().flatten().copied().collect()
     }
 
-    /// Some sensor has at least [`DIRTY_FRAC`] of its zones blocked.
-    fn dirty(&self) -> bool {
+    /// Some sensor has at least [`DIRTY_FRAC`] of its zones blocked (as
+    /// [`FilterOutput::dirty`], also after [`ZoneFilter::update_blocked`]).
+    pub fn dirty(&self) -> bool {
         let rr = (self.res * self.res) as f64;
         self.blocked
             .iter()

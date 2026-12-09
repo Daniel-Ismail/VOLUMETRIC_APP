@@ -80,3 +80,17 @@ fn garbage_never_panics() {
     for _ in 0..8 { p.feed_bytes(b"800 800 800 800 800 800 800 800\n", &mut out, &mut raw); }
     assert!(matches!(out.last(), Some(Event::Frame(f)) if f.sensor == 1 && f.res == 8));
 }
+
+#[test]
+fn frame_index_counts_from_0() {
+    let frame = |sensor| Frame {
+        sensor,
+        res: 4,
+        values: vec![0.0; 16],
+    };
+    assert_eq!(frame(1).index(3), Some(0));
+    assert_eq!(frame(3).index(3), Some(2));
+    assert_eq!(frame(0).index(3), None);
+    assert_eq!(frame(4).index(3), None);
+    assert_eq!(FrameParser::default().bad_frames, 0);
+}
