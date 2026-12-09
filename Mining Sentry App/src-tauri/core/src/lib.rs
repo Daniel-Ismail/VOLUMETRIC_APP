@@ -4,6 +4,7 @@ pub mod filter;
 pub mod geometry;
 pub mod kpis;
 pub mod parser;
+pub mod tare;
 pub mod units;
 
 /// Version of the core crate.
