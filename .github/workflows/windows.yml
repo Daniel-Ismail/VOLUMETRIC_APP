@@ -1,0 +1,58 @@
+name: Windows build
+
+on:
+  push:
+    branches:
+      - desktop-app
+    tags:
+      - "app-v*"
+  workflow_dispatch:
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Mining Sentry App
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Mining Sentry App/package-lock.json
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Mining Sentry App/src-tauri
+
+      - name: Install npm packages
+        run: npm ci
+
+      - name: Interface tests
+        run: npm test -- --run
+
+      - name: Rust tests
+        working-directory: Mining Sentry App/src-tauri
+        run: cargo test
+
+      - name: Build exe
+        run: npm run tauri build -- --no-bundle
+
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiningSentry-exe
+          path: Mining Sentry App/src-tauri/target/release/MiningSentry.exe
+          retention-days: 14

@@ -1,0 +1,8 @@
+[package]
+name = "mining_sentry_core"
+version = "0.1.0"
+description = "Measurement core of Mining Sentry"
+edition = "2024"
+publish = false
+
+[dependencies]
