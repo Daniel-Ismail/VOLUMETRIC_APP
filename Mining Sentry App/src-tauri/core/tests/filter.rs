@@ -1,0 +1,218 @@
+mod common;
+
+use mining_sentry_core::filter::{FillMode, FilterSettings, ZoneFilter, orient, unorient};
+use serde_json::Value;
+
+use common::{load, num};
+
+const NAMES: [&str; 3] = ["S1", "S2", "S3"];
+
+/// A res x res grid of numbers from a vector file, row-major.
+fn grid(v: &Value) -> Vec<f64> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap().iter().map(num))
+        .collect()
+}
+
+fn flags(v: &Value) -> Vec<bool> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row.as_array().unwrap().iter().map(|b| b.as_bool().unwrap()))
+        .collect()
+}
+
+fn counts(v: &Value) -> Vec<u64> {
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x.as_u64().unwrap())
+        .collect()
+}
+
+#[test]
+fn filter_matches_the_viewer() {
+    let vectors = load("filter");
+    let cases = vectors["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 10);
+    let mut worst = 0.0f64;
+    for case in cases {
+        let name = case["name"].as_str().unwrap();
+        let input = &case["input"];
+        let st = &input["settings"];
+        let settings = FilterSettings {
+            on: st["on"].as_bool().unwrap(),
+            max_height_mm: num(&st["max_height_mm"]),
+            spike_mm: num(&st["spike_mm"]),
+            confirm: st["confirm"].as_u64().unwrap() as u32,
+            fill: FillMode::parse(st["fill"].as_str().unwrap()).unwrap(),
+            around: st["around"].as_u64().unwrap() as u32,
+        };
+        let steps = input["steps"].as_array().unwrap();
+        let want_steps = case["expected"]["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), want_steps.len(), "{name}");
+        let res = steps[0][2].as_array().unwrap().len();
+        let n = want_steps[0]["stats"]["frames"].as_array().unwrap().len();
+        let mut filter = ZoneFilter::new(n, res);
+
+        for (k, (step, want)) in steps.iter().zip(want_steps).enumerate() {
+            let at = format!("{name}, step {k}");
+            let t = num(&step[0]);
+            let sensor = step[1].as_u64().unwrap() as usize;
+            let heights: Vec<f32> = grid(&step[2]).iter().map(|&h| h as f32).collect();
+            let out = filter.apply(sensor, &heights, t, &settings);
+
+            let want_h = grid(&want["heights"]);
+            assert_eq!(out.heights.len(), want_h.len(), "{at}");
+            for (z, (&got, &w)) in out.heights.iter().zip(&want_h).enumerate() {
+                let d = (got as f64 - w).abs();
+                worst = worst.max(d);
+                assert!(d <= 0.05, "{at}, zone {z}: height {got}, want {w}");
+            }
+            assert_eq!(out.removed, flags(&want["removed"]), "{at}: removed");
+
+            let records = want["blocked"].as_array().unwrap();
+            let zones = filter.blocked_zones();
+            assert_eq!(zones.len(), records.len(), "{at}: blocked zones");
+            let mut mine = vec![false; res * res];
+            for (z, r) in zones.iter().zip(records) {
+                let r = r.as_array().unwrap();
+                assert_eq!(z.sensor, r[0].as_u64().unwrap() as usize, "{at}: sensor");
+                assert_eq!(z.row, r[1].as_u64().unwrap() as usize, "{at}: row");
+                assert_eq!(z.col, r[2].as_u64().unwrap() as usize, "{at}: col");
+                assert!(
+                    (z.age - num(&r[3])).abs() <= 1e-6,
+                    "{at}: age {} want {}",
+                    z.age,
+                    r[3]
+                );
+                if z.sensor == sensor {
+                    mine[z.row * res + z.col] = true;
+                }
+            }
+            assert_eq!(out.blocked, mine, "{at}: blocked flags of this sensor");
+            assert_eq!(out.dirty, want["dirty"].as_bool().unwrap(), "{at}: dirty");
+            assert_eq!(
+                filter.blocked_text(&NAMES).as_deref(),
+                want["blocked_text"].as_str(),
+                "{at}: blocked text"
+            );
+
+            let ws = &want["stats"];
+            let s = filter.stats();
+            assert_eq!(s.frames, counts(&ws["frames"]), "{at}: frames");
+            assert_eq!(s.zones, counts(&ws["zones"]), "{at}: zones");
+            assert_eq!(s.high, counts(&ws["high"]), "{at}: high");
+            assert_eq!(s.lone, counts(&ws["lone"]), "{at}: lone");
+            assert_eq!(s.confirmed, counts(&ws["confirmed"]), "{at}: confirmed");
+            assert_eq!(s.removed, counts(&ws["removed"]), "{at}: removed count");
+            let before = |key: &str| match k {
+                0 => 0,
+                _ => want_steps[k - 1]["stats"][key][sensor].as_u64().unwrap(),
+            };
+            let this_frame = |key: &str| ws[key][sensor].as_u64().unwrap() - before(key);
+            assert_eq!(
+                out.stats.high as u64,
+                this_frame("high"),
+                "{at}: high this frame"
+            );
+            assert_eq!(
+                out.stats.lone as u64,
+                this_frame("lone"),
+                "{at}: lone this frame"
+            );
+            assert_eq!(
+                out.stats.removed as u64,
+                this_frame("removed"),
+                "{at}: removed this frame"
+            );
+            assert_eq!(
+                out.stats.confirmed as u64,
+                this_frame("confirmed"),
+                "{at}: confirmed this frame"
+            );
+        }
+    }
+    println!("largest height deviation from the viewer: {worst} mm");
+}
+
+#[test]
+fn orient_and_unorient_are_inverse() {
+    let res = 4;
+    let values: Vec<f32> = (0..res * res).map(|v| v as f32).collect();
+    for code in 0..8 {
+        let (swap, flip_x, flip_y) = (code & 1 != 0, code & 2 != 0, code & 4 != 0);
+        let shown = orient(&values, res, swap, flip_x, flip_y);
+        assert_eq!(
+            unorient(&shown, res, swap, flip_x, flip_y),
+            values,
+            "{swap} {flip_x} {flip_y}"
+        );
+    }
+    assert_eq!(orient(&values, res, false, false, false), values);
+    // Swapping rows and columns transposes; FLIP_X mirrors each row; FLIP_Y mirrors the rows.
+    assert_eq!(orient(&values, res, true, false, false)[1], values[res]);
+    assert_eq!(orient(&values, res, false, true, false)[0], values[res - 1]);
+    assert_eq!(
+        orient(&values, res, false, false, true)[0],
+        values[(res - 1) * res]
+    );
+    // Swap is applied first, then the flips.
+    assert_eq!(
+        orient(&values, res, true, true, false)[0],
+        values[(res - 1) * res]
+    );
+}
+
+#[test]
+fn bad_frames_do_not_panic() {
+    let settings = FilterSettings {
+        on: true,
+        max_height_mm: 680.0,
+        spike_mm: 120.0,
+        confirm: 3,
+        fill: FillMode::Hold,
+        around: 9,
+    };
+    let mut filter = ZoneFilter::new(3, 8);
+
+    // Wrong length or sensor: passed through, nothing counted.
+    let short = vec![100.0f32; 10];
+    assert_eq!(filter.apply(0, &short, 0.0, &settings).heights, short);
+    let frame = vec![100.0f32; 64];
+    assert_eq!(filter.apply(3, &frame, 0.0, &settings).heights, frame);
+    assert_eq!(filter.stats().frames, vec![0, 0, 0]);
+
+    // NaN stays NaN and is never an outlier; +inf is too high and filled.
+    let mut odd = vec![100.0f32; 64];
+    odd[9] = f32::NAN;
+    odd[20] = f32::INFINITY;
+    let out = filter.apply(0, &odd, 5.0, &settings);
+    assert!(out.heights[9].is_nan() && !out.removed[9]);
+    assert!(out.removed[20] && out.heights[20] == 100.0);
+    // -inf is never an outlier.
+    odd[40] = f32::NEG_INFINITY;
+    assert!(!filter.apply(0, &odd, 5.1, &settings).removed[40]);
+
+    // Removed since t = 5 s: blocked at 30 s; a clock that jumps back (or NaN) blocks nothing.
+    filter.apply(0, &odd, 30.0, &settings);
+    assert_eq!(
+        filter.blocked_text(&[]).as_deref(),
+        Some("S1 R3 C5 blocked 25 s  ·  clean the window")
+    );
+    for t in [-100.0, f64::NAN] {
+        let out = filter.apply(0, &odd, t, &settings);
+        assert!(filter.blocked_zones().is_empty() && !out.blocked.iter().any(|&b| b));
+    }
+
+    filter.reset(4);
+    assert_eq!(filter.stats().frames, vec![0, 0, 0]);
+    assert_eq!(
+        filter.apply(1, &[50.0; 16], 1.0, &settings).heights,
+        vec![50.0; 16]
+    );
+    assert_eq!(FillMode::parse("AVG"), Some(FillMode::Avg));
+    assert_eq!(FillMode::Zero.name(), "ZERO");
+}

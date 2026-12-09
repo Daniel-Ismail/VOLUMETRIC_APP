@@ -1,0 +1,636 @@
+//! Outlier filter of the zone heights, the fill of removed zones and the
+//! blocked-zone (dirty window) warning.
+//!
+//! Every frame of every sensor goes through [`ZoneFilter::apply`] once. Two kinds
+//! of zone are outliers:
+//!
+//! * TOO HIGH: taller than MAX HEIGHT, which is not possible on this belt (dust or
+//!   dirt on the window, cover-glass crosstalk, a ghost return);
+//! * LONE: a piece of aggregate covers more than one zone, so a zone sticking up
+//!   more than SPIKE mm above all 8 of its neighbours is a lone spike (airborne
+//!   dust, a bad zone, multipath). It is removed until it has been seen CONFIRM
+//!   frames in a row; after that it counts as a real object.
+//!
+//! Outliers are always counted in [`SpikeStats`], also while the filter is off.
+//! With the filter on, a removed zone is filled as [`FillMode`] says. A zone that
+//! has been removed for [`BLOCKED_S`] or longer without a break is reported as
+//! blocked, and a quarter of one sensor's zones blocked means a dirty window.
+
+use std::collections::VecDeque;
+
+/// Heights at or below this (mm) are empty belt; they are never lone spikes.
+pub const DEADBAND_MM: f64 = 15.0;
+/// HOLD keeps a removed zone's last good reading at most this long (s).
+pub const HOLD_S: f64 = 1.0;
+/// A zone removed this long without a break (s) is blocked.
+pub const BLOCKED_S: f64 = 10.0;
+/// This share of one sensor's zones blocked means its window is dirty.
+pub const DIRTY_FRAC: f64 = 0.25;
+/// Largest fill square: this many zones each side.
+pub const FILL_AROUND_MAX: u32 = 7;
+
+/// The zone matrix as the board sends it (row-major, `res` x `res`) in the order
+/// the view uses: rows and columns swapped first, then the columns mirrored
+/// (`flip_x`), then the rows (`flip_y`). Values that are not `res` x `res` are
+/// returned unchanged.
+pub fn orient(values: &[f32], res: usize, swap: bool, flip_x: bool, flip_y: bool) -> Vec<f32> {
+    if values.len() != res * res {
+        return values.to_vec();
+    }
+    let mut out = Vec::with_capacity(values.len());
+    for i in 0..res {
+        for j in 0..res {
+            let a = if flip_y { res - 1 - i } else { i };
+            let b = if flip_x { res - 1 - j } else { j };
+            out.push(if swap {
+                values[b * res + a]
+            } else {
+                values[a * res + b]
+            });
+        }
+    }
+    out
+}
+
+/// The inverse of [`orient`]: view order back to the order the board sends.
+pub fn unorient(values: &[f32], res: usize, swap: bool, flip_x: bool, flip_y: bool) -> Vec<f32> {
+    if values.len() != res * res {
+        return values.to_vec();
+    }
+    let mut out = Vec::with_capacity(values.len());
+    for i in 0..res {
+        for j in 0..res {
+            let (a, b) = if swap { (j, i) } else { (i, j) };
+            let a = if flip_y { res - 1 - a } else { a };
+            let b = if flip_x { res - 1 - b } else { b };
+            out.push(values[a * res + b]);
+        }
+    }
+    out
+}
+
+/// What a removed zone shows instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillMode {
+    /// Its own last good reading for up to [`HOLD_S`], then [`FillMode::Avg`].
+    Hold,
+    /// The mean of the good zones in the square around it.
+    Avg,
+    /// 0 (empty belt).
+    Zero,
+}
+
+impl FillMode {
+    /// "hold", "avg" or "zero", in any letter case.
+    pub fn parse(text: &str) -> Option<FillMode> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "hold" => Some(FillMode::Hold),
+            "avg" => Some(FillMode::Avg),
+            "zero" => Some(FillMode::Zero),
+            _ => None,
+        }
+    }
+
+    /// The label on the FILL button.
+    pub fn name(self) -> &'static str {
+        match self {
+            FillMode::Hold => "HOLD",
+            FillMode::Avg => "AVG",
+            FillMode::Zero => "ZERO",
+        }
+    }
+}
+
+/// The filter controls of the bottom bar.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FilterSettings {
+    /// Remove and fill outliers; when off they are still found and counted.
+    pub on: bool,
+    /// Zones taller than this (mm) are impossible (85 % of the belt height by default).
+    pub max_height_mm: f64,
+    /// A zone this much (mm) above all its neighbours is a lone spike.
+    pub spike_mm: f64,
+    /// Frames in a row a lone spike must repeat to count as real.
+    pub confirm: u32,
+    pub fill: FillMode,
+    /// Fill square: this many zones each side (1 = 3x3); used clamped to 1..=7.
+    pub around: u32,
+}
+
+/// The outliers of one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FilterStats {
+    pub high: u32,
+    pub lone: u32,
+    /// Zones removed; 0 while the filter is off.
+    pub removed: u32,
+    /// Lone spikes that reached CONFIRM frames in a row with this frame (counted
+    /// only when CONFIRM is above 1).
+    pub confirmed: u32,
+    /// The largest height (mm) above the highest neighbour among this frame's lone
+    /// spikes, 0 when there is none. For display only; no reference covers it.
+    pub excess_mm: f32,
+}
+
+/// One frame after the filter.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FilterOutput {
+    /// Zone heights (mm), removed zones filled.
+    pub heights: Vec<f32>,
+    /// Zones removed by the filter (none while it is off).
+    pub removed: Vec<bool>,
+    /// This sensor's blocked zones after the frame.
+    pub blocked: Vec<bool>,
+    /// Some sensor has at least [`DIRTY_FRAC`] of its zones blocked.
+    pub dirty: bool,
+    pub stats: FilterStats,
+}
+
+/// A zone removed for [`BLOCKED_S`] or longer without a break.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlockedZone {
+    pub sensor: usize,
+    pub row: usize,
+    pub col: usize,
+    /// Seconds since the zone was first removed.
+    pub age: f64,
+}
+
+/// Running statistics of the outliers of all sensors, counted whether the filter
+/// is on or off.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpikeStats {
+    pub n: usize,
+    pub res: usize,
+    /// Per sensor: frames seen, zones seen, too-high zones, lone zones, lone
+    /// spikes confirmed as real, zones removed.
+    pub frames: Vec<u64>,
+    pub zones: Vec<u64>,
+    pub high: Vec<u64>,
+    pub lone: Vec<u64>,
+    pub confirmed: Vec<u64>,
+    pub removed: Vec<u64>,
+    /// Per sensor and zone (n x res x res): frames the zone was an outlier.
+    pub zone_hits: Vec<u64>,
+    /// Height above the highest neighbour of zones sticking up, in bins of [`SpikeStats::BIN_MM`].
+    pub hist_excess: Vec<u64>,
+    /// Measured heights above the deadband, in bins of [`SpikeStats::BIN_MM`].
+    pub hist_height: Vec<u64>,
+    /// (whole second, too-high zones, lone zones), oldest first.
+    pub per_sec: VecDeque<(i64, u64, u64)>,
+    /// Bumped on every frame added.
+    pub version: u64,
+}
+
+impl SpikeStats {
+    pub const BIN_MM: f64 = 20.0;
+    /// 0 .. 1200 mm above the highest neighbour.
+    pub const EXCESS_BINS: usize = 60;
+    /// 0 .. 8000 mm measured height.
+    pub const HEIGHT_BINS: usize = 400;
+    /// Seconds of per-second history kept (plus a few spare).
+    pub const HISTORY_S: usize = 120;
+
+    pub fn new(n: usize, res: usize) -> SpikeStats {
+        let mut s = SpikeStats {
+            n,
+            res,
+            frames: Vec::new(),
+            zones: Vec::new(),
+            high: Vec::new(),
+            lone: Vec::new(),
+            confirmed: Vec::new(),
+            removed: Vec::new(),
+            zone_hits: Vec::new(),
+            hist_excess: Vec::new(),
+            hist_height: Vec::new(),
+            per_sec: VecDeque::new(),
+            version: 0,
+        };
+        s.reset(res);
+        s
+    }
+
+    /// Clears everything; `res` 0 keeps the current resolution.
+    pub fn reset(&mut self, res: usize) {
+        if res > 0 {
+            self.res = res;
+        }
+        let n = self.n;
+        self.frames = vec![0; n];
+        self.zones = vec![0; n];
+        self.high = vec![0; n];
+        self.lone = vec![0; n];
+        self.confirmed = vec![0; n];
+        self.removed = vec![0; n];
+        self.zone_hits = vec![0; n * self.res * self.res];
+        self.hist_excess = vec![0; Self::EXCESS_BINS];
+        self.hist_height = vec![0; Self::HEIGHT_BINS];
+        self.per_sec = VecDeque::with_capacity(Self::HISTORY_S + 5);
+        self.version = 0;
+    }
+
+    fn bin(value: f64, bins: usize) -> usize {
+        // `as` saturates (and turns NaN into 0), so any value lands in a bin.
+        ((value / Self::BIN_MM) as usize).min(bins - 1)
+    }
+
+    /// One frame of sensor `s`; `high` and `lone` hold one flag per zone.
+    #[allow(clippy::too_many_arguments)]
+    fn add(
+        &mut self,
+        s: usize,
+        high: &[bool],
+        lone: &[bool],
+        removed: u64,
+        confirmed: u64,
+        excess: &[f64],
+        heights: &[f64],
+        now: f64,
+    ) {
+        let rr = self.res * self.res;
+        if s >= self.n || high.len() != rr || lone.len() != rr {
+            return;
+        }
+        let nh = high.iter().filter(|&&b| b).count() as u64;
+        let nl = lone.iter().filter(|&&b| b).count() as u64;
+        self.frames[s] += 1;
+        self.zones[s] += rr as u64;
+        self.high[s] += nh;
+        self.lone[s] += nl;
+        self.confirmed[s] += confirmed;
+        self.removed[s] += removed;
+        if nh + nl > 0 {
+            let hits = &mut self.zone_hits[s * rr..(s + 1) * rr];
+            for (z, hit) in hits.iter_mut().enumerate() {
+                if high[z] || lone[z] {
+                    *hit += 1;
+                }
+            }
+        }
+        for &e in excess {
+            self.hist_excess[Self::bin(e, Self::EXCESS_BINS)] += 1;
+        }
+        for &h in heights {
+            self.hist_height[Self::bin(h, Self::HEIGHT_BINS)] += 1;
+        }
+        let sec = now.floor() as i64;
+        match self.per_sec.back_mut() {
+            Some(last) if last.0 == sec => {
+                last.1 += nh;
+                last.2 += nl;
+            }
+            _ => {
+                if self.per_sec.len() == Self::HISTORY_S + 5 {
+                    self.per_sec.pop_front();
+                }
+                self.per_sec.push_back((sec, nh, nl));
+            }
+        }
+        self.version += 1;
+    }
+}
+
+/// The per-zone filter state of all sensors.
+///
+/// Bad input never panics:
+/// * a `sensor` index at or above `n`, or `heights` that are not `res` x
+///   `res`, are passed through unchanged with nothing flagged and nothing counted
+///   (call [`ZoneFilter::reset`] when the resolution changes);
+/// * NaN heights follow the float rules of the original: a NaN zone is never an
+///   outlier, is no neighbour of any other zone, and stays NaN; +inf is too high
+///   and is removed; -inf is never an outlier;
+/// * a `now` earlier than before gives negative ages: no zone becomes blocked and
+///   HOLD keeps holding until the clock has caught up.
+#[derive(Debug, Clone)]
+pub struct ZoneFilter {
+    n: usize,
+    res: usize,
+    /// Per zone: frames in a row it has been a lone spike.
+    spike_run: Vec<u32>,
+    /// Per zone: when it started being removed, NaN while it is good.
+    bad_since: Vec<f64>,
+    /// Per zone: the last reading that was not removed.
+    last_good: Vec<f32>,
+    /// Per sensor: a frame has arrived since the last reset.
+    seen: Vec<bool>,
+    /// Per sensor: its blocked zones, row-major.
+    blocked: Vec<Vec<BlockedZone>>,
+    stats: SpikeStats,
+}
+
+impl ZoneFilter {
+    /// A filter for `n` sensors of `res` x `res` zones.
+    pub fn new(n: usize, res: usize) -> ZoneFilter {
+        let mut f = ZoneFilter {
+            n,
+            res,
+            spike_run: Vec::new(),
+            bad_since: Vec::new(),
+            last_good: Vec::new(),
+            seen: Vec::new(),
+            blocked: Vec::new(),
+            stats: SpikeStats::new(n, res),
+        };
+        f.reset(res);
+        f
+    }
+
+    /// Forgets all zone state and the running statistics; `res` is the new resolution.
+    pub fn reset(&mut self, res: usize) {
+        self.res = res;
+        let total = self.n * res * res;
+        self.spike_run = vec![0; total];
+        self.bad_since = vec![f64::NAN; total];
+        self.last_good = vec![f32::NAN; total];
+        self.seen = vec![false; self.n];
+        self.blocked = vec![Vec::new(); self.n];
+        self.stats.reset(res);
+    }
+
+    /// The running statistics.
+    pub fn stats(&self) -> &SpikeStats {
+        &self.stats
+    }
+
+    /// Filters one frame of zone heights (mm, row-major in view order) of `sensor`
+    /// that arrived at `now` (seconds, any steady clock), then updates the blocked
+    /// zones of every sensor that has sent a frame.
+    pub fn apply(
+        &mut self,
+        sensor: usize,
+        heights: &[f32],
+        now: f64,
+        s: &FilterSettings,
+    ) -> FilterOutput {
+        let r = self.res;
+        let rr = r * r;
+        if sensor >= self.n || heights.len() != rr || rr == 0 {
+            return FilterOutput {
+                heights: heights.to_vec(),
+                removed: vec![false; heights.len()],
+                blocked: vec![false; heights.len()],
+                dirty: self.dirty(),
+                stats: FilterStats::default(),
+            };
+        }
+        let zs = sensor * rr..(sensor + 1) * rr;
+        let mut hm: Vec<f64> = heights.iter().map(|&h| h as f64).collect();
+
+        // Too high, then the height above the highest valid neighbour.
+        let high: Vec<bool> = hm.iter().map(|&h| h > s.max_height_mm).collect();
+        let work: Vec<f64> = hm
+            .iter()
+            .zip(&high)
+            .map(|(&h, &hi)| if hi { f64::NAN } else { h })
+            .collect();
+        let mut excess = vec![f64::NAN; rr];
+        let mut lone = vec![false; rr];
+        for i in 0..r {
+            for j in 0..r {
+                let mut top = f64::NAN;
+                for a in i.saturating_sub(1)..(i + 2).min(r) {
+                    for b in j.saturating_sub(1)..(j + 2).min(r) {
+                        if (a, b) != (i, j) {
+                            // NaN neighbours are skipped; NaN only when none is valid.
+                            top = fmax(top, work[a * r + b]);
+                        }
+                    }
+                }
+                let z = i * r + j;
+                excess[z] = work[z] - top;
+                // A NaN excess (no valid neighbour) counts as lone.
+                lone[z] = work[z] > DEADBAND_MM && (excess[z].is_nan() || excess[z] > s.spike_mm);
+            }
+        }
+
+        let run = &mut self.spike_run[zs.clone()];
+        for (n, &l) in run.iter_mut().zip(&lone) {
+            *n = if l { n.saturating_add(1) } else { 0 };
+        }
+        let bad: Vec<bool> = (0..rr)
+            .map(|z| high[z] || (lone[z] && run[z] < s.confirm))
+            .collect();
+        let n_bad = bad.iter().filter(|&&b| b).count() as u32;
+        let confirmed = if s.confirm > 1 {
+            (0..rr).filter(|&z| lone[z] && run[z] == s.confirm).count() as u32
+        } else {
+            0
+        };
+        let removed_count = if s.on { n_bad } else { 0 };
+
+        let stick: Vec<f64> = (0..rr)
+            .filter(|&z| excess[z].is_finite() && excess[z] > 0.0 && work[z] > DEADBAND_MM)
+            .map(|z| excess[z])
+            .collect();
+        let above: Vec<f64> = hm.iter().copied().filter(|&h| h > DEADBAND_MM).collect();
+        self.stats.add(
+            sensor,
+            &high,
+            &lone,
+            removed_count as u64,
+            confirmed as u64,
+            &stick,
+            &above,
+            now,
+        );
+        let excess_mm = (0..rr)
+            .filter(|&z| lone[z] && excess[z].is_finite())
+            .map(|z| excess[z])
+            .fold(0.0f64, f64::max) as f32;
+
+        let since = &mut self.bad_since[zs.clone()];
+        for (t, &b) in since.iter_mut().zip(&bad) {
+            *t = if !b {
+                f64::NAN
+            } else if t.is_nan() {
+                now
+            } else {
+                *t
+            };
+        }
+        if s.on && n_bad > 0 {
+            hm = fill(&hm, r, &bad, since, &self.last_good[zs.clone()], now, s);
+        }
+        for ((g, &h), &b) in self.last_good[zs].iter_mut().zip(&hm).zip(&bad) {
+            if !b {
+                *g = h as f32;
+            }
+        }
+
+        self.seen[sensor] = true;
+        let stale: Vec<bool> = self.seen.iter().map(|&seen| !seen).collect();
+        self.update_blocked(now, &stale);
+
+        let mut blocked = vec![false; rr];
+        for z in &self.blocked[sensor] {
+            blocked[z.row * r + z.col] = true;
+        }
+        FilterOutput {
+            heights: hm.iter().map(|&h| h as f32).collect(),
+            removed: if s.on { bad } else { vec![false; rr] },
+            blocked,
+            dirty: self.dirty(),
+            stats: FilterStats {
+                high: high.iter().filter(|&&b| b).count() as u32,
+                lone: lone.iter().filter(|&&b| b).count() as u32,
+                removed: removed_count,
+                confirmed,
+                excess_mm,
+            },
+        }
+    }
+
+    /// Re-evaluates the blocked zones at `now`. Sensors flagged in `stale` (no
+    /// recent frames), or beyond its end, are skipped and show nothing blocked.
+    pub fn update_blocked(&mut self, now: f64, stale: &[bool]) {
+        let r = self.res;
+        let rr = r * r;
+        for s in 0..self.n {
+            let mut zones = Vec::new();
+            if !stale.get(s).copied().unwrap_or(true) {
+                for (z, &t) in self.bad_since[s * rr..(s + 1) * rr].iter().enumerate() {
+                    let age = now - t;
+                    if age >= BLOCKED_S {
+                        zones.push(BlockedZone {
+                            sensor: s,
+                            row: z / r,
+                            col: z % r,
+                            age,
+                        });
+                    }
+                }
+            }
+            self.blocked[s] = zones;
+        }
+    }
+
+    /// Every blocked zone, by sensor, then row by row.
+    pub fn blocked_zones(&self) -> Vec<BlockedZone> {
+        self.blocked.iter().flatten().copied().collect()
+    }
+
+    /// Some sensor has at least [`DIRTY_FRAC`] of its zones blocked.
+    fn dirty(&self) -> bool {
+        let rr = (self.res * self.res) as f64;
+        self.blocked
+            .iter()
+            .any(|z| !z.is_empty() && z.len() as f64 >= DIRTY_FRAC * rr)
+    }
+
+    /// The footer warning for the blocked zones, None when nothing is blocked.
+    /// `n_names` are the sensor names ("S1", ...); a sensor without one is called
+    /// S and its number.
+    pub fn blocked_text(&self, n_names: &[&str]) -> Option<String> {
+        let name = |s: usize| {
+            n_names
+                .get(s)
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| format!("S{}", s + 1))
+        };
+        let rr = (self.res * self.res) as f64;
+        let hit: Vec<&Vec<BlockedZone>> = self.blocked.iter().filter(|z| !z.is_empty()).collect();
+        match hit.as_slice() {
+            [] => None,
+            [zz] => {
+                let s = zz[0].sensor;
+                let longest = zz.iter().map(|z| z.age).fold(f64::NEG_INFINITY, f64::max);
+                let dur = if longest >= 90.0 {
+                    format!("{:.0} min", longest / 60.0)
+                } else {
+                    format!("{longest:.0} s")
+                };
+                if zz.len() as f64 >= DIRTY_FRAC * rr {
+                    Some(format!(
+                        "{} WINDOW DIRTY  ·  {} zones blocked {dur}",
+                        name(s),
+                        zz.len()
+                    ))
+                } else if zz.len() == 1 {
+                    let z = zz[0];
+                    Some(format!(
+                        "{} R{} C{} blocked {dur}  ·  clean the window",
+                        name(s),
+                        z.row + 1,
+                        z.col + 1
+                    ))
+                } else {
+                    Some(format!(
+                        "{} {} zones blocked {dur}  ·  clean the window",
+                        name(s),
+                        zz.len()
+                    ))
+                }
+            }
+            many => {
+                let dirty: Vec<String> = many
+                    .iter()
+                    .filter(|zz| zz.len() as f64 >= DIRTY_FRAC * rr)
+                    .map(|zz| name(zz[0].sensor))
+                    .collect();
+                let each: Vec<String> = many
+                    .iter()
+                    .map(|zz| format!("{} {}", name(zz[0].sensor), zz.len()))
+                    .collect();
+                let each = each.join("  ");
+                Some(if dirty.is_empty() {
+                    format!("blocked zones {each}  ·  clean the windows")
+                } else {
+                    format!("WINDOW DIRTY {}  ·  blocked zones {each}", dirty.join(" "))
+                })
+            }
+        }
+    }
+}
+
+/// The larger of two values, ignoring a NaN one (NaN only when both are).
+fn fmax(a: f64, b: f64) -> f64 {
+    if a.is_nan() {
+        b
+    } else if b.is_nan() || a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// The removed zones of one sensor's heights `hm` (`r` x `r`) filled as `s.fill` says.
+fn fill(
+    hm: &[f64],
+    r: usize,
+    bad: &[bool],
+    since: &[f64],
+    good: &[f32],
+    now: f64,
+    s: &FilterSettings,
+) -> Vec<f64> {
+    if s.fill == FillMode::Zero {
+        return hm
+            .iter()
+            .zip(bad)
+            .map(|(&h, &b)| if b { 0.0 } else { h })
+            .collect();
+    }
+    let k = s.around.clamp(1, FILL_AROUND_MAX) as usize;
+    let mut out = hm.to_vec();
+    for z in (0..r * r).filter(|&z| bad[z]) {
+        if s.fill == FillMode::Hold && !good[z].is_nan() && now - since[z] < HOLD_S {
+            out[z] = good[z] as f64;
+            continue;
+        }
+        let (i, j) = (z / r, z % r);
+        let (mut sum, mut count) = (0.0, 0usize);
+        for a in i.saturating_sub(k)..(i + k + 1).min(r) {
+            for b in j.saturating_sub(k)..(j + k + 1).min(r) {
+                let v = hm[a * r + b];
+                // Removed zones never feed a fill.
+                if !bad[a * r + b] && !v.is_nan() {
+                    sum += v;
+                    count += 1;
+                }
+            }
+        }
+        out[z] = if count > 0 { sum / count as f64 } else { 0.0 };
+    }
+    out
+}
