@@ -22,8 +22,6 @@ use crate::units::{
 
 /// A measured speed further than this share from the speed in use DIFFERS.
 const DIFFERS_FRAC: f64 = 0.25;
-/// Seconds of outlier counts the "now" rate of the counter is taken over.
-const OUTLIER_RATE_WINDOW_S: f64 = 5.0;
 /// Longest link text shown in the pill and the overlay, in characters.
 const LINK_MAX_CHARS: usize = 38;
 /// Blocked for at least this long (s), the time is given in minutes.
@@ -447,15 +445,9 @@ pub fn sensor_health(age: Option<f64>, rate_hz: f64) -> (String, Tone) {
 
 // ---- Outlier counter ----
 
-/// Outlier zones a second over the last [`OUTLIER_RATE_WINDOW_S`] before `now`.
+/// Outlier zones a second over the last [`SpikeStats::RATE_WINDOW_S`] before `now`.
 fn outlier_rate(stats: &SpikeStats, now: f64) -> f64 {
-    let total: u64 = stats
-        .per_sec
-        .iter()
-        .filter(|(sec, _, _)| now - *sec as f64 <= OUTLIER_RATE_WINDOW_S)
-        .map(|(_, high, lone)| high + lone)
-        .sum();
-    total as f64 / OUTLIER_RATE_WINDOW_S
+    stats.rate(now)
 }
 
 /// The outlier counter line above the filter controls; warning colour while outliers

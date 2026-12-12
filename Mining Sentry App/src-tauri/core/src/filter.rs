@@ -200,6 +200,9 @@ pub struct SpikeStats {
     pub per_sec: VecDeque<(i64, u64, u64)>,
     /// Bumped on every frame added.
     pub version: u64,
+    /// When the counting started (s, the steady clock of the frames): set by
+    /// [`SpikeStats::reset_at`], 0 until then; [`SpikeStats::reset`] keeps it.
+    pub since_t: f64,
 }
 
 impl SpikeStats {
@@ -210,6 +213,8 @@ impl SpikeStats {
     pub const HEIGHT_BINS: usize = 400;
     /// Seconds of per-second history kept (plus a few spare).
     pub const HISTORY_S: usize = 120;
+    /// Seconds the "right now" outlier rate is taken over.
+    pub const RATE_WINDOW_S: f64 = 5.0;
 
     pub fn new(n: usize, res: usize) -> SpikeStats {
         let mut s = SpikeStats {
@@ -226,6 +231,7 @@ impl SpikeStats {
             hist_height: Vec::new(),
             per_sec: VecDeque::new(),
             version: 0,
+            since_t: 0.0,
         };
         s.reset(res);
         s
@@ -250,12 +256,87 @@ impl SpikeStats {
         self.version = 0;
     }
 
+    /// Clears everything as [`SpikeStats::reset`] does and counts from `now` on.
+    pub fn reset_at(&mut self, res: usize, now: f64) {
+        self.reset(res);
+        self.since_t = now;
+    }
+
+    /// Adds the too-high and lone zones of one frame that arrived at `now` to the
+    /// bucket of its whole second (all sensors together). A second other than the
+    /// last one starts a new bucket; the oldest is dropped beyond
+    /// [`SpikeStats::HISTORY_S`] + 5 buckets.
+    pub fn note_second(&mut self, now: f64, high: u32, lone: u32) {
+        let sec = now.floor() as i64;
+        let (high, lone) = (high as u64, lone as u64);
+        match self.per_sec.back_mut() {
+            Some(last) if last.0 == sec => {
+                last.1 += high;
+                last.2 += lone;
+            }
+            _ => {
+                if self.per_sec.len() >= Self::HISTORY_S + 5 {
+                    self.per_sec.pop_front();
+                }
+                self.per_sec.push_back((sec, high, lone));
+            }
+        }
+    }
+
+    /// Outlier zones a second at `now`: too-high and lone zones of every bucket whose
+    /// whole second `t` has `now - t <= 5` s, divided by 5 s. The running second and
+    /// the four before it count (five when `now` is a whole second).
+    pub fn rate(&self, now: f64) -> f64 {
+        let total: u64 = self
+            .per_sec
+            .iter()
+            .filter(|&&(t, _, _)| now - t as f64 <= Self::RATE_WINDOW_S)
+            .map(|&(_, high, lone)| high + lone)
+            .sum();
+        total as f64 / Self::RATE_WINDOW_S
+    }
+
+    /// Too-high and lone zones per second over the last [`SpikeStats::HISTORY_S`]
+    /// seconds at `now`, oldest first: index 119 is the running second, seconds
+    /// without a frame are 0.
+    pub fn history(&self, now: f64) -> (Vec<f32>, Vec<f32>) {
+        let n = Self::HISTORY_S as i64;
+        let sec = now.floor() as i64;
+        let mut high = vec![0.0f32; Self::HISTORY_S];
+        let mut lone = vec![0.0f32; Self::HISTORY_S];
+        for &(t, h, l) in &self.per_sec {
+            let k = (n - 1).saturating_sub(sec.saturating_sub(t));
+            if (0..n).contains(&k) {
+                high[k as usize] = h as f32;
+                lone[k as usize] = l as f32;
+            }
+        }
+        (high, lone)
+    }
+
+    /// Zones examined since the last reset, all sensors.
+    pub fn zones_checked(&self) -> u64 {
+        self.zones.iter().sum()
+    }
+
+    /// Too-high and lone zones as a percentage of the zones checked; 0 before any
+    /// zone was checked.
+    pub fn share_pct(&self) -> f64 {
+        let zones = self.zones_checked();
+        if zones == 0 {
+            return 0.0;
+        }
+        let outliers: u64 = self.high.iter().sum::<u64>() + self.lone.iter().sum::<u64>();
+        100.0 * outliers as f64 / zones as f64
+    }
+
     fn bin(value: f64, bins: usize) -> usize {
         // `as` saturates (and turns NaN into 0), so any value lands in a bin.
         ((value / Self::BIN_MM) as usize).min(bins - 1)
     }
 
-    /// One frame of sensor `s`; `high` and `lone` hold one flag per zone.
+    /// One frame of sensor `s`; `high` and `lone` hold one flag per zone. The
+    /// per-second buckets are filled by [`SpikeStats::note_second`].
     #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
@@ -266,7 +347,6 @@ impl SpikeStats {
         confirmed: u64,
         excess: &[f64],
         heights: &[f64],
-        now: f64,
     ) {
         let rr = self.res * self.res;
         if s >= self.n || high.len() != rr || lone.len() != rr {
@@ -293,19 +373,6 @@ impl SpikeStats {
         }
         for &h in heights {
             self.hist_height[Self::bin(h, Self::HEIGHT_BINS)] += 1;
-        }
-        let sec = now.floor() as i64;
-        match self.per_sec.back_mut() {
-            Some(last) if last.0 == sec => {
-                last.1 += nh;
-                last.2 += nl;
-            }
-            _ => {
-                if self.per_sec.len() == Self::HISTORY_S + 5 {
-                    self.per_sec.pop_front();
-                }
-                self.per_sec.push_back((sec, nh, nl));
-            }
         }
         self.version += 1;
     }
@@ -443,8 +510,10 @@ impl ZoneFilter {
             confirmed as u64,
             &stick,
             &above,
-            now,
         );
+        let n_high = high.iter().filter(|&&b| b).count() as u32;
+        let n_lone = lone.iter().filter(|&&b| b).count() as u32;
+        self.stats.note_second(now, n_high, n_lone);
         let excess_mm = (0..rr)
             .filter(|&z| lone[z] && excess[z].is_finite())
             .map(|z| excess[z])
@@ -481,8 +550,8 @@ impl ZoneFilter {
             blocked,
             dirty: self.dirty(),
             stats: FilterStats {
-                high: high.iter().filter(|&&b| b).count() as u32,
-                lone: lone.iter().filter(|&&b| b).count() as u32,
+                high: n_high,
+                lone: n_lone,
                 removed: removed_count,
                 confirmed,
                 excess_mm,
