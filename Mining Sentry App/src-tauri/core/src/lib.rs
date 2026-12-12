@@ -1,5 +1,6 @@
 //! Measurement core of Mining Sentry.
 
+pub mod export;
 pub mod filter;
 pub mod flow;
 pub mod geometry;
