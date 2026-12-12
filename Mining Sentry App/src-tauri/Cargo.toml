@@ -29,6 +29,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 clap = { version = "4", features = ["derive"] }
 dirs = "7"
+rusqlite = { version = "0.44", features = ["bundled"] }
+crossbeam-channel = "0.5"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging"] }
