@@ -35,6 +35,8 @@ serialport = { version = "4", default-features = false }
 arc-swap = "1"
 csv = "1"
 base64 = "0.22"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

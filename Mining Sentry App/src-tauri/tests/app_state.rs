@@ -1,0 +1,281 @@
+//! The commands' logic over a running simulated belt, without the window.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use clap::Parser;
+use mining_sentry_core::settings::Settings;
+use mining_sentry_lib::app_state::AppState;
+use mining_sentry_lib::args::Args;
+use mining_sentry_lib::engine::EngineHandle;
+use mining_sentry_lib::event_payload;
+use mining_sentry_lib::logging::Logger;
+use mining_sentry_lib::paths::AppPaths;
+use mining_sentry_lib::snapshot::{MAGIC, empty};
+use mining_sentry_lib::store::StoreHandle;
+use serde_json::{Value, json};
+
+/// A scratch folder, removed when the guard is dropped.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
+    let dir = std::env::temp_dir().join(format!(
+        "mining-sentry-app-state-{name}-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("data")).unwrap();
+    Scratch(dir)
+}
+
+fn paths_in(dir: &Path) -> AppPaths {
+    AppPaths {
+        exe_dir: dir.to_path_buf(),
+        data_dir: dir.join("data"),
+        exports_dir: dir.join("exports"),
+        fallback: false,
+    }
+}
+
+/// The commands over the simulated belt, the folders in `dir`.
+fn state(dir: &Path) -> AppState {
+    let args = Args::try_parse_from(["MiningSentry", "--demo"]).unwrap();
+    let paths = paths_in(dir);
+    let log = Logger::open(&paths.log_path());
+    let engine = EngineHandle::start(
+        Settings::default(),
+        &args,
+        paths.clone(),
+        StoreHandle::disabled(),
+        log.clone(),
+    );
+    AppState::new(engine, paths, log, args.baud, false)
+}
+
+/// The head of a snapshot; None for the empty frame.
+fn head(bytes: &[u8]) -> Option<Value> {
+    assert_eq!(&bytes[..4], MAGIC);
+    let len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+    (len > 0).then(|| serde_json::from_slice(&bytes[8..8 + len]).unwrap())
+}
+
+/// The newest snapshot head once `ok` holds for it, within `limit`.
+fn wait_for(app: &AppState, limit: Duration, ok: impl Fn(&Value) -> bool) -> Value {
+    let end = Instant::now() + limit;
+    loop {
+        if let Some(h) = head(&app.snapshot(0))
+            && ok(&h)
+        {
+            return h;
+        }
+        assert!(Instant::now() < end, "no such snapshot within {limit:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn settings_set_saves_and_reports() {
+    let dir = scratch("settings");
+    let app = state(&dir.0);
+    let reply = app
+        .settings_set(json!({"speed": 1200, "units": "furlong"}))
+        .unwrap();
+    assert_eq!(reply.rejected, vec!["units".to_string()]);
+    assert_eq!(reply.settings["speed"], json!(1200.0));
+    assert_eq!(reply.settings["units"], json!("mm"));
+    assert_eq!(app.settings_get()["speed"], json!(1200.0));
+
+    let file = app.paths.settings_path();
+    let end = Instant::now() + Duration::from_secs(1);
+    loop {
+        let text = fs::read_to_string(&file).unwrap_or_default();
+        if text.contains("\"speed\": 1200.0") {
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "settings file without the speed: {text}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    wait_for(&app, Duration::from_secs(2), |h| {
+        h["speed"]["manual_mms"].as_f64() == Some(1200.0)
+    });
+    app.engine.stop();
+}
+
+#[test]
+fn a_bad_density_keeps_the_stored_one() {
+    let dir = scratch("density");
+    let app = state(&dir.0);
+    app.settings_set(json!({"density": 1600})).unwrap();
+    let reply = app
+        .settings_set(json!({"density": -3, "range": [10, "high"]}))
+        .unwrap();
+    assert_eq!(
+        reply.rejected,
+        vec!["density".to_string(), "range".to_string()]
+    );
+    assert_eq!(reply.settings["density"], json!(1600.0));
+    assert_eq!(reply.settings["range"], json!([0.0, null]));
+    app.engine.stop();
+}
+
+#[test]
+fn snapshot_since_is_empty_when_unchanged() {
+    let dir = scratch("since");
+    let app = state(&dir.0);
+    let h = wait_for(&app, Duration::from_secs(2), |h| {
+        h["seq"].as_u64() > Some(0)
+    });
+    assert!(app.engine.seq() >= h["seq"].as_u64().unwrap());
+    // The engine publishes about three times a second: a read between two publications sees
+    // the same sequence number before and after.
+    let end = Instant::now() + Duration::from_secs(2);
+    loop {
+        let seq = app.engine.seq();
+        let bytes = app.snapshot(seq);
+        if app.engine.seq() == seq {
+            assert_eq!(*bytes, empty(seq));
+            assert!(head(&app.snapshot(seq - 1)).is_some());
+            break;
+        }
+        assert!(
+            Instant::now() < end,
+            "the sequence number never stood still"
+        );
+    }
+    app.engine.stop();
+}
+
+#[test]
+fn tare_commands_reply_with_log_lines() {
+    let dir = scratch("tare");
+    let app = state(&dir.0);
+    wait_for(&app, Duration::from_secs(2), |h| {
+        h["frames_total"].as_u64() > Some(0)
+    });
+    let line = app.tare_start("s", 0.2).unwrap();
+    assert!(
+        line.contains("TARE TEST 0.2 s · keep the belt EMPTY"),
+        "{line}"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    wait_for(&app, Duration::from_secs(2), |h| {
+        h["tare"]["exists"] == json!(true)
+    });
+    assert_eq!(
+        app.tare_clear().unwrap(),
+        "8x8 tare cleared (UNDO brings it back)"
+    );
+    assert_eq!(app.tare_undo().unwrap(), "undone · previous tare back");
+    assert!(app.tare_start("x", 1.0).is_err());
+    assert!(app.tare_start("s", -1.0).is_err());
+    app.engine.stop();
+}
+
+#[test]
+fn app_info_names_the_folders() {
+    let dir = scratch("info");
+    let app = state(&dir.0);
+    let info = app.app_info();
+    assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(info.exe_dir, dir.0.display().to_string());
+    assert_eq!(info.data_dir, dir.0.join("data").display().to_string());
+    assert_eq!(
+        info.exports_dir,
+        dir.0.join("exports").display().to_string()
+    );
+    assert_eq!(
+        info.log_path,
+        dir.0
+            .join("data")
+            .join("mining_sentry.log")
+            .display()
+            .to_string()
+    );
+    assert!(!info.fallback);
+    assert!(!info.engine_bundled);
+    assert_eq!(info.webview2_version, None);
+    assert!(info.build.starts_with(env!("CARGO_PKG_VERSION")));
+    app.engine.stop();
+}
+
+#[test]
+fn open_folder_kinds() {
+    let dir = scratch("open");
+    let app = state(&dir.0);
+    assert_eq!(app.open_folder("data").unwrap(), dir.0.join("data"));
+    let exports = app.open_folder("exports").unwrap();
+    assert_eq!(exports, dir.0.join("exports"));
+    assert!(exports.is_dir());
+    let recordings = app.open_folder("recordings").unwrap();
+    assert_eq!(recordings, dir.0.join("data").join("recordings"));
+    assert!(recordings.is_dir());
+    assert_eq!(
+        app.open_folder("log").unwrap(),
+        dir.0.join("data").join("mining_sentry.log")
+    );
+    assert!(app.open_folder("desktop").is_err());
+    app.engine.stop();
+}
+
+#[test]
+fn source_connect_checks_its_arguments() {
+    let dir = scratch("connect");
+    let app = state(&dir.0);
+    assert!(app.source_connect("serial", None, None).is_err());
+    assert!(app.source_connect("replay", None, None).is_err());
+    assert!(app.source_connect("modem", None, None).is_err());
+    assert!(app.source_connect("demo", None, None).is_ok());
+    assert_eq!(app.reset_total(), "total reset");
+    assert!(app.log_line("info", "window ready").is_ok());
+    assert!(app.log_line("shout", "x").is_err());
+    app.engine.stop();
+}
+
+#[test]
+fn a_patch_reaches_the_pipeline() {
+    let dir = scratch("pipeline");
+    let app = state(&dir.0);
+    let reply = app
+        .settings_set(json!({"belt_height": 900, "spacing": 20000, "density": 1600}))
+        .unwrap();
+    assert_eq!(reply.rejected, vec!["spacing".to_string()]);
+    wait_for(&app, Duration::from_secs(2), |h| {
+        h["h_mm"].as_f64() == Some(900.0) && h["density_kgm3"].as_f64() == Some(1600.0)
+    });
+    assert!(app.settings_set(json!([1, 2])).is_err());
+    app.engine.stop();
+}
+
+#[test]
+fn engine_events_become_window_events() {
+    let dir = scratch("events");
+    let app = state(&dir.0);
+    let events = app.engine.events();
+    app.settings_set(json!({"palette": "CLASSIC"})).unwrap();
+    let end = Instant::now() + Duration::from_secs(2);
+    let mut names = Vec::new();
+    while Instant::now() < end && !names.contains(&"settings-changed") {
+        if let Ok(event) = events.recv_timeout(Duration::from_millis(50)) {
+            let (name, payload) = event_payload(event);
+            if name == "settings-changed" {
+                assert_eq!(payload["palette"], json!("CLASSIC"));
+            }
+            if name == "source-changed" {
+                assert_eq!(payload, json!("demo"));
+            }
+            names.push(name);
+        }
+    }
+    assert!(names.contains(&"settings-changed"), "{names:?}");
+    app.engine.stop();
+}

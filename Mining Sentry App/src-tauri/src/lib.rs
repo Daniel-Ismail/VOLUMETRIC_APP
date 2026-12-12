@@ -1,7 +1,10 @@
 //! The Mining Sentry desktop app: data folder, settings file, log, SQLite store, data sources,
-//! the processing thread and its snapshots, exports, and the Tauri window.
+//! the processing thread and its snapshots, exports, the window's commands and events, and the
+//! Tauri window.
 
+pub mod app_state;
 pub mod args;
+pub mod commands;
 pub mod engine;
 mod engine_data;
 mod engine_rec;
@@ -16,10 +19,16 @@ pub mod sources;
 pub mod store;
 
 use mining_sentry_core::settings::Settings;
+use serde_json::{Value, json};
+use tauri::{AppHandle, Emitter, RunEvent};
 
+use crate::app_state::AppState;
 use crate::args::Args;
+use crate::engine::{EngineEvent, EngineHandle};
 use crate::logging::Logger;
 use crate::paths::AppPaths;
+use crate::sources::SourceKind;
+use crate::store::{Store, StoreHandle};
 
 /// Everything `main` prepares before the window is built.
 #[derive(Debug, Clone)]
@@ -99,18 +108,128 @@ pub fn argument_error_text(e: &clap::Error) -> String {
         .join(" ")
 }
 
-/// Builds the window and runs until it is closed.
+/// Opens the store and starts the engine, builds the window with the commands and runs until
+/// it is closed; then stops the engine and writes the store's pending rows.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(startup: Startup) {
-    let log = startup.log.clone();
-    let result = tauri::Builder::default()
-        .manage(startup)
-        .run(tauri::generate_context!());
-    match result {
-        Ok(()) => log.info("closed"),
+    let Startup {
+        args,
+        paths,
+        log,
+        settings,
+        bundled_engine,
+        ..
+    } = startup;
+    // The engine warns when the database is not in WAL mode.
+    let store = match Store::open(&paths.db_path()) {
+        Ok(store) => StoreHandle::spawn(store, log.clone()),
         Err(e) => {
-            log.error(&format!("could not run the window: {e}"));
+            log.error(&format!(
+                "could not open the database, nothing is stored: {e}"
+            ));
+            StoreHandle::disabled()
+        }
+    };
+    let engine = EngineHandle::start(settings, &args, paths.clone(), store.clone(), log.clone());
+    let state = AppState::new(
+        engine.clone(),
+        paths,
+        log.clone(),
+        args.baud,
+        bundled_engine,
+    );
+    let built = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(state)
+        .invoke_handler(tauri::generate_handler![
+            commands::snapshot,
+            commands::settings_get,
+            commands::settings_set,
+            commands::ports_list,
+            commands::source_connect,
+            commands::pause,
+            commands::reset_total,
+            commands::set_centre,
+            commands::tare_start,
+            commands::tare_cancel,
+            commands::tare_toggle,
+            commands::tare_edit,
+            commands::tare_undo,
+            commands::tare_clear,
+            commands::filter_set,
+            commands::spike_reset,
+            commands::spike_data,
+            commands::dashboard_data,
+            commands::export_data,
+            commands::export_csv,
+            commands::export_spike_csv,
+            commands::export_volume_csv,
+            commands::recording_start,
+            commands::recording_stop,
+            commands::save_snapshot_png,
+            commands::open_folder,
+            commands::app_info,
+            commands::log_line,
+        ])
+        .build(tauri::generate_context!());
+    let app = match built {
+        Ok(app) => app,
+        Err(e) => {
+            log.error(&format!("could not build the window: {e}"));
+            engine.stop();
+            store.flush_and_stop();
             std::process::exit(1);
+        }
+    };
+    forward_events(app.handle().clone(), &engine, &log);
+    app.run(move |_, event| match event {
+        RunEvent::ExitRequested { .. } => {
+            engine.stop();
+            store.clone().flush_and_stop();
+        }
+        RunEvent::Exit => log.info("closed"),
+        _ => {}
+    });
+}
+
+/// Hands the engine's events to the window, from a thread of their own that ends with the
+/// engine: `toast` ({text, tone, ms}), `settings-changed` (the settings file's contents),
+/// `link-changed` ({text, ok, demo, replay}) and `source-changed` ("serial", "demo" or
+/// "replay").
+fn forward_events(app: AppHandle, engine: &EngineHandle, log: &Logger) {
+    let events = engine.events();
+    let spawned = std::thread::Builder::new()
+        .name("events".into())
+        .spawn(move || {
+            for event in events.iter() {
+                let (name, payload) = event_payload(event);
+                let _ = app.emit(name, payload);
+            }
+        });
+    if let Err(e) = spawned {
+        log.error(&format!("could not start the event thread: {e}"));
+    }
+}
+
+/// The window event's name and payload for an engine event.
+pub fn event_payload(event: EngineEvent) -> (&'static str, Value) {
+    match event {
+        EngineEvent::Toast { text, tone, ms } => {
+            ("toast", json!({"text": text, "tone": tone, "ms": ms}))
+        }
+        EngineEvent::SettingsChanged(settings) => ("settings-changed", settings),
+        EngineEvent::Link(link) => (
+            "link-changed",
+            json!({"text": link.text, "ok": link.ok, "demo": link.demo, "replay": link.replay}),
+        ),
+        EngineEvent::SourceChanged(kind) => {
+            let kind = match kind {
+                SourceKind::Serial => "serial",
+                SourceKind::Demo => "demo",
+                SourceKind::Replay => "replay",
+            };
+            ("source-changed", Value::from(kind))
         }
     }
 }

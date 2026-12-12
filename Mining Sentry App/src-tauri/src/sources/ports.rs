@@ -4,7 +4,7 @@
 use serialport::SerialPortType;
 
 /// A serial port and its description.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PortEntry {
     /// "COM3", "/dev/ttyUSB0", ...
     pub device: String,
