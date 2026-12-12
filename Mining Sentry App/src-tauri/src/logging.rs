@@ -7,7 +7,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 /// Size above which the log is moved to `.1` (bytes).
 pub const LOG_LIMIT_BYTES: u64 = 5 * 1024 * 1024;
@@ -16,15 +16,22 @@ struct LogFile {
     path: PathBuf,
     file: Option<File>,
     size: u64,
+    /// The file is moved to `.1` once it is above this size: the limit, or, after a move that
+    /// failed, the size at that time plus another limit.
+    rotate_above: u64,
 }
 
 impl LogFile {
-    /// Moves a log above the limit to `.1` and opens the current one for appending.
+    /// Moves a log above its rotation size to `.1` and opens the current one for appending.
     fn open(&mut self) {
         self.file = None;
         let size = fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        if size > LOG_LIMIT_BYTES {
-            let _ = fs::rename(&self.path, rotated_path(&self.path));
+        if size > self.rotate_above {
+            self.rotate_above = match fs::rename(&self.path, rotated_path(&self.path)) {
+                Ok(()) => LOG_LIMIT_BYTES,
+                // Keep appending; try again only after another limit, not on every line.
+                Err(_) => size + LOG_LIMIT_BYTES,
+            };
         }
         self.file = OpenOptions::new()
             .create(true)
@@ -35,7 +42,7 @@ impl LogFile {
     }
 
     fn write(&mut self, line: &str) {
-        if self.size > LOG_LIMIT_BYTES || self.file.is_none() {
+        if self.file.is_none() || self.size > self.rotate_above {
             self.open();
         }
         if let Some(file) = self.file.as_mut()
@@ -68,6 +75,7 @@ impl Logger {
             path: path.to_path_buf(),
             file: None,
             size: 0,
+            rotate_above: LOG_LIMIT_BYTES,
         };
         file.open();
         Logger {
@@ -93,6 +101,17 @@ impl Logger {
         self.write("ERROR", text);
     }
 
+    /// Writes an ERROR line unless the log is locked right now (by this thread, say, in a panic
+    /// raised while writing), in which case the line is dropped instead of waiting forever.
+    pub(crate) fn try_error(&self, text: &str) {
+        let line = format_line(&chrono::Local::now().naive_local(), "ERROR", text);
+        match self.inner.try_lock() {
+            Ok(mut file) => file.write(&line),
+            Err(TryLockError::Poisoned(e)) => e.into_inner().write(&line),
+            Err(TryLockError::WouldBlock) => {}
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, LogFile> {
         // A panic while the lock was held leaves the file usable: carry on with it.
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
@@ -111,12 +130,12 @@ impl std::fmt::Debug for Logger {
 }
 
 /// One log line, ending in a newline.
-pub fn format_line(at: &chrono::NaiveDateTime, level: &str, text: &str) -> String {
+pub(crate) fn format_line(at: &chrono::NaiveDateTime, level: &str, text: &str) -> String {
     format!("{} {level} {text}\n", at.format("%Y-%m-%d %H:%M:%S%.3f"))
 }
 
 /// The text of the message box shown when the app stops on a panic.
-pub fn crash_message(panic_line: &str, log_path: &Path) -> String {
+pub(crate) fn crash_message(panic_line: &str, log_path: &Path) -> String {
     format!(
         "Mining Sentry stopped unexpectedly. Details are in {}.\n\n{panic_line}",
         log_path.display()
@@ -135,8 +154,9 @@ fn panic_text(info: &std::panic::PanicHookInfo<'_>) -> String {
     }
 }
 
-/// Makes every panic write `panic: {message} at {file}:{line}` to the log, then (Windows release
-/// builds, which have no console) show a message box, then run the standard hook; with
+/// Makes every panic write `panic: {message} at {file}:{line}` to the log (dropped if the log is
+/// locked at that moment), then (Windows release builds, which have no console) show a message
+/// box, then run the standard hook; with
 /// `panic = "abort"` the process stops after that.
 pub fn install_panic_hook(log: Logger) {
     let previous = std::panic::take_hook();
@@ -146,32 +166,36 @@ pub fn install_panic_hook(log: Logger) {
             .map(|l| format!("{}:{}", l.file(), l.line()))
             .unwrap_or_else(|| "an unknown place".to_string());
         let line = format!("panic: {} at {place}", panic_text(info));
-        log.error(&line);
-        #[cfg(all(windows, not(debug_assertions)))]
+        log.try_error(&line);
         show_message_box(&crash_message(&line, log.path()));
         previous(info);
     }));
 }
 
-/// A modal error box with the title "Mining Sentry".
-#[cfg(all(windows, not(debug_assertions)))]
-fn show_message_box(text: &str) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
-    };
-    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-    let text = wide(text);
-    let title = wide("Mining Sentry");
-    // SAFETY: both strings are NUL-terminated UTF-16 buffers that live until the call returns;
-    // a null owner window is allowed.
-    unsafe {
-        MessageBoxW(
-            std::ptr::null_mut(),
-            text.as_ptr(),
-            title.as_ptr(),
-            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
-        );
+/// A modal error box with the title "Mining Sentry", in Windows release builds only: they have
+/// no console to print to. Elsewhere it does nothing.
+pub(crate) fn show_message_box(text: &str) {
+    #[cfg(all(windows, not(debug_assertions)))]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+        };
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let text = wide(text);
+        let title = wide("Mining Sentry");
+        // SAFETY: both strings are NUL-terminated UTF-16 buffers that live until the call
+        // returns; a null owner window is allowed.
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+            );
+        }
     }
+    #[cfg(not(all(windows, not(debug_assertions))))]
+    let _ = text;
 }
 
 #[cfg(test)]
@@ -239,6 +263,56 @@ mod tests {
         assert!(current.ends_with(" INFO after\n"));
         assert!(fs::metadata(&path).unwrap().len() < LOG_LIMIT_BYTES);
         assert!(fs::metadata(rotated_path(&path)).unwrap().len() > LOG_LIMIT_BYTES);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_rotation_is_retried_after_another_limit() {
+        let dir = scratch("retry");
+        let path = dir.join("mining_sentry.log");
+        // A non-empty folder named like the rotated file: the move to `.1` fails.
+        let blocker = rotated_path(&path);
+        fs::create_dir_all(blocker.join("inside")).unwrap();
+        fs::write(&path, vec![b'x'; LOG_LIMIT_BYTES as usize + 1]).unwrap();
+        let log = Logger::open(&path);
+        log.info("kept");
+        assert!(fs::read_to_string(&path).unwrap().ends_with(" INFO kept\n"));
+
+        // The way is clear again, but the file has not grown another limit: no new attempt.
+        fs::remove_dir_all(&blocker).unwrap();
+        log.info("still here");
+        assert!(!blocker.exists());
+        assert!(fs::metadata(&path).unwrap().len() > LOG_LIMIT_BYTES);
+
+        // Another limit written: the next line moves the file to `.1`.
+        let big = "y".repeat(1024 * 1024);
+        for _ in 0..6 {
+            log.info(&big);
+        }
+        log.info("after");
+        assert!(blocker.is_file());
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .ends_with(" INFO after\n")
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_panic_line_does_not_wait_for_a_held_lock() {
+        let dir = scratch("held");
+        let path = dir.join("mining_sentry.log");
+        let log = Logger::open(&path);
+        {
+            let _held = log.lock();
+            // Would wait forever with a blocking lock on this thread.
+            log.try_error("dropped");
+        }
+        log.try_error("written");
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("dropped"));
+        assert!(text.ends_with(" ERROR written\n"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

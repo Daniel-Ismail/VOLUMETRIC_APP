@@ -50,6 +50,45 @@ impl Startup {
     }
 }
 
+/// The command-line arguments, or the process ends. Help is printed as usual. Any other error
+/// is printed, written to the log in the data folder and, in Windows release builds (which have
+/// no console), shown in a message box; the process then exits with status 2, as argparse does.
+pub fn parse_args_or_exit() -> Args {
+    use clap::Parser;
+    use clap::error::ErrorKind;
+    match Args::try_parse() {
+        Ok(args) => args,
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::DisplayHelp
+                    | ErrorKind::DisplayVersion
+                    | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            ) =>
+        {
+            e.exit()
+        }
+        Err(e) => {
+            let _ = e.print();
+            let text = argument_error_text(&e);
+            let paths = AppPaths::from_environment();
+            Logger::open(&paths.log_path()).error(&text);
+            logging::show_message_box(&text);
+            std::process::exit(2);
+        }
+    }
+}
+
+/// A command-line error as one line of plain text.
+pub fn argument_error_text(e: &clap::Error) -> String {
+    e.to_string()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Builds the window and runs until it is closed.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(startup: Startup) {

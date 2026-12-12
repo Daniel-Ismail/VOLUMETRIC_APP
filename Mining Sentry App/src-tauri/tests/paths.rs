@@ -38,7 +38,12 @@ fn data_folder_beside_the_exe() {
     assert_eq!(paths.exports_dir, exe_dir.join("exports"));
     assert!(paths.data_dir.is_dir());
     // The probe file is gone again.
-    assert!(!paths.data_dir.join(".write-test").exists());
+    assert!(fs::read_dir(&paths.data_dir).unwrap().all(|e| {
+        !e.unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".write-test")
+    }));
     assert!(!local.exists());
 
     assert_eq!(
@@ -226,4 +231,29 @@ fn args_apply() {
 
     // A speed the viewer's parser refuses stops at the command line.
     assert!(Args::try_parse_from(["MiningSentry", "--speed", "fast"]).is_err());
+}
+
+#[test]
+fn args_errors_repeats_and_abbreviations() {
+    // A speed the viewer refuses: an error whose text names the speed.
+    let err = Args::try_parse_from(["MiningSentry", "--speed", "120mpm"]).unwrap_err();
+    assert!(err.to_string().contains("120mpm"), "{err}");
+    let line = mining_sentry_lib::argument_error_text(&err);
+    assert!(!line.contains('\n') && !line.contains('\x1b'), "{line:?}");
+    assert!(
+        line.starts_with("error: invalid value '120mpm' for '--speed <SPEED>'"),
+        "{line}"
+    );
+
+    // A repeated option: the last one wins, as with argparse.
+    let args = Args::try_parse_from(["MiningSentry", "--port", "COM7", "--port", "COM8"]).unwrap();
+    assert_eq!(args.port.as_deref(), Some("COM8"));
+    let args = Args::try_parse_from(["MiningSentry", "--demo", "--demo"]).unwrap();
+    assert!(args.demo);
+
+    // Unambiguous abbreviations, as with argparse.
+    let args = Args::try_parse_from(["MiningSentry", "--dem"]).unwrap();
+    assert!(args.demo);
+    let args = Args::try_parse_from(["MiningSentry", "--hei", "900"]).unwrap();
+    assert_eq!(args.height, Some(900.0));
 }

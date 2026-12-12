@@ -1,14 +1,12 @@
 // Hides the console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use clap::Parser;
 use mining_sentry_lib::Startup;
-use mining_sentry_lib::args::Args;
 use mining_sentry_lib::logging::{Logger, install_panic_hook};
 use mining_sentry_lib::paths::{AppPaths, prepare_webview_environment};
 
 fn main() {
-    let args = Args::parse();
+    let args = mining_sentry_lib::parse_args_or_exit();
     let paths = AppPaths::from_environment();
     let log = Logger::open(&paths.log_path());
     install_panic_hook(log.clone());
@@ -27,6 +25,7 @@ fn main() {
     }
     // Before Tauri starts any thread or creates the window.
     let bundled_engine = prepare_webview_environment(&paths.exe_dir, &paths.data_dir);
+    #[cfg(windows)]
     log.info(if bundled_engine {
         "WebView2 engine beside the exe"
     } else {

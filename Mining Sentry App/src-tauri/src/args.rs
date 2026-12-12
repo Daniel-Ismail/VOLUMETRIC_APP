@@ -38,6 +38,10 @@ fn check_speed(text: &str) -> Result<String, String> {
 #[derive(Debug, Clone, PartialEq, Parser)]
 #[command(
     name = "MiningSentry",
+    // As argparse: a repeated option takes its last value, and an unambiguous abbreviation
+    // of a long option is accepted.
+    args_override_self = true,
+    infer_long_args = true,
     about = "Live 3D conveyor-belt view of the ToF sensors"
 )]
 pub struct Args {

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 /// Name of the folder under the local application data folder and the temp folder.
 const APP_FOLDER: &str = "MiningSentry";
-/// The file written and removed again to prove a folder can be written.
+/// Start of the name of the file written and removed again to prove a folder can be written.
 const PROBE_FILE: &str = ".write-test";
 /// The engine folder shipped beside the exe and the file that marks it as complete.
 const ENGINE_FOLDER: &str = "WebView2";
@@ -28,14 +28,21 @@ pub struct AppPaths {
     pub fallback: bool,
 }
 
-/// Creates `dir` if needed and proves a file can be written in it; the probe file is removed
-/// again.
+/// The probe file's name, `.write-test-<process id>`, so a leftover of another run (a
+/// read-only file, say) cannot make the folder look unwritable.
+fn probe_name() -> String {
+    format!("{PROBE_FILE}-{}", std::process::id())
+}
+
+/// Creates `dir` if needed and proves a new file can be written in it; the probe file is
+/// removed again.
 fn writable(dir: &Path) -> bool {
     if fs::create_dir_all(dir).is_err() || !dir.is_dir() {
         return false;
     }
-    let probe = dir.join(PROBE_FILE);
-    let ok = File::create(&probe)
+    let probe = dir.join(probe_name());
+    let _ = fs::remove_file(&probe);
+    let ok = File::create_new(&probe)
         .and_then(|mut f| f.write_all(b"ok"))
         .is_ok();
     let _ = fs::remove_file(&probe);
@@ -118,9 +125,10 @@ impl AppPaths {
 pub fn prepare_webview_environment(exe_dir: &Path, data_dir: &Path) -> bool {
     let engine = exe_dir.join(ENGINE_FOLDER);
     let bundled = engine.join(ENGINE_EXE).is_file();
-    // SAFETY: called once at start from `main`, before Tauri or anything else starts a thread,
-    // so no other thread can be reading the environment at the same time. (The tests call it
-    // from a single test that is the only code touching these variables.)
+    // SAFETY: `main` calls this on the main thread before any other thread starts, so nothing
+    // can read the environment at the same time. In the tests other threads run, but they only
+    // read the environment through std (`temp_dir()`), and std's environment lock serializes
+    // those reads with this write.
     unsafe {
         std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", data_dir.join("webview"));
         if bundled {
@@ -128,4 +136,23 @@ pub fn prepare_webview_environment(exe_dir: &Path, data_dir: &Path) -> bool {
         }
     }
     bundled
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leftover_probe_does_not_block_the_folder() {
+        let dir = std::env::temp_dir().join(format!("mining-sentry-probe-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // A leftover named like the old probe that no file can replace.
+        fs::create_dir_all(dir.join(".write-test").join("inside")).unwrap();
+        assert!(writable(&dir));
+        // A stale file with this process's probe name is replaced and removed again.
+        fs::write(dir.join(probe_name()), b"stale").unwrap();
+        assert!(writable(&dir));
+        assert!(!dir.join(probe_name()).exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
