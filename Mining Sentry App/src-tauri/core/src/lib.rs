@@ -6,6 +6,7 @@ pub mod kpis;
 pub mod motion;
 pub mod parser;
 pub mod tare;
+pub mod track;
 pub mod units;
 
 /// Version of the core crate.
