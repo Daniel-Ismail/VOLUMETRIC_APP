@@ -1,5 +1,5 @@
 import { colorAt } from "../../lib/palette";
-import { coveredRuns, quadColour, wirePairs, type Quad } from "./surface";
+import { coveredRuns, quadColour, wirePairs, type Quad } from "./quads";
 
 const corners = (zs: number[]): Quad => [
   [0, 0, zs[0]],

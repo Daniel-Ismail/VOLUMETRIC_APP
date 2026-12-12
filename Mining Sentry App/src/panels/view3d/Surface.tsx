@@ -5,7 +5,7 @@ import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import type { Snapshot } from "../../backend/types";
 import type { PaletteName } from "../../lib/palette";
-import { coveredRuns, quadColour, wirePairs, type Quad } from "./surface";
+import { coveredRuns, quadColour, wirePairs, type Quad } from "./quads";
 
 /** The wire lattice: the viewer's dark blue at 17 %, lifted 0.2 % of the belt height. */
 const WIRE_COLOUR = new THREE.Color().setRGB(0.04, 0.12, 0.2, THREE.SRGBColorSpace);
