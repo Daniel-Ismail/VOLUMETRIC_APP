@@ -132,8 +132,8 @@ fn floor_minute(t: NaiveDateTime) -> NaiveDateTime {
         .expect("hour and minute of a valid time")
 }
 
-/// The running minute as a row, stamped with the minute of `now`, when it has live time or
-/// a load-centre sample; None otherwise.
+/// The running minute as a row, stamped with the integrator's minute (the minute of `now`
+/// before the first step), when it has live time or a load-centre sample; None otherwise.
 fn running_row(integ: &Integrator, density: Option<f64>, now: NaiveDateTime) -> Option<MinuteRow> {
     let acc = &integ.acc;
     if !(acc.live > 0.0 || acc.off_n > 0) {
@@ -142,7 +142,7 @@ fn running_row(integ: &Integrator, density: Option<f64>, now: NaiveDateTime) -> 
     let vol_m3 = acc.vol * 1e-9;
     let has_off = acc.off_n > 0;
     Some(MinuteRow {
-        minute: floor_minute(now),
+        minute: integ.minute().unwrap_or_else(|| floor_minute(now)),
         vol_m3,
         live_s: acc.live,
         mass_t: density.map(|d| vol_m3 * d / 1000.0),
@@ -327,6 +327,21 @@ pub fn track_summary(f: &PeriodFigures) -> String {
 
 // ---------------------------------------------------------------- period sheets
 
+/// The belt figures of the moment the export is made, for the Summary sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveState {
+    /// The belt speed the flow is counted with (mm/s); 0 when there is none.
+    pub speed_used_mms: f64,
+    /// The speed measured from the load's movement (mm/s); None when not measured now.
+    pub measured_mms: Option<f64>,
+    /// The direction text ("▲ FORWARD", "■ STOPPED", ...).
+    pub direction: String,
+    /// The line under the direction ("along the belt (▲ arrow)", ...).
+    pub direction_sub: String,
+    /// The load centre's offset from its reference (mm); NaN when nothing is on the belt.
+    pub offset_mm: f64,
+}
+
 /// A number cell: up to 15 significant digits, no exponent; empty when not finite.
 fn num(x: f64) -> String {
     fmt_plain(x, CELL_DIGITS)
@@ -351,9 +366,9 @@ fn cells<const N: usize>(items: [&str; N]) -> Vec<String> {
 /// display unit `unit` per time base `tb`: Summary, Minutes, Hours, Days and Settings. `log`
 /// is the log `f` was taken from; `density` (kg/m³) is the one in force.
 ///
-/// The Summary rows about the belt right now (measured speed, direction, load centre, and the
-/// speed in use unless it is the typed one) are left without a value: those figures are not
-/// part of the period.
+/// The Summary rows about the belt right now come from `live`; without it they are left
+/// without a value, except the speed in use when it is the typed one.
+#[allow(clippy::too_many_arguments)]
 pub fn sheets(
     f: &PeriodFigures,
     log: &VolumeLog,
@@ -361,6 +376,7 @@ pub fn sheets(
     unit: Unit,
     tb: TimeBase,
     density: Option<f64>,
+    live: Option<&LiveState>,
     now: NaiveDateTime,
 ) -> Vec<(String, Vec<Vec<String>>)> {
     let spec = unit.spec();
@@ -382,10 +398,19 @@ pub fn sheets(
     };
     let t0 = f.t0.unwrap_or(f.t1);
 
-    let speed_in_use = if settings.speed_mode == SpeedMode::Manual {
-        speed(settings.speed_mms)
-    } else {
-        String::new()
+    let speed_in_use = match live {
+        Some(l) => speed(l.speed_used_mms),
+        None if settings.speed_mode == SpeedMode::Manual => speed(settings.speed_mms),
+        None => String::new(),
+    };
+    let (measured, direction, direction_sub, centre) = match live {
+        Some(l) => (
+            l.measured_mms.map(speed).unwrap_or_default(),
+            l.direction.clone(),
+            l.direction_sub.clone(),
+            length(Some(l.offset_mm)),
+        ),
+        None => Default::default(),
     };
     let summary = vec![
         cells(["Item", "Value", "Unit / note"]),
@@ -438,9 +463,9 @@ pub fn sheets(
             String::new(),
         ],
         vec!["Belt speed (in use)".into(), speed_in_use, spd_u.clone()],
-        vec!["Measured speed (now)".into(), String::new(), spd_u.clone()],
-        vec!["Direction (now)".into(), String::new(), String::new()],
-        vec!["Load centre (now)".into(), String::new(), u.into()],
+        vec!["Measured speed (now)".into(), measured, spd_u.clone()],
+        vec!["Direction (now)".into(), direction, direction_sub],
+        vec!["Load centre (now)".into(), centre, u.into()],
         vec![
             "Density".into(),
             opt_num(density.map(|d| d / spec.dens.1)),

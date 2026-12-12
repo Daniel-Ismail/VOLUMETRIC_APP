@@ -1,7 +1,8 @@
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 
 use mining_sentry_core::export::{
-    Period, export_period, period_texts, sheets, spike_csv, stamp_name, track_summary, volume_csv,
+    LiveState, Period, export_period, period_texts, sheets, spike_csv, stamp_name, track_summary,
+    volume_csv,
 };
 use mining_sentry_core::filter::SpikeStats;
 use mining_sentry_core::flow::{Integrator, MinuteRow};
@@ -169,6 +170,15 @@ fn hour_period_sums_rows() {
     assert!(!f.running);
     assert_eq!(f.minutes, 3);
     assert_eq!(f.mass_kg, None);
+
+    // The running minute keeps the integrator's minute when `now` is already in the next one.
+    let mut late = Integrator::new(at(8, 0, 0));
+    late.step(100.0, at(10, 29, 50), true, 1e6, 1000.0, None);
+    late.step(101.0, at(10, 29, 51), true, 1e6, 1000.0, None);
+    assert_eq!(late.minute(), Some(at(10, 29, 0)));
+    let f = export_period(Period::Hour, &log, &late, None, 50.0, 30.0, now);
+    assert!(f.running);
+    assert_eq!(f.rows.last().unwrap().minute, at(10, 29, 0));
 }
 
 #[test]
@@ -255,7 +265,16 @@ fn sheets_have_the_viewer_titles() {
     let integ = Integrator::new(at(8, 0, 0));
     let f = export_period(Period::Hour, &log, &integ, None, 50.0, 30.0, now);
     let settings = Settings::default();
-    let out = sheets(&f, &log, &settings, Unit::M, TimeBase::Hour, None, now);
+    let out = sheets(
+        &f,
+        &log,
+        &settings,
+        Unit::M,
+        TimeBase::Hour,
+        None,
+        None,
+        now,
+    );
     let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["Summary", "Minutes", "Hours", "Days", "Settings"]);
 
@@ -348,4 +367,90 @@ fn volume_csv_and_names() {
         stamp_name("spike_stats", at(9, 5, 7), "csv"),
         "spike_stats_20261210_090507.csv"
     );
+}
+
+#[test]
+fn sheets_fill_the_live_rows() {
+    let now = at(10, 30, 20);
+    let log = VolumeLog::new();
+    let integ = Integrator::new(at(8, 0, 0));
+    let f = export_period(Period::Hour, &log, &integ, None, 50.0, 30.0, now);
+    let settings = Settings::default();
+    let live = LiveState {
+        speed_used_mms: 1000.0,
+        measured_mms: Some(950.0),
+        direction: "▲ FORWARD".to_string(),
+        direction_sub: "along the belt (▲ arrow)".to_string(),
+        offset_mm: -12.5,
+    };
+    let out = sheets(
+        &f,
+        &log,
+        &settings,
+        Unit::M,
+        TimeBase::Hour,
+        None,
+        Some(&live),
+        now,
+    );
+    let summary = &out[0].1;
+    let item = |name: &str| summary.iter().find(|r| r[0] == name).unwrap().clone();
+    assert_eq!(
+        item("Belt speed (in use)"),
+        ["Belt speed (in use)", "3600", "m/h"]
+    );
+    assert_eq!(
+        item("Measured speed (now)"),
+        ["Measured speed (now)", "3420", "m/h"]
+    );
+    assert_eq!(
+        item("Direction (now)"),
+        ["Direction (now)", "▲ FORWARD", "along the belt (▲ arrow)"]
+    );
+    assert_eq!(
+        item("Load centre (now)"),
+        ["Load centre (now)", "-0.0125", "m"]
+    );
+
+    let still = LiveState {
+        speed_used_mms: 0.0,
+        measured_mms: None,
+        direction: "—".to_string(),
+        direction_sub: "no moving load seen".to_string(),
+        offset_mm: f64::NAN,
+    };
+    let out = sheets(
+        &f,
+        &log,
+        &settings,
+        Unit::M,
+        TimeBase::Hour,
+        None,
+        Some(&still),
+        now,
+    );
+    let summary = &out[0].1;
+    let item = |name: &str| summary.iter().find(|r| r[0] == name).unwrap().clone();
+    assert_eq!(item("Belt speed (in use)")[1], "");
+    assert_eq!(item("Measured speed (now)")[1], "");
+    assert_eq!(item("Load centre (now)")[1], "");
+
+    let out = sheets(
+        &f,
+        &log,
+        &settings,
+        Unit::M,
+        TimeBase::Hour,
+        None,
+        None,
+        now,
+    );
+    let summary = &out[0].1;
+    let item = |name: &str| summary.iter().find(|r| r[0] == name).unwrap().clone();
+    assert_eq!(
+        item("Measured speed (now)"),
+        ["Measured speed (now)", "", "m/h"]
+    );
+    assert_eq!(item("Direction (now)"), ["Direction (now)", "", ""]);
+    assert_eq!(item("Load centre (now)"), ["Load centre (now)", "", "m"]);
 }

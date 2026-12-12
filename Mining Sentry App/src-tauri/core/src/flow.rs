@@ -267,6 +267,11 @@ impl Integrator {
         self.total_since = wall;
     }
 
+    /// Start of the running minute (local wall time); None before the first step.
+    pub fn minute(&self) -> Option<NaiveDateTime> {
+        self.minute
+    }
+
     /// Volume of the running minute so far (mm³).
     pub fn running_minute_vol_mm3(&self) -> f64 {
         self.acc.vol
