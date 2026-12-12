@@ -1,1 +1,137 @@
 @import "tailwindcss";
+@import "dockview/dist/styles/dockview.css";
+
+/* The colours of both themes; `data-theme` on <html> picks one (lib/theme.ts). */
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ms-bg: #0b1622;
+  --ms-panel: #122233;
+  --ms-raised: #1a2d41;
+  --ms-ink: #e6edf5;
+  --ms-muted: #8a9bb0;
+  --ms-line: #26384a;
+  --ms-hover: #213850;
+  --ms-ok-face: #12351f;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --ms-bg: #ffffff;
+  --ms-panel: #f5f8fb;
+  --ms-raised: #ffffff;
+  --ms-ink: #0b1f33;
+  --ms-muted: #6b7a90;
+  --ms-line: #d9e1ea;
+  --ms-hover: #e4edf6;
+  --ms-ok-face: #e3f4ea;
+}
+
+@theme inline {
+  --color-bg: var(--ms-bg);
+  --color-panel: var(--ms-panel);
+  --color-raised: var(--ms-raised);
+  --color-ink: var(--ms-ink);
+  --color-muted: var(--ms-muted);
+  --color-line: var(--ms-line);
+  --color-hover: var(--ms-hover);
+  --color-ok-face: var(--ms-ok-face);
+}
+
+@theme {
+  /* Signal colours, the same in both themes. */
+  --color-accent: #0091d5;
+  --color-accent-hover: #0079b3;
+  --color-ok: #12a150;
+  --color-warn: #e08600;
+  --color-warn-hover: #c77700;
+  --color-bad: #d6363c;
+  --color-brand: #ffcd11;
+  --color-s1: #6d5df6;
+  --color-s2: #00a6a6;
+  --color-s3: #e04e9a;
+  --color-s4: #3b82f6;
+  --color-s5: #f59e0b;
+
+  /* The 8-pt grid: Tailwind's step is 4 px, so layouts use even steps (2 = 8 px). */
+  --spacing: 4px;
+
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-full: 9999px;
+
+  --text-*: initial;
+  --text-xs: 11px;
+  --text-sm: 13px;
+  --text-md: 15px;
+  --text-lg: 22px;
+  --text-xl: 32px;
+
+  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --ease: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-toast-in: toast-in var(--ease);
+
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--ms-bg);
+  color: var(--ms-ink);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  /* Every figure keeps its column. */
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  overflow: hidden;
+}
+
+/* Figures: JetBrains Mono, tabular. */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The dock follows the theme's tokens. */
+.dockview-theme-dark,
+.dockview-theme-light {
+  --dv-group-view-background-color: var(--ms-panel);
+  --dv-tabs-and-actions-container-background-color: var(--ms-bg);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--ms-panel);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--ms-bg);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--ms-panel);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--ms-bg);
+  --dv-tab-divider-color: var(--ms-line);
+  --dv-activegroup-visiblepanel-tab-color: var(--ms-ink);
+  --dv-activegroup-hiddenpanel-tab-color: var(--ms-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--ms-ink);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--ms-muted);
+  --dv-separator-border: var(--ms-line);
+  --dv-paneview-header-border-color: var(--ms-line);
+  --dv-tabs-and-actions-container-font-size: 11px;
+  --dv-tabs-and-actions-container-height: 32px;
+  --dv-floating-border: 1px solid var(--ms-line);
+  --dv-border-radius: 8px;
+  --dv-active-sash-color: var(--color-accent);
+  font-family: var(--font-sans);
+}
+
+.dv-tab {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
