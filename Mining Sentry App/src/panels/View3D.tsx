@@ -7,12 +7,14 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Html, Line, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { Snapshot } from "../backend/types";
-import { colorAt, type PaletteName } from "../lib/palette";
+import { g6 } from "../lib/format";
 import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
-import type { Unit } from "../lib/units";
+import { niceTicks } from "../lib/ticks";
+import { UNITS, type Unit } from "../lib/units";
 import { useApp } from "../state/store";
 import { composeView3D, LABEL_FAMILY, registerView3DCapture } from "./capture";
 import { sensorColor } from "./sensors";
+import { Surface } from "./view3d/Surface";
 
 // z is up in this world; the orbit controls take their up from the camera when they are made.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
@@ -21,10 +23,6 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const ELEV_DEG = 26;
 const AZIM_DEG = -62;
 const FOV_DEG = 30;
-/** The light the surface is shaded by, and its height component. */
-const LIGHT = new THREE.Vector3(-0.45, -0.55, 0.7).normalize();
-/** The wire mesh over the surface: the viewer's dark blue at 17 %. */
-const WIRE_COLOUR = new THREE.Color().setRGB(0.04, 0.12, 0.2, THREE.SRGBColorSpace);
 /** Labels stay under the dock's floating panels and the toasts. */
 const LABEL_Z: [number, number] = [10, 0];
 
@@ -75,12 +73,27 @@ interface SceneLabel {
   font: string;
 }
 
-/** Every label of the scene: the travel arrow, each sensor's name and the axis names. */
+/** The limits of the axes (mm), as the viewer's: x with its padding, ±1.45·half, 0..1.1·H. */
+function limits(f: Frame) {
+  return { x0: f.x0 - f.pad, x1: f.x1 + f.pad, y: f.yl, z: 1.1 * f.h };
+}
+
+/**
+ * Every label of the scene: the travel arrow, each sensor's name, the axis names and the
+ * ticks on round numbers of the display unit (5 bins, `.6g`).
+ */
 function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
   const small = `11px ${LABEL_FAMILY}`;
+  const tiny = `10px ${LABEL_FAMILY}`;
   const muted = themeColour("muted");
-  const xl = f.x1 + f.pad;
+  const u = UNITS[unit].f;
+  const lim = limits(f);
+  const span = lim.x1 - lim.x0;
+  const tick = (v: number, at: [number, number, number]): SceneLabel => ({ text: g6(v), at, colour: muted, font: tiny });
   return [
+    ...niceTicks(lim.x0 / u, lim.x1 / u, 5).map((v) => tick(v, [v * u, -lim.y - 0.1 * f.half, 0])),
+    ...niceTicks(-lim.y / u, lim.y / u, 5).map((v) => tick(v, [lim.x1 + 0.05 * span, v * u, 0])),
+    ...niceTicks(0, lim.z / u, 5).map((v) => tick(v, [lim.x1 + 0.04 * span, lim.y, v * u])),
     { text: "▲ BELT TRAVEL", at: [arrowX(f), 0.75 * f.yl, 0], colour: SIGNAL_COLOURS.accent, font: `700 ${small}` },
     ...f.sx.map((x, s): SceneLabel => ({
       text: `S${s + 1}`,
@@ -89,8 +102,8 @@ function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
       font: `700 13px ${LABEL_FAMILY}`,
     })),
     { text: `ACROSS BELT  X  (${unit})`, at: [(f.x0 + f.x1) / 2, -f.yl * 1.25, 0], colour: muted, font: small },
-    { text: `ALONG BELT  Y  (${unit})`, at: [xl * 1.08, 0, 0], colour: muted, font: small },
-    { text: `HEIGHT  Z  (${unit})`, at: [xl, f.yl, 0.55 * f.h], colour: muted, font: small },
+    { text: `ALONG BELT  Y  (${unit})`, at: [lim.x1 + 0.17 * span, 0, 0], colour: muted, font: small },
+    { text: `HEIGHT  Z  (${unit})`, at: [lim.x1 + 0.15 * span, lim.y, 0.55 * f.h], colour: muted, font: small },
   ];
 }
 
@@ -102,11 +115,31 @@ function SceneLabels({ f, unit }: { f: Frame; unit: Unit }) {
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
   if (!ready) return null;
-  return labelsOf(f, unit).map((l) => (
-    <Html key={l.text} position={l.at} center zIndexRange={LABEL_Z} pointerEvents="none">
+  return labelsOf(f, unit).map((l, i) => (
+    <Html key={i} position={l.at} center zIndexRange={LABEL_Z} pointerEvents="none">
       <span style={{ font: l.font, color: l.colour, whiteSpace: "pre" }}>{l.text}</span>
     </Html>
   ));
+}
+
+/** The axis lines along the front, the right side and up the back right corner. */
+function Axes({ f }: { f: Frame }) {
+  const { x0, x1, y, z } = limits(f);
+  const colour = themeColour("line");
+  return (
+    <group>
+      <Line points={[[x0, -y, 0], [x1, -y, 0]]} color={colour} lineWidth={1} />
+      <Line points={[[x1, -y, 0], [x1, y, 0]]} color={colour} lineWidth={1} />
+      <Line points={[[x1, y, 0], [x1, y, z]]} color={colour} lineWidth={1} />
+    </group>
+  );
+}
+
+/** Paints a fresh frame when the theme changes: the scene draws only on demand. */
+function ThemeRepaint({ theme }: { theme: string }) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => invalidate(), [theme, invalidate]);
+  return null;
 }
 
 /** The belt, its rails and the arrow of travel (its label is in `labelsOf`). */
@@ -172,95 +205,6 @@ function Sensor({ f, s, coverage }: { f: Frame; s: number; coverage: boolean }) 
         color={themeColour("ink")}
         lineWidth={0.6}
       />
-    </group>
-  );
-}
-
-/**
- * The height surface: nx × ny vertices updated in place from the snapshot, coloured by the
- * palette over the applied range and shaded by the slope; cells a sensor does not see are
- * left out (their corners lie on the belt).
- */
-function Surface({ snap, palette, lo, hi, mesh }: { snap: Snapshot; palette: PaletteName; lo: number; hi: number; mesh: boolean }) {
-  const { nx, ny } = snap;
-  const invalidate = useThree((s) => s.invalidate);
-  const geometry = useMemo(() => {
-    const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(nx * ny * 3), 3));
-    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(nx * ny * 3), 3));
-    return g;
-  }, [nx, ny]);
-  const seen = useRef<Uint8Array | null>(null);
-  useEffect(() => () => geometry.dispose(), [geometry]);
-
-  useEffect(() => {
-    const { surface, xs, ys } = snap.arrays;
-    if (!surface || surface.length < nx * ny) return;
-    const pos = geometry.getAttribute("position") as THREE.BufferAttribute;
-    const col = geometry.getAttribute("color") as THREE.BufferAttribute;
-    const p = pos.array as Float32Array;
-    const covered = new Uint8Array(nx * ny);
-    for (let r = 0; r < ny; r++) {
-      for (let c = 0; c < nx; c++) {
-        const i = r * nx + c;
-        const v = surface[i];
-        covered[i] = Number.isNaN(v) ? 0 : 1;
-        p[3 * i] = xs[c];
-        p[3 * i + 1] = ys[r];
-        p[3 * i + 2] = covered[i] ? v : 0;
-      }
-    }
-    pos.needsUpdate = true;
-
-    // The triangles change only with the cells the sensors see.
-    const before = seen.current;
-    if (!before || before.length !== covered.length || before.some((v, i) => v !== covered[i])) {
-      const index: number[] = [];
-      for (let r = 0; r < ny - 1; r++) {
-        for (let c = 0; c < nx - 1; c++) {
-          const a = r * nx + c;
-          const b = a + 1;
-          const d = a + nx;
-          const e = d + 1;
-          if (covered[a] && covered[b] && covered[d] && covered[e]) index.push(a, b, e, a, e, d);
-        }
-      }
-      geometry.setIndex(index);
-      seen.current = covered;
-    }
-    geometry.computeVertexNormals();
-
-    // Palette colour at the height, shaded by the slope towards the light as the viewer's.
-    const nrm = geometry.getAttribute("normal") as THREE.BufferAttribute;
-    const out = col.array as Float32Array;
-    const span = Math.max(hi - lo, 1e-9);
-    const tint = new THREE.Color();
-    const normal = new THREE.Vector3();
-    for (let i = 0; i < nx * ny; i++) {
-      const [r, g, b] = colorAt(palette, (p[3 * i + 2] - lo) / span);
-      normal.fromBufferAttribute(nrm, i);
-      const shade = Math.min(1.04, Math.max(0.55, 0.55 + (0.45 * Math.abs(normal.dot(LIGHT))) / LIGHT.z));
-      const k = shade / 255;
-      tint.setRGB(Math.min(1, r * k), Math.min(1, g * k), Math.min(1, b * k), THREE.SRGBColorSpace);
-      out[3 * i] = tint.r;
-      out[3 * i + 1] = tint.g;
-      out[3 * i + 2] = tint.b;
-    }
-    col.needsUpdate = true;
-    geometry.computeBoundingSphere();
-    invalidate();
-  }, [snap, palette, lo, hi, geometry, nx, ny, invalidate]);
-
-  return (
-    <group>
-      <mesh geometry={geometry}>
-        <meshBasicMaterial vertexColors side={THREE.DoubleSide} />
-      </mesh>
-      {mesh && (
-        <mesh geometry={geometry}>
-          <meshBasicMaterial color={WIRE_COLOUR} wireframe transparent opacity={0.17} depthWrite={false} />
-        </mesh>
-      )}
     </group>
   );
 }
@@ -391,6 +335,8 @@ export default function View3D() {
         }}
       >
         <color attach="background" args={[background]} />
+        <ThemeRepaint theme={theme} />
+        <Axes f={f} />
         <Belt f={f} />
         {f.sx.map((_, s) => (
           <Sensor key={s} f={f} s={s} coverage={coverage} />
@@ -405,11 +351,10 @@ export default function View3D() {
         <span className="whitespace-pre text-xs text-muted">{snap.subtitle_3d}</span>
       </div>
       {snap.overlay && (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4">
-          <p className="whitespace-pre-line rounded-md border border-warn bg-raised p-3 text-center text-sm text-ink">
-            {snap.overlay}
-          </p>
-        </div>
+        // Centred at 0.55 of the height from the bottom, as the viewer's box.
+        <p className="pointer-events-none absolute left-1/2 top-[45%] -translate-x-1/2 -translate-y-1/2 whitespace-pre rounded-md border border-warn bg-raised p-3 text-center text-sm text-ink">
+          {snap.overlay}
+        </p>
       )}
     </div>
   );

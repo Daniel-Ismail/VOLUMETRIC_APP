@@ -22,18 +22,33 @@ test("a snapshot without a picture to capture says so in a toast", async () => {
   expect(toastTexts()).toEqual(["could not save the snapshot: nothing to capture"]);
 });
 
-test("a saved snapshot leaves its message to the footer", async () => {
+test("with the 3D view closed another canvas is not saved", async () => {
   document.body.append(document.createElement("canvas"));
-  invoke.mockResolvedValue("C:\\MiningSentry\\exports\\tof_snapshot_20261212_101500.png");
   await saveSnapshot();
+  expect(invoke).not.toHaveBeenCalled();
+  expect(toastTexts()).toEqual(["could not save the snapshot: nothing to capture"]);
+});
+
+test("a saved snapshot leaves its message to the footer", async () => {
+  const withdraw = registerView3DCapture(() => "data:image/png;base64,AA");
+  invoke.mockResolvedValue("C:\\MiningSentry\\exports\\tof_snapshot_20261212_101500.png");
+  try {
+    await saveSnapshot();
+  } finally {
+    withdraw();
+  }
   expect(invoke).toHaveBeenCalledWith("save_snapshot_png", { base64: "data:image/png;base64,AA" });
   expect(toastTexts()).toEqual([]);
 });
 
 test("a snapshot the app could not write leaves its message to the footer", async () => {
-  document.body.append(document.createElement("canvas"));
+  const withdraw = registerView3DCapture(() => "data:image/png;base64,AA");
   invoke.mockRejectedValue("Access is denied. (os error 5)");
-  await saveSnapshot();
+  try {
+    await saveSnapshot();
+  } finally {
+    withdraw();
+  }
   expect(toastTexts()).toEqual([]);
 });
 

@@ -46,16 +46,17 @@ test("composeView3D paints the background, the image and every text of the panel
   expect(fillRect.fill).toBe("#122233");
   expect(calls.find((c) => c.name === "drawImage")!.args).toEqual([image, 0, 0, 1600, 800]);
   expect(calls.filter((c) => c.name === "setTransform").at(-1)!.args).toEqual([2, 0, 0, 2, 0, 0]);
-  // The box is centred on the 800 × 400 CSS px view: 2 lines of 16 px and 12 px padding.
+  // The box is centred across the 800 × 400 CSS px view and at 0.55 of its height from the
+  // bottom (y 180): 2 lines of 16 px and 12 px padding.
   expect(calls.filter((c) => c.name === "fillText").map((c) => [...c.args, c.fill])).toEqual([
     ["▲ BELT TRAVEL", 120, 90, "#0091d5"],
     ["S1", 300, 40, "#6d5df6"],
     ["3D HEIGHT MAP", 8, 8, "#e6edf5"],
     ["belt 800 mm  ·  spacing 300 mm", 8, 28, "#8a9bb0"],
-    ["Board is SILENT - nothing is printed.", 400, 184, "#e6edf5"],
-    ["Press the blue USER button 1×.", 400, 200, "#e6edf5"],
+    ["Board is SILENT - nothing is printed.", 400, 164, "#e6edf5"],
+    ["Press the blue USER button 1×.", 400, 180, "#e6edf5"],
   ]);
-  expect(calls.find((c) => c.name === "roundRect")!.args).toEqual([400 - 123, 172, 246, 56, 8]);
+  expect(calls.find((c) => c.name === "roundRect")!.args).toEqual([400 - 123, 152, 246, 56, 8]);
 });
 
 test("without an overlay no box is drawn", () => {

@@ -3,8 +3,10 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   plugins: [react()],
-  // react-three-fiber names its ES module build only in `module`: take that one, as the app does.
-  resolve: { mainFields: ["module", "jsnext:main", "jsnext", "main"] },
+  // The fields the app's bundle reads (Vite's browser defaults), then `main`. react-three-fiber,
+  // drei and maath name their ES module builds only in `module`; without it the tests load
+  // their CommonJS builds, which require three's deprecated CommonJS build.
+  resolve: { mainFields: ["browser", "module", "jsnext:main", "jsnext", "main"] },
   test: {
     environment: "jsdom",
     globals: true,

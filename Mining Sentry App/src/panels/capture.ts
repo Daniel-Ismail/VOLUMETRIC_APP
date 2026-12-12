@@ -69,7 +69,8 @@ export function composeView3D(ctx: CanvasRenderingContext2D, image: CanvasImageS
     const w = Math.max(...lines.map((t) => ctx.measureText(t).width)) + 2 * OVERLAY_PAD;
     const h = lines.length * OVERLAY_LINE + 2 * OVERLAY_PAD;
     const cx = width / dpr / 2;
-    const top = (height / dpr - h) / 2;
+    // Centred at 0.55 of the height from the bottom, as the viewer's box.
+    const top = 0.45 * (height / dpr) - h / 2;
     ctx.beginPath();
     ctx.roundRect(cx - w / 2, top, w, h, OVERLAY_RADIUS);
     ctx.fillStyle = colours.raised;

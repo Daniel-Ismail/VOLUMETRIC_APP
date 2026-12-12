@@ -37,7 +37,8 @@ function lut(palette: PaletteName): string[] {
 /**
  * Draws the top view of `snap` on `ctx`, filling the canvas: one rectangle per covered mesh
  * cell in `palette` over the colour range `lo`..`hi` (mm), the footprint of each sensor
- * dashed in its colour, the blocked zones outlined and the load centre marked.
+ * dashed in its colour, the blocked zones outlined and the load centre marked. Ticks and
+ * the axis name are in `unit`.
  */
 export function drawTopView(
   ctx: CanvasRenderingContext2D,
@@ -45,6 +46,7 @@ export function drawTopView(
   palette: PaletteName,
   lo: number,
   hi: number,
+  unit: Unit = snap.unit as Unit,
 ): void {
   const canvas = ctx.canvas;
   const w = canvas.clientWidth || canvas.width;
@@ -72,7 +74,6 @@ export function drawTopView(
   const py = (y: number) => MARGIN.top + (vy1 - y) * ky;
 
   // Grid and tick labels on round numbers of the display unit.
-  const unit = snap.unit as Unit;
   const f = UNITS[unit].f;
   const xt = niceTicks(vx0 / f, vx1 / f, 6);
   const yt = niceTicks(vy0 / f, vy1 / f, Math.max(2, Math.min(6, Math.floor(ph / 24))));
@@ -207,6 +208,8 @@ export function TopView() {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(box);
+  // One unit for the whole panel: the map, the colour bar and the range fields.
+  const unit = (settings?.units ?? snap?.unit ?? "mm") as Unit;
 
   useEffect(() => {
     const el = canvas.current;
@@ -221,10 +224,9 @@ export function TopView() {
     const ctx = el.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawTopView(ctx, snap, snap.palette, range[0], range[1]);
-  }, [snap, range, size, theme]);
+    drawTopView(ctx, snap, snap.palette, range[0], range[1], unit);
+  }, [snap, range, size, theme, unit]);
 
-  const unit = (settings?.units ?? snap?.unit ?? "mm") as Unit;
   const palette = snap?.palette ?? settings?.palette ?? "THERMAL";
   const [lo, hi] = range;
 

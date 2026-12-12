@@ -15,16 +15,15 @@ import { useApp } from "./store";
  */
 export function followAppliedRange(clock: () => number = () => performance.now() / 1000): () => void {
   const auto = new AutoRange();
-  let last: Snapshot | null = null;
+  let wasAuto = false;
 
   function apply(snap: Snapshot) {
     const app = useApp.getState();
     const { lo_mm: lo, hi_mm, auto: on } = snap.range;
-    // AUTO starts afresh from the top in force when it is switched on, and from nothing
-    // when the picture changes shape or height.
-    if (last && (last.res !== snap.res || last.h_mm !== snap.h_mm)) auto.reset();
-    else if (on && !last?.range.auto) auto.reset(app.range[1]);
-    last = snap;
+    // AUTO starts afresh from the top in force when it is switched on; a rebuild of the
+    // picture (resolution, belt height) keeps its top and its memory, as the viewer's.
+    if (on && !wasAuto) auto.reset(app.range[1]);
+    wasAuto = on;
 
     const unit = (app.settings?.units ?? snap.unit) as Unit;
     const top = on ? auto.update(snap.kpis.peak_mm, clock(), lo, unit) : (hi_mm ?? snap.h_mm);

@@ -49,3 +49,11 @@ test("the range is written only when it changes", () => {
   publish({ lo_mm: 0, hi_mm: 600, auto: false }, 0, 0.1);
   expect(useApp.getState().range).toBe(before);
 });
+
+test("AUTO keeps its top and its memory when the picture is rebuilt", () => {
+  publish({ lo_mm: 0, hi_mm: null, auto: true }, 900, 0);
+  expect(useApp.getState().range).toEqual([0, 1000]);
+  // A new belt height 0.5 s later: the 900 mm peak is still remembered, the top stays.
+  publish({ lo_mm: 0, hi_mm: null, auto: true }, 100, 0.5, 1000);
+  expect(useApp.getState().range).toEqual([0, 1000]);
+});
