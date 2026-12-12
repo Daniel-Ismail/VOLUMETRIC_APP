@@ -1,0 +1,95 @@
+//! The command-line arguments, as the viewer's `main()` defines them.
+//!
+//! Arguments that also live in the settings file (`--height`, `--width`, `--speed`) are unset
+//! unless given, so only what is typed overrides the file.
+
+use std::path::PathBuf;
+
+use clap::Parser;
+use mining_sentry_core::settings::{Settings, SpeedMode};
+use mining_sentry_core::units::{SpeedArg, parse_speed_arg};
+
+/// Baud rate of the board's serial link.
+const BAUD: u32 = 921600;
+/// Default number of sensors across the belt.
+const NUM_SENSORS: usize = 3;
+/// Default mesh samples per zone, and the bounds `--mesh` is clipped to.
+const MESH_PER_ZONE: usize = 4;
+const MESH_MIN: i64 = 1;
+const MESH_MAX: i64 = 8;
+
+/// `--mesh` read as a whole number and clipped to 1..8, as the viewer does after parsing
+/// (`int(np.clip(args.mesh, 1, 8))`); the help text's "2..8" is the viewer's own wording.
+fn parse_mesh(text: &str) -> Result<usize, String> {
+    let n: i64 = text
+        .trim()
+        .parse()
+        .map_err(|_| format!("invalid int value: {text:?}"))?;
+    Ok(n.clamp(MESH_MIN, MESH_MAX) as usize)
+}
+
+/// `--speed` checked with the viewer's rules; the text is kept and read again by
+/// [`Args::apply_to`].
+fn check_speed(text: &str) -> Result<String, String> {
+    parse_speed_arg(text).map(|_| text.to_string())
+}
+
+/// The arguments the app accepts.
+#[derive(Debug, Clone, PartialEq, Parser)]
+#[command(
+    name = "MiningSentry",
+    about = "Live 3D conveyor-belt view of the ToF sensors"
+)]
+pub struct Args {
+    /// serial port, e.g. COM7 (default: auto)
+    #[arg(long)]
+    pub port: Option<String>,
+    #[arg(long, default_value_t = BAUD)]
+    pub baud: u32,
+    /// simulated belt, no hardware
+    #[arg(long)]
+    pub demo: bool,
+    /// sensor to belt (mm; default: the saved value, else 800)
+    #[arg(long, allow_negative_numbers = true)]
+    pub height: Option<f64>,
+    /// adjacent sensor spacing (mm; default: the saved value, else 300)
+    #[arg(long, allow_negative_numbers = true)]
+    pub width: Option<f64>,
+    #[arg(long, default_value_t = NUM_SENSORS)]
+    pub sensors: usize,
+    /// mesh samples per zone (2..8)
+    #[arg(long, default_value_t = MESH_PER_ZONE, value_parser = parse_mesh, allow_negative_numbers = true)]
+    pub mesh: usize,
+    /// belt speed, e.g. "120 m/min" or "400 ft/min" (MANUAL), or "board" / "sensors" (default: the saved value)
+    #[arg(long, value_parser = check_speed)]
+    pub speed: Option<String>,
+    /// play back the frames file of a recording (exports/recording_*_frames.csv) instead of a port
+    #[arg(long, value_name = "FILE")]
+    pub replay: Option<PathBuf>,
+}
+
+impl Args {
+    /// Applies the arguments that override the settings file: `--height` and `--width` win over
+    /// the saved values without a range check, `--speed` sets the speed mode, and a typed speed
+    /// also sets the speed with the mode MANUAL (not checked against the largest speed, as in
+    /// the viewer).
+    pub fn apply_to(&self, s: &mut Settings) -> Result<(), String> {
+        if let Some(h) = self.height {
+            s.belt_height_mm = h;
+        }
+        if let Some(w) = self.width {
+            s.spacing_mm = w;
+        }
+        if let Some(text) = &self.speed {
+            match parse_speed_arg(text)? {
+                SpeedArg::Manual(mms) => {
+                    s.speed_mms = mms;
+                    s.speed_mode = SpeedMode::Manual;
+                }
+                SpeedArg::Board => s.speed_mode = SpeedMode::Board,
+                SpeedArg::Sensors => s.speed_mode = SpeedMode::Sensors,
+            }
+        }
+        Ok(())
+    }
+}
