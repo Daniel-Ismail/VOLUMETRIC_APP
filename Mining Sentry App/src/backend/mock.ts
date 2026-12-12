@@ -5,9 +5,23 @@
 import { MAGIC } from "./decode";
 import type { Backend } from "./types";
 import { mockCommands, tareLine } from "./mock/commands";
-import { RATE_HZ, newMockState, publish } from "./mock/scene";
+import { N, RATE_HZ, RES, emptyBeltTare, newMockState, publish, type MockState } from "./mock/scene";
+import { UNITS, ulen } from "../lib/units";
 
 type Listener = (payload: unknown) => void;
+
+/** The terminal's last line of a finished tare test, as the engine's. */
+const TARE_SAVED = "tare saved → settings.json";
+
+/** The terminal line of sensor `s` (0-based) after a tare test, as the engine writes it. */
+function tareSummary(st: MockState, s: number, frames: number): string {
+  const unit = st.settings.units;
+  const own = st.tare!.subarray(s * RES * RES, (s + 1) * RES * RES);
+  const mean = own.reduce((a, b) => a + b, 0) / own.length;
+  const sd = Math.sqrt(own.reduce((a, b) => a + (b - mean) ** 2, 0) / own.length);
+  const sigma = ulen(sd, unit, UNITS[unit].dec + 1);
+  return `${RES}x${RES} S${s + 1} avg ${ulen(mean, unit)} ${unit} · σ ${sigma} · ${frames} frames · 0 dropped`;
+}
 
 /** How long a command's footer message stays (s), as in the engine. */
 const FLASH_S = 4;
@@ -41,11 +55,13 @@ export function mockBackend(): Backend & { dispose(): void } {
     }
     latest = publish(st, seq, t, dt);
     if (st.tareTest && t - st.tareTest.start >= st.tareTest.seconds) {
+      const frames = Math.round(st.tareTest.seconds * RATE_HZ);
       st.tareTest = null;
-      st.tareUndo.push(st.tareExists);
-      st.tareExists = true;
-      tareLine(st, "tare saved · 8x8 S1 S2 S3");
-      emit("toast", { text: "tare saved", tone: "ok", ms: 3000 });
+      st.tareUndo.push(st.tare);
+      st.tare = emptyBeltTare(st.settings.belt_height);
+      for (let s = 0; s < N; s++) tareLine(st, tareSummary(st, s, frames));
+      tareLine(st, TARE_SAVED);
+      emit("toast", { text: TARE_SAVED, tone: "ok", ms: 3000 });
       saved();
     }
   }

@@ -9,6 +9,7 @@ import { openPanel } from "./panels";
 
 const PANEL_BUTTONS: [PanelId, string][] = [
   ["dashboard", "DASHBOARD"],
+  ["filter", "OUTLIER FILTER"],
   ["spike", "SPIKE MONITOR"],
   ["export", "EXPORT"],
   ["settings", "SETTINGS"],

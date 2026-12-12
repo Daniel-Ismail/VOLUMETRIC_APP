@@ -5,10 +5,12 @@ import type { IDockviewPanelProps } from "dockview-react";
 import type { PanelId } from "./ids";
 import { Belt } from "./Belt";
 import { Connection } from "./Connection";
+import { Filter } from "./Filter";
 import { KeyFigures } from "./KeyFigures";
 import { Placeholder } from "./Placeholder";
 import { Profile } from "./Profile";
 import { RawData } from "./RawData";
+import { Tare } from "./Tare";
 import { TopView } from "./TopView";
 import { View3DPanel } from "./View3DPanel";
 
@@ -18,9 +20,9 @@ export const PANEL_COMPONENTS: Record<PanelId, FunctionComponent<IDockviewPanelP
   profile: Profile,
   kpis: KeyFigures,
   raw: RawData,
-  tare: Placeholder,
+  tare: Tare,
   belt: Belt,
-  filter: Placeholder,
+  filter: Filter,
   connection: Connection,
   settings: Placeholder,
   dashboard: Placeholder,

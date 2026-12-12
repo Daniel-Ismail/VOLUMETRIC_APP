@@ -107,8 +107,10 @@ export interface MockState {
   recording: boolean;
   link: { text: string; ok: boolean; demo: boolean; replay: boolean };
   filter: { on: boolean; max_h_mm: number; spike_mm: number; confirm: number };
-  tareExists: boolean;
-  tareUndo: boolean[];
+  /** The tare distances, n·res² mm in view order (NaN = not set); null when none is set. */
+  tare: Float32Array | null;
+  /** Earlier tares, the newest last, for UNDO. */
+  tareUndo: (Float32Array | null)[];
   tareLog: string[];
   tareTest: TareTest | null;
   totalMm3: number;
@@ -135,7 +137,7 @@ export function newMockState(): MockState {
     recording: false,
     link: { text: `COM3${DOT}${BAUD}`, ok: true, demo: false, replay: false },
     filter: { on: true, max_h_mm: 680, spike_mm: 120, confirm: 3 },
-    tareExists: false,
+    tare: null,
     tareUndo: [],
     tareLog: [],
     tareTest: null,
@@ -153,11 +155,37 @@ export function newMockState(): MockState {
   };
 }
 
+/** The progress bar of a tare test is this many characters wide. */
+const TARE_BAR = 24;
+
+/** Whether a tare is set for any zone. */
+export function tareExists(st: MockState): boolean {
+  return st.tare !== null && st.tare.some(Number.isFinite);
+}
+
+/**
+ * What a tare test measures on the empty belt: the belt height give or take a few mm per zone,
+ * the same every time.
+ */
+export function emptyBeltTare(h: number): Float32Array {
+  const rnd = noise(RES);
+  return Float32Array.from({ length: N * RES * RES }, () => Math.round((h + 12 * rnd()) * 10) / 10);
+}
+
 const TARE_HELP = [
   "Belt EMPTY -> set the time -> START TARE.",
   "Every zone's distance is averaged and saved;",
   "height = tare - distance from then on.",
 ];
+
+/** The tare terminal as the engine publishes it: the log, the progress bar during a test, else the help. */
+function tareLog(st: MockState, test: { progress: number; text: string } | null): string[] {
+  if (test) {
+    const k = Math.min(Math.round(test.progress * TARE_BAR), TARE_BAR);
+    return [...st.tareLog, `[${"#".repeat(k)}${".".repeat(TARE_BAR - k)}] ${test.text}`];
+  }
+  return st.tareLog.length ? [...st.tareLog] : [...TARE_HELP];
+}
 
 /** One publication of the simulated belt: the snapshot bytes at time `t`. */
 export function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array {
@@ -220,8 +248,9 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
     }
   }
   const avg = Float32Array.from(st.avg);
-  const tareDist = new Float32Array(zones).fill(st.tareExists ? h : Number.NaN);
-  const tareLive = new Float32Array(zones).fill(st.tareTest ? h : Number.NaN);
+  const exists = tareExists(st);
+  const tareDist = st.tare ? Float32Array.from(st.tare) : new Float32Array(zones).fill(Number.NaN);
+  const tareLive = st.tareTest ? emptyBeltTare(h) : new Float32Array(zones).fill(Number.NaN);
 
   // Key figures.
   const dx = xs.length > 1 ? xs[1] - xs[0] : 0;
@@ -350,19 +379,19 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
     : null;
   const tabText = tareTest
     ? `TARE  ${Math.floor(100 * tareTest.progress)}%`
-    : st.tareExists
+    : exists
       ? s.tare_on
         ? "TARE  ●"
         : "TARE  ○"
       : "TARE";
-  const fillSquare = 2 * s.fill_around + 1;
+  const sq = `${2 * s.fill_around + 1}×${2 * s.fill_around + 1}`;
   const linkPill: [string, Tone] = [
     `${st.link.ok ? "●  " : "○  "}${st.link.text}`,
     st.link.ok ? (st.link.demo ? "warn" : "ok") : "bad",
   ];
   const runPill: [string, Tone] = st.paused ? ["○  PAUSED", "warn"] : st.recording ? ["●  REC", "bad"] : ["●  LIVE", "accent"];
   const foot = len(2 * half);
-  const tareText = st.tareExists ? `tare ${RES}×${RES} ${s.tare_on ? "ON" : "OFF"}` : "no tare (flat belt)";
+  const tareText = exists ? `tare ${RES}×${RES} ${s.tare_on ? "ON" : "OFF"}` : "no tare (flat belt)";
 
   const arrays: [string, Float32Array | Uint8Array][] = [
     ["surface", surface],
@@ -470,20 +499,25 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
       labels: {
         max_h: `MAX HEIGHT  ${len(st.filter.max_h_mm)} ${unit}`,
         spike: `SPIKE  > ${len(st.filter.spike_mm)} ${unit}`,
-        confirm: `CONFIRM  ${st.filter.confirm}`,
-        fill: `FILL  ${s.fill_mode} → ${fillSquare}×${fillSquare}`,
+        confirm: st.filter.confirm > 1 ? `CONFIRM  ${st.filter.confirm}` : "CONFIRM  off",
+        fill: { hold: `FILL  hold → ${sq}`, avg: `FILL  avg ${sq}`, zero: "FILL  zero" }[s.fill_mode],
       },
     },
     tare: {
       on: s.tare_on,
-      exists: st.tareExists,
+      exists,
       test: tareTest,
-      log: st.tareLog.length ? [...st.tareLog] : [...TARE_HELP],
+      log: tareLog(st, tareTest),
       tab_text: tabText,
-      per_sensor: Array.from({ length: N }, (_, i): [string, string] => [
-        `S${i + 1}  TARE ${RES}×${RES}`,
-        st.tareExists ? `avg ${len(h)} ${unit}` : "not set",
-      ]),
+      per_sensor: Array.from({ length: N }, (_, i): [string, string] => {
+        if (tareTest) return [`S${i + 1}  MEASURING`, tareTest.text];
+        const own = Array.from(tareDist.subarray(i * RES * RES, (i + 1) * RES * RES)).filter(Number.isFinite);
+        const mean = own.reduce((a, b) => a + b, 0) / own.length;
+        return [
+          `S${i + 1}  TARE ${RES}×${RES}${s.tare_on ? "" : "  OFF"}`,
+          own.length ? `avg ${len(mean)} ${unit}` : "not set",
+        ];
+      }),
     },
     warnings: {
       blocked: null,

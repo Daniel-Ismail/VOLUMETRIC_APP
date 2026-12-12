@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 
 export interface NumberFieldProps {
   label?: string;
+  /** The field's accessible name when it has no visible label. */
+  "aria-label"?: string;
   /** The value shown; null shows an empty field. */
   value: number | null;
   /** How the value is written in the field. */
@@ -39,8 +41,8 @@ export function parseNumber(text: string): number | null {
  * parse or lies outside min..max is refused and the old value comes back.
  */
 export function NumberField({
-  label, value, format = String, onCommit, onRefuse, allowEmpty = false, min, max, unit, disabled,
-  className = "",
+  label, "aria-label": ariaLabel, value, format = String, onCommit, onRefuse, allowEmpty = false, min, max, unit,
+  disabled, className = "",
 }: NumberFieldProps) {
   const shown = value === null ? "" : format(value);
   const [text, setText] = useState(shown);
@@ -73,6 +75,7 @@ export function NumberField({
         <input
           type="text"
           inputMode="decimal"
+          aria-label={ariaLabel}
           value={text}
           disabled={disabled}
           onChange={(e) => setText(e.target.value)}

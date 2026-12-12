@@ -5,7 +5,7 @@ import type { AppInfo, PortEntry, Settings, SettingsReply } from "../types";
 import { g6 } from "../../lib/format";
 import { BAUD } from "../../lib/serial";
 import { fmtIn, ulen } from "../../lib/units";
-import { DOT, N, RATE_HZ, RES, SEP, type MockState, localMs } from "./scene";
+import { DOT, N, RATE_HZ, RES, SEP, type MockState, localMs, tareExists } from "./scene";
 import { dashboardData, exportData, spikeData } from "./windows";
 
 /** What the commands need from the running mock besides its state. */
@@ -33,12 +33,21 @@ const MODE_CHANGE_TEXT: Record<Settings["speed_mode"], string> = {
   sensors: "SENSORS: the belt speed is measured from the movement of the material",
 };
 
-/** A line of the tare terminal, stamped with the local time; the last twelve stay. */
+/** How many lines the tare terminal keeps, as the engine's. */
+const TARE_LOG_LINES = 10;
+
+/** A line of the tare terminal, stamped with the local time; the last ten stay. */
 export function tareLine(st: MockState, msg: string) {
   const d = new Date(localMs());
   const time = d.toISOString().substring(11, 19);
   st.tareLog.push(`${time}  ${msg}`);
-  if (st.tareLog.length > 12) st.tareLog.shift();
+  if (st.tareLog.length > TARE_LOG_LINES) st.tareLog.shift();
+}
+
+/** A tare command's reply, also written to the terminal as the engine does. */
+function logged(st: MockState, text: string): string {
+  tareLine(st, text);
+  return text;
 }
 
 /** The command table of the mock, by command name. */
@@ -118,48 +127,46 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       return text;
     },
     tare_cancel: () => {
-      if (!st.tareTest) return "no tare test is running";
+      if (!st.tareTest) return logged(st, "no tare test is running");
       st.tareTest = null;
-      const text = `tare test cancelled${DOT}nothing changed`;
-      tareLine(st, text);
-      return text;
+      return logged(st, `tare test cancelled${DOT}nothing changed`);
     },
     tare_toggle: ({ on }) => {
       st.settings.tare_on = Boolean(on);
       saved();
-      return on ? "tare ON" : `tare OFF${DOT}every zone uses the belt height`;
+      return logged(st, on ? "tare ON" : `tare OFF${DOT}every zone uses the belt height`);
     },
     tare_edit: ({ sensor, zone, mm }) => {
       const s = Number(sensor);
       const z = Number(zone);
       if (!(Number.isInteger(s) && s >= 0 && s < N && Number.isInteger(z) && z >= 0 && z < RES * RES)) {
-        return "! no such zone";
+        return logged(st, "! no such zone");
       }
-      const h = st.settings.belt_height;
       const unit = st.settings.units;
-      if (mm !== null && !(typeof mm === "number" && mm >= 1 && mm <= 4 * h)) {
+      if (mm !== null && !(typeof mm === "number" && mm >= 10 && mm <= 10000)) {
         const shown = typeof mm === "number" ? fmtIn(mm, unit) : String(mm);
-        return `! '${shown}' is not a distance (${fmtIn(1, unit)}..${fmtIn(4 * h, unit)} ${unit})`;
+        return logged(st, `! '${shown}' is not a distance (${fmtIn(10, unit)}..${fmtIn(10000, unit)} ${unit})`);
       }
-      st.tareUndo.push(st.tareExists);
-      st.tareExists = true;
+      st.tareUndo.push(st.tare && Float32Array.from(st.tare));
+      st.tare ??= new Float32Array(N * RES * RES).fill(Number.NaN);
+      st.tare[s * RES * RES + z] = mm === null ? Number.NaN : (mm as number);
       saved();
       const val = mm === null ? "not set (belt height)" : `${ulen(mm as number, unit)} ${unit}`;
-      return `S${s + 1} R${Math.floor(z / RES) + 1} C${(z % RES) + 1} = ${val}`;
+      return logged(st, `S${s + 1} R${Math.floor(z / RES) + 1} C${(z % RES) + 1} = ${val}`);
     },
     tare_undo: () => {
       const prev = st.tareUndo.pop();
-      if (prev === undefined) return "nothing to undo";
-      st.tareExists = prev;
+      if (prev === undefined) return logged(st, "nothing to undo");
+      st.tare = prev;
       saved();
-      return `undone${DOT}previous tare back`;
+      return logged(st, `undone${DOT}previous tare back`);
     },
     tare_clear: () => {
-      if (!st.tareExists) return "no 8x8 tare to clear";
-      st.tareUndo.push(true);
-      st.tareExists = false;
+      if (!tareExists(st)) return logged(st, `no ${RES}x${RES} tare to clear`);
+      st.tareUndo.push(st.tare);
+      st.tare = null;
       saved();
-      return "8x8 tare cleared (UNDO brings it back)";
+      return logged(st, `${RES}x${RES} tare cleared (UNDO brings it back)`);
     },
     filter_set: ({ on, maxHMm, spikeMm, confirm }) => {
       const f = st.filter;
