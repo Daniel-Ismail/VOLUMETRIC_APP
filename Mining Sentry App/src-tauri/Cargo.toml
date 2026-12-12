@@ -32,6 +32,9 @@ dirs = "7"
 rusqlite = { version = "0.44", features = ["bundled"] }
 crossbeam-channel = "0.5"
 serialport = { version = "4", default-features = false }
+arc-swap = "1"
+csv = "1"
+base64 = "0.22"
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

@@ -328,3 +328,21 @@ fn the_refresh_drops_a_silent_sensor_without_other_frames() {
     assert!(filter.blocked_zones().is_empty());
     assert_eq!(filter.blocked_text(&NAMES), None);
 }
+
+#[test]
+fn outlier_zones_follow_the_last_frame() {
+    let s = FilterSettings {
+        on: true,
+        max_height_mm: 680.0,
+        spike_mm: 120.0,
+        confirm: 3,
+        fill: FillMode::Zero,
+        around: 1,
+    };
+    let mut f = ZoneFilter::new(1, 2);
+    assert_eq!(f.outlier_zones(), vec![false; 4]);
+    f.apply(0, &[750.0, 0.0, 0.0, 0.0], 1.0, &s);
+    assert_eq!(f.outlier_zones(), vec![true, false, false, false]);
+    f.apply(0, &[0.0, 0.0, 0.0, 0.0], 1.1, &s);
+    assert_eq!(f.outlier_zones(), vec![false; 4]);
+}

@@ -276,3 +276,43 @@ fn bad_input_does_not_panic() {
     assert_eq!(one.zones[2], Some(vec![2.0]));
     assert_eq!(Tare::from_json(&json!("tare"), 3, 8), Tare::new(3, 8));
 }
+
+#[test]
+fn test_summary_and_running_means() {
+    // Sensor 0: four steady 2x2 frames and one far reading in zone 0; sensor 1: two frames
+    // (too few); zone 3 of sensor 0 never reads.
+    let mut test = TareTest::start(TestMode::Seconds(5.0), 2, 0.0);
+    assert!(test.running_means(2).is_none());
+    for k in 0..4 {
+        let z0 = if k == 3 { 900.0 } else { 500.0 };
+        test.feed(0, &[z0, 600.0, 700.0, 0.0], 0.1);
+    }
+    test.feed(1, &[400.0, 400.0, 400.0, 400.0], 0.1);
+    test.feed(1, &[402.0, 402.0, 402.0, 402.0], 0.2);
+    assert_eq!(test.frames_done(), 2);
+
+    let means = test.running_means(2).unwrap();
+    assert_eq!(means.len(), 8);
+    assert_eq!(means[0], 600.0);
+    assert_eq!(means[1], 600.0);
+    assert!(means[3].is_nan());
+    assert_eq!(means[4], 401.0);
+
+    let summary = test.summary();
+    assert_eq!(summary.len(), 2);
+    let s0 = &summary[0];
+    assert_eq!((s0.res, s0.sensor, s0.frames, s0.dropped, s0.unset), (2, 0, 4, 1, 1));
+    // Zone means 500, 600, 700 (the 900 mm reading dropped); every kept zone is steady.
+    assert!((s0.mean_mm.unwrap() - 600.0).abs() < 1e-9);
+    assert!(s0.sigma_mm.unwrap().abs() < 1e-9);
+    let s1 = &summary[1];
+    assert_eq!((s1.sensor, s1.frames), (1, 2));
+    assert!(s1.mean_mm.is_none() && s1.sigma_mm.is_none());
+}
+
+#[test]
+fn no_summary_without_enough_frames() {
+    let mut test = TareTest::start(TestMode::Frames(10), 1, 0.0);
+    test.feed(0, &[500.0; 4], 0.1);
+    assert!(test.summary().is_empty());
+}

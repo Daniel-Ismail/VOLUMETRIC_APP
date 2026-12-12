@@ -1,10 +1,14 @@
-//! The Mining Sentry desktop app: data folder, settings file, log, SQLite store, data sources
-//! and the Tauri window.
+//! The Mining Sentry desktop app: data folder, settings file, log, SQLite store, data sources,
+//! the processing thread and its snapshots, exports, and the Tauri window.
 
 pub mod args;
+pub mod engine;
+mod engine_data;
+pub mod exports;
 pub mod logging;
 pub mod paths;
 pub mod settings_file;
+pub mod snapshot;
 pub mod sources;
 pub mod store;
 

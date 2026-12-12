@@ -350,6 +350,25 @@ fn read_dist(dist: &Value, n: usize, res: usize) -> Option<Matrices> {
     Some(out)
 }
 
+/// What a tare test collected from one sensor at one resolution, for the tare log.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SensorSummary {
+    /// Zones each side of the frames.
+    pub res: usize,
+    /// The sensor, from 0.
+    pub sensor: usize,
+    /// Frames collected; fewer than [`MIN_FRAMES`] give no tare.
+    pub frames: usize,
+    /// Valid readings left out as further than 3 sigma from their zone's median.
+    pub dropped: usize,
+    /// Mean of the zones' tare distances (mm); None when no zone has one.
+    pub mean_mm: Option<f64>,
+    /// Mean of the zones' standard deviations (mm); None when no zone has one.
+    pub sigma_mm: Option<f64>,
+    /// Zones without a valid reading, which stay unset.
+    pub unset: usize,
+}
+
 /// How long a tare test runs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TestMode {
@@ -405,6 +424,65 @@ impl TareTest {
             .and_then(|r| self.samples.get(&r))
             .and_then(|lists| lists.iter().map(Vec::len).filter(|&k| k > 0).min())
             .unwrap_or(0)
+    }
+
+    /// Frames of the slowest sensor that sends frames of the most recent resolution.
+    pub fn frames_done(&self) -> usize {
+        self.slowest()
+    }
+
+    /// Per sensor and zone (n x res x res), the mean of the valid readings collected so
+    /// far at `res`, NaN where there is none; None before a frame of that size.
+    pub fn running_means(&self, res: usize) -> Option<Vec<f32>> {
+        let lists = self.samples.get(&res)?;
+        let rr = res * res;
+        let mut out = vec![f32::NAN; self.n * rr];
+        for (s, frames) in lists.iter().enumerate() {
+            for z in 0..rr {
+                let (sum, count) = frames
+                    .iter()
+                    .map(|f| f[z])
+                    .filter(|v| *v > 0.0 && v.is_finite())
+                    .fold((0.0, 0usize), |(a, k), v| (a + v, k + 1));
+                if count > 0 {
+                    out[s * rr + z] = (sum / count as f64) as f32;
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Per resolution that [`TareTest::finish`] would use (ascending) and per sensor: the
+    /// frames collected and, for a sensor with enough of them, what its tare would be.
+    pub fn summary(&self) -> Vec<SensorSummary> {
+        let mut out = Vec::new();
+        for (&res, lists) in &self.samples {
+            if !lists.iter().any(|x| x.len() >= MIN_FRAMES) {
+                continue;
+            }
+            for (s, frames) in lists.iter().enumerate() {
+                let mut row = SensorSummary {
+                    res,
+                    sensor: s,
+                    frames: frames.len(),
+                    dropped: 0,
+                    mean_mm: None,
+                    sigma_mm: None,
+                    unset: 0,
+                };
+                if frames.len() >= MIN_FRAMES {
+                    let t = trimmed_mean(frames, res * res);
+                    let set: Vec<f64> = t.mean.iter().copied().filter(|v| v.is_finite()).collect();
+                    row.dropped = t.dropped;
+                    row.unset = t.mean.len() - set.len();
+                    row.mean_mm = (!set.is_empty())
+                        .then(|| set.iter().sum::<f64>() / set.len() as f64);
+                    row.sigma_mm = t.sd;
+                }
+                out.push(row);
+            }
+        }
+        out
     }
 
     /// How far the test is, 0 to 1. A time or frame count that is not a positive
@@ -470,11 +548,11 @@ impl TareTest {
                 if frames.len() < MIN_FRAMES || s >= n_out {
                     continue;
                 }
-                let (mean, sd) = trimmed_mean(frames, rr);
-                if let Some(sd) = sd {
+                let t = trimmed_mean(frames, rr);
+                if let Some(sd) = t.sd {
                     sigma[s] = round2(sd).into();
                 }
-                new[s] = Some(mean.iter().map(|&v| v as f32).collect());
+                new[s] = Some(t.mean.iter().map(|&v| v as f32).collect());
             }
             for m in new.iter_mut() {
                 if m.is_none() {
@@ -498,12 +576,22 @@ impl TareTest {
     pub fn cancel(self) {}
 }
 
-/// Per zone, the mean of one sensor's frames after the 3 sigma trim; and the
-/// mean over the zones of each zone's standard deviation of the kept readings,
-/// `None` when no zone has any.
-fn trimmed_mean(frames: &[Vec<f64>], rr: usize) -> (Vec<f64>, Option<f64>) {
+/// One sensor's frames after the 3 sigma trim.
+struct Trimmed {
+    /// Per zone, the mean of the kept readings (NaN without any).
+    mean: Vec<f64>,
+    /// The mean over the zones of each zone's standard deviation of the kept readings,
+    /// `None` when no zone has any.
+    sd: Option<f64>,
+    /// Valid readings left out.
+    dropped: usize,
+}
+
+/// The mean of one sensor's frames per zone after the 3 sigma trim.
+fn trimmed_mean(frames: &[Vec<f64>], rr: usize) -> Trimmed {
     let mut mean = vec![f64::NAN; rr];
     let (mut sd_sum, mut sd_count) = (0.0, 0usize);
+    let mut dropped = 0;
     let mut column = Vec::with_capacity(frames.len());
     let mut dev = Vec::with_capacity(frames.len());
     for (z, out) in mean.iter_mut().enumerate() {
@@ -527,6 +615,7 @@ fn trimmed_mean(frames: &[Vec<f64>], rr: usize) -> (Vec<f64>, Option<f64>) {
             .filter(|(_, d)| **d <= limit)
             .map(|(v, _)| *v)
             .collect();
+        dropped += column.len() - kept.len();
         if kept.is_empty() {
             continue;
         }
@@ -537,7 +626,7 @@ fn trimmed_mean(frames: &[Vec<f64>], rr: usize) -> (Vec<f64>, Option<f64>) {
         sd_count += 1;
     }
     let sd = (sd_count > 0).then(|| sd_sum / sd_count as f64);
-    (mean, sd)
+    Trimmed { mean, sd, dropped }
 }
 
 /// Median of finite values, the mean of the two middle ones for an even count.

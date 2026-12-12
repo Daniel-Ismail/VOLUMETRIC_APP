@@ -646,6 +646,12 @@ impl ZoneFilter {
         }
     }
 
+    /// Per sensor and zone (n x res x res): the zone was an outlier in its sensor's last
+    /// frame (removed when the filter is on).
+    pub fn outlier_zones(&self) -> Vec<bool> {
+        self.bad_since.iter().map(|t| !t.is_nan()).collect()
+    }
+
     /// Every blocked zone, by sensor, then row by row.
     pub fn blocked_zones(&self) -> Vec<BlockedZone> {
         self.blocked.iter().flatten().copied().collect()
