@@ -3,6 +3,7 @@
 pub mod filter;
 pub mod flow;
 pub mod geometry;
+pub mod history;
 pub mod kpis;
 pub mod motion;
 pub mod parser;
