@@ -91,9 +91,9 @@ test("toasts and panels are managed by their actions", () => {
   useApp.getState().openPanel("dashboard");
   useApp.getState().openPanel("dashboard");
   expect(useApp.getState().openPanels).toEqual(["dashboard"]);
-  useApp.getState().togglePanel("dashboard");
+  useApp.getState().closePanel("dashboard");
   expect(useApp.getState().openPanels).toEqual([]);
-  useApp.getState().togglePanel("export");
+  useApp.getState().openPanel("export");
   useApp.getState().closePanel("export");
   expect(useApp.getState().openPanels).toEqual([]);
 

@@ -1,5 +1,6 @@
 // The window's keys: Space pause, R reset view, M spike monitor, D dashboard, E export,
-// ? the shortcuts sheet, Escape closes a sheet. Keys typed into a field are the field's.
+// ? the shortcuts sheet, Escape closes a sheet (and is left alone when none is open).
+// Keys typed into a field are the field's.
 
 export interface KeyHandlers {
   /** Space: pause or resume. */
@@ -14,8 +15,8 @@ export interface KeyHandlers {
   exportPanel(): void;
   /** ?: the shortcuts sheet. */
   shortcuts(): void;
-  /** Escape: close the sheet that is open. */
-  close(): void;
+  /** Escape: close the sheet that is open; true when one was. */
+  close(): boolean;
 }
 
 /** The key reference shown in the shortcuts sheet, in this order. */
@@ -46,12 +47,16 @@ export function bindKeys(h: KeyHandlers): () => void {
     d: h.dashboard,
     e: h.exportPanel,
     "?": h.shortcuts,
-    escape: h.close,
   };
 
   function onKey(e: KeyboardEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
     if (typing(e.target)) return;
+    // Escape belongs to the shell only while it has something to close.
+    if (e.key === "Escape") {
+      if (h.close() === true) e.preventDefault();
+      return;
+    }
     const action = actions[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();

@@ -27,12 +27,15 @@ export function Toasts() {
   }, [toasts]);
 
   return (
-    <div className="pointer-events-none fixed right-4 bottom-12 z-[1000] flex w-96 flex-col items-end gap-2">
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed right-4 bottom-12 z-[1000] flex w-96 flex-col items-end gap-2"
+    >
       {toasts.map((t) => (
         <button
           key={t.id}
           type="button"
-          role="status"
           onClick={() => useApp.getState().dismissToast(t.id)}
           className={`pointer-events-auto max-w-full animate-toast-in whitespace-pre-wrap rounded-md border border-l-4 border-line bg-raised px-4 py-2 text-left text-sm font-semibold text-ink shadow-lg ${EDGE[t.tone]}`}
         >

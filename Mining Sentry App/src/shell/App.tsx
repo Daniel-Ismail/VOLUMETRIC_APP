@@ -2,7 +2,7 @@
 // shortcuts sheet. It starts the snapshot polling, reads the app's facts and settings,
 // follows the settings and toast events, binds the keys and applies the theme.
 
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { backend } from "../backend";
 import type { AppInfo, Settings, ToastEvent } from "../backend/types";
 import { bindKeys } from "../lib/keys";
@@ -20,6 +20,8 @@ export default function App() {
   const theme = useApp((s) => s.theme);
   const [systemDark, setSystemDark] = useState(systemIsDark);
   const [sheet, setSheet] = useState(false);
+  const sheetOpen = useRef(false);
+  sheetOpen.current = sheet;
   const dark = theme === "system" ? systemDark : theme === "dark";
 
   useEffect(() => watchSystemTheme(setSystemDark), []);
@@ -59,7 +61,11 @@ export default function App() {
         dashboard: () => togglePanel("dashboard"),
         exportPanel: () => togglePanel("export"),
         shortcuts: () => setSheet(true),
-        close: () => setSheet(false),
+        close: () => {
+          if (!sheetOpen.current) return false;
+          setSheet(false);
+          return true;
+        },
       }),
     [],
   );

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { StrictMode } from "react";
 import { join } from "node:path";
 import { fireEvent, getDefaultNormalizer, render, screen, waitFor } from "@testing-library/react";
 import { backend } from "../backend";
@@ -99,4 +100,33 @@ test("the default layout holds the viewer's panels and D opens the dashboard", a
   expect(useApp.getState().openPanels).toContain("dashboard");
   expect(screen.getAllByText("BELT DASHBOARD").length).toBeGreaterThan(0);
   await waitFor(() => expect(localStorage.getItem("layout.v1") ?? "").toContain("dashboard"));
+});
+
+test("under strict mode D still opens the dashboard and closes it again", async () => {
+  localStorage.clear();
+  render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  await screen.findByText("●  LIVE", exact);
+  fireEvent.keyDown(document, { key: "d" });
+  expect(useApp.getState().openPanels).toContain("dashboard");
+  expect(screen.getAllByText("BELT DASHBOARD").length).toBeGreaterThan(0);
+  fireEvent.keyDown(document, { key: "d" });
+  expect(useApp.getState().openPanels).not.toContain("dashboard");
+  expect(screen.queryAllByText("BELT DASHBOARD")).toHaveLength(0);
+});
+
+test("the shortcuts sheet takes the focus and gives it back", async () => {
+  render(<App />);
+  await screen.findByText("●  LIVE", exact);
+  const opener = screen.getByRole("button", { name: "Keyboard shortcuts" });
+  opener.focus();
+  fireEvent.click(opener);
+  const sheet = screen.getByRole("dialog", { name: "KEYBOARD SHORTCUTS" });
+  expect(sheet).toContainElement(document.activeElement as HTMLElement);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });

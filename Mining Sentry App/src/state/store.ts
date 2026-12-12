@@ -50,7 +50,6 @@ export interface AppState {
   dismissToast(id: number): void;
   openPanel(id: string): void;
   closePanel(id: string): void;
-  togglePanel(id: string): void;
   requestResetView(): void;
 }
 
@@ -90,10 +89,6 @@ export const useApp = create<AppState>()((set, get) => ({
     if (!get().openPanels.includes(id)) set({ openPanels: [...get().openPanels, id] });
   },
   closePanel: (id) => set({ openPanels: get().openPanels.filter((p) => p !== id) }),
-  togglePanel: (id) => {
-    if (get().openPanels.includes(id)) get().closePanel(id);
-    else get().openPanel(id);
-  },
   requestResetView: () => set({ resetViewRequested: get().resetViewRequested + 1 }),
 }));
 

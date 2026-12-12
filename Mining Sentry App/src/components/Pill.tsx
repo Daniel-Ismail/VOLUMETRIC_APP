@@ -12,9 +12,10 @@ export interface PillProps {
 /** A rounded status pill with bold white text on its tone. */
 export function Pill({ text, tone, onClick, title }: PillProps) {
   const cls = `inline-flex h-6 items-center whitespace-pre rounded-full px-3 text-xs font-bold tracking-wide ${TONE_FILL[tone]}`;
+  // A clickable pill keeps its look inside a 32 px tall hit area.
   return onClick ? (
-    <button type="button" title={title} onClick={onClick} className={`${cls} transition-opacity duration-150 hover:opacity-85`}>
-      {text}
+    <button type="button" title={title} onClick={onClick} className="group inline-flex min-h-8 items-center">
+      <span className={`${cls} transition-opacity duration-150 group-hover:opacity-85`}>{text}</span>
     </button>
   ) : (
     <span title={title} className={cls}>

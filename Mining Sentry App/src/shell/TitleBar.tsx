@@ -55,7 +55,7 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region
-      className="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-bg pl-3"
+      className="flex h-10 shrink-0 items-center gap-2 border-b border-line bg-bg pl-2"
     >
       <BrandMark />
       <span data-tauri-drag-region className="text-md font-bold tracking-wider text-ink">

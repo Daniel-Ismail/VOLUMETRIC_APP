@@ -1,6 +1,6 @@
 // The dock: every panel of the window, where it sits, and the layout kept between runs.
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   DockviewReact,
   themeDark,
@@ -51,15 +51,8 @@ const HOMES: Partial<Record<PanelId, { near: [PanelId, Direction][]; edge: Direc
   belt: { near: [["raw", "within"], ["tare", "within"], ["view3d", "below"]], edge: "below" },
 };
 
+/** The dock while a Layout shows it. */
 let dock: DockviewApi | null = null;
-/** Stops the dock following the store. */
-let unfollow: (() => void) | null = null;
-
-function detach() {
-  unfollow?.();
-  unfollow = null;
-  dock = null;
-}
 
 function placement(api: DockviewApi, id: PanelId): AddPanelOptions {
   const base = { id, component: id, title: PANEL_TITLES[id] };
@@ -156,20 +149,35 @@ export function Layout({ dark }: { dark: boolean }) {
     [],
   );
 
-  useEffect(() => detach, []);
+  const [api, setApi] = useState<DockviewApi | null>(null);
 
+  // Building the layout happens once per dock instance. Under strict mode the dock keeps its
+  // instance across the second mount and does not call onReady again.
   function onReady({ api }: DockviewReadyEvent) {
-    detach();
-    dock = api;
     if (!restore(api)) buildDefault(api);
+    setApi(api);
+  }
+
+  // The links between the dock and the store are made on every mount and undone on every
+  // unmount, so a second mount links them again.
+  useEffect(() => {
+    if (!api) return;
+    dock = api;
     useApp.setState({ openPanels: api.panels.map((p) => p.id) });
-    api.onDidAddPanel((p) => useApp.getState().openPanel(p.id));
-    api.onDidRemovePanel((p) => useApp.getState().closePanel(p.id));
-    api.onDidLayoutChange(() => save(api));
-    unfollow = useApp.subscribe((s, before) => {
+    const links = [
+      api.onDidAddPanel((p) => useApp.getState().openPanel(p.id)),
+      api.onDidRemovePanel((p) => useApp.getState().closePanel(p.id)),
+      api.onDidLayoutChange(() => save(api)),
+    ];
+    const unfollow = useApp.subscribe((s, before) => {
       if (s.openPanels !== before.openPanels) follow(api, s.openPanels);
     });
-  }
+    return () => {
+      unfollow();
+      for (const link of links) link.dispose();
+      if (dock === api) dock = null;
+    };
+  }, [api]);
 
   return (
     <DockviewReact

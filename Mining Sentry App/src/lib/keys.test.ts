@@ -54,3 +54,17 @@ test("each key calls its handler", () => {
   expect(h.shortcuts).toHaveBeenCalledTimes(1);
   expect(h.close).toHaveBeenCalledTimes(1);
 });
+
+test("Escape is left alone when there is nothing to close", () => {
+  const h = handlers();
+  const unbind = bindKeys(h);
+  const free = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.dispatchEvent(free);
+  expect(h.close).toHaveBeenCalledTimes(1);
+  expect(free.defaultPrevented).toBe(false);
+  vi.mocked(h.close).mockReturnValue(true);
+  const used = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  document.dispatchEvent(used);
+  expect(used.defaultPrevented).toBe(true);
+  unbind();
+});

@@ -20,7 +20,7 @@ export function Toolbar({ onShortcuts }: { onShortcuts(): void }) {
   const coverage = useApp((s) => s.coverage);
   const mesh = useApp((s) => s.mesh);
   return (
-    <nav className="flex shrink-0 items-center gap-2 border-b border-line bg-bg px-3 py-2">
+    <nav className="flex shrink-0 items-center gap-2 border-b border-line bg-bg px-2 py-2">
       <Button variant={paused ? "warn" : "primary"} className="w-28" onClick={togglePause}>
         {paused ? "▶  RESUME" : "❚❚  PAUSE"}
       </Button>

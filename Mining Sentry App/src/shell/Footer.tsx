@@ -10,7 +10,7 @@ export function Footer() {
   const footer = useApp((s) => s.snapshot?.warnings.footer ?? null);
   const info = useApp((s) => s.appInfo);
   return (
-    <footer className="flex h-8 shrink-0 items-center gap-4 border-t border-line bg-bg px-3 text-xs">
+    <footer className="flex h-8 shrink-0 items-center gap-4 border-t border-line bg-bg px-2 text-xs">
       <span role="status" className={`num min-w-0 flex-1 truncate whitespace-pre ${footer ? TONE_TEXT[footer[1]] : ""}`}>
         {footer?.[0] ?? ""}
       </span>

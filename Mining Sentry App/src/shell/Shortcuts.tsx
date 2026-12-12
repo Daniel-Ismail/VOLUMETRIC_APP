@@ -1,9 +1,20 @@
 // The sheet of keys, opened by ? or the toolbar's ? button, closed by Escape.
 
+import { useEffect, useRef } from "react";
 import { X } from "lucide-react";
 import { KEY_TABLE } from "../lib/keys";
 
 export function Shortcuts({ open, onClose }: { open: boolean; onClose(): void }) {
+  const closeButton = useRef<HTMLButtonElement>(null);
+
+  // Focus moves into the sheet when it opens and back to where it was when it closes.
+  useEffect(() => {
+    if (!open) return;
+    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButton.current?.focus();
+    return () => before?.focus();
+  }, [open]);
+
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-[1001] flex items-center justify-center bg-black/40" onClick={onClose}>
@@ -14,11 +25,12 @@ export function Shortcuts({ open, onClose }: { open: boolean; onClose(): void })
         className="w-96 animate-toast-in rounded-lg border border-line bg-raised p-4 shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="mb-3 flex items-center justify-between">
+        <header className="mb-4 flex items-center justify-between">
           <h2 id="shortcuts-title" className="text-md font-bold tracking-wide text-ink">
             KEYBOARD SHORTCUTS
           </h2>
           <button
+            ref={closeButton}
             type="button"
             aria-label="Close"
             onClick={onClose}
