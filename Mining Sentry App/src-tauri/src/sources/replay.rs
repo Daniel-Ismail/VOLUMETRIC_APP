@@ -1,7 +1,8 @@
 //! The replay of a recording (viewer `ReplaySource`): the frames file played at its own pace,
 //! as if the board were sending it.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,24 +66,43 @@ enum End {
 
 impl ReplaySource {
     fn play(&self, tx: &Sender<ReaderMsg>, stop: &AtomicBool) -> End {
-        let bytes = match std::fs::read(&self.path) {
-            Ok(b) => b,
+        let file = match File::open(&self.path) {
+            Ok(f) => f,
             Err(e) => return End::Failed(os_error_text(&e)),
         };
-        let mut lines = bytes.split(|&b| b == b'\n');
-        // Strict UTF-8, as the viewer opens the file: a byte that is not UTF-8 ends the replay.
-        let header = lines.next().map(std::str::from_utf8);
-        match header {
-            Some(Ok(h)) if parse_replay_header(h).is_some() => {}
+        // Streamed line by line; each line strictly UTF-8. A byte that is not UTF-8 ends the
+        // replay after every complete line before it has played.
+        let mut reader = BufReader::new(file);
+        let mut bytes = Vec::new();
+        let mut next_line = |bytes: &mut Vec<u8>| -> Result<bool, String> {
+            bytes.clear();
+            match reader.read_until(b'\n', bytes) {
+                Ok(0) => Ok(false),
+                Ok(_) => Ok(true),
+                Err(e) => Err(os_error_text(&e)),
+            }
+        };
+        match next_line(&mut bytes) {
+            Ok(true) => {}
+            Ok(false) => return End::Failed(NOT_A_RECORDING.into()),
+            Err(why) => return End::Failed(why),
+        }
+        match std::str::from_utf8(&bytes) {
+            Ok(h) if parse_replay_header(h).is_some() => {}
             _ => return End::Failed(NOT_A_RECORDING.into()),
         }
         let mut prev = None;
         let mut count = 0u64;
-        for line in lines {
+        loop {
             if stop.load(Ordering::Relaxed) {
                 return End::Stopped;
             }
-            let Ok(line) = std::str::from_utf8(line) else {
+            match next_line(&mut bytes) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(why) => return End::Failed(why),
+            }
+            let Ok(line) = std::str::from_utf8(&bytes) else {
                 return End::Failed(NOT_A_RECORDING.into());
             };
             let Some((t, frame)) = parse_replay_row(line) else {

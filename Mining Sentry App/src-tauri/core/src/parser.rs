@@ -234,6 +234,12 @@ impl FrameParser {
         }
     }
 
+    /// Drops the unfinished line kept by [`FrameParser::feed_bytes`], as a new connection
+    /// starts with an empty buffer; a frame in progress and the counters are kept.
+    pub fn clear_partial(&mut self) {
+        self.partial.clear();
+    }
+
     fn abort(&mut self) {
         self.count_bad_frame();
         self.open = None;

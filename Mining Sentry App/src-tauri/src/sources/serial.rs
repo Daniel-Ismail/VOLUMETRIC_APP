@@ -2,14 +2,14 @@
 //! feeds the bytes to the parser; on any error it reports the port and reconnects every second
 //! until stopped.
 
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossbeam_channel::Sender;
 use mining_sentry_core::parser::FrameParser;
-use serialport::{DataBits, FlowControl, Parity, StopBits};
+use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 
 use super::{Clock, ReaderMsg, Source, SourceKind, link, send, wait};
 
@@ -56,9 +56,24 @@ impl Source for SerialSource {
         }
         let mut parser = FrameParser::new();
         let mut bad_sent = 0u32;
+        let mut last_note: Option<String> = None;
         let mut buf = vec![0u8; READ_BUFFER];
         let mut events = Vec::new();
         let mut raw = Vec::new();
+        // The error link, the reason in a note when it is new, then the pause before the next
+        // attempt; false when the source is to end.
+        let fail = |note: String, last_note: &mut Option<String>| -> bool {
+            if !send(&tx, self.link(SERIAL_ERROR_NAME, false)) {
+                return false;
+            }
+            if last_note.as_deref() != Some(note.as_str()) {
+                if !send(&tx, ReaderMsg::Note(note.clone())) {
+                    return false;
+                }
+                *last_note = Some(note);
+            }
+            !wait(&stop, RETRY_S)
+        };
         while !stop.load(Ordering::Relaxed) {
             let opened = serialport::new(&self.port, self.baud)
                 .data_bits(DataBits::Eight)
@@ -69,40 +84,39 @@ impl Source for SerialSource {
                 .open();
             let mut port = match opened {
                 Ok(port) => port,
-                Err(_) => {
-                    if !send(&tx, self.link(SERIAL_ERROR_NAME, false)) || wait(&stop, RETRY_S) {
+                Err(e) => {
+                    if !fail(
+                        format!("{}: could not open: {e}", self.port),
+                        &mut last_note,
+                    ) {
                         return;
                     }
                     continue;
                 }
             };
+            // A new connection starts with an empty line buffer; a repeat of the last failure
+            // is worth a new note.
+            parser.clear_partial();
+            last_note = None;
             if !send(&tx, self.link(self.baud, true)) {
                 return;
             }
             while !stop.load(Ordering::Relaxed) {
-                let n = match port.read(&mut buf) {
-                    Ok(n) => n,
-                    Err(e)
-                        if matches!(
-                            e.kind(),
-                            ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
-                        ) =>
-                    {
-                        0
+                let now = match read_once(port.as_mut(), &mut buf) {
+                    Ok(0) => continue,
+                    Ok(n) => {
+                        let now = Clock::now();
+                        parser.feed_bytes(&buf[..n], &mut events, &mut raw);
+                        now
                     }
-                    Err(_) => {
+                    Err(why) => {
                         drop(port);
-                        if !send(&tx, self.link(SERIAL_ERROR_NAME, false)) || wait(&stop, RETRY_S) {
+                        if !fail(format!("{}: read failed: {why}", self.port), &mut last_note) {
                             return;
                         }
                         break;
                     }
                 };
-                if n == 0 {
-                    continue;
-                }
-                let now = Clock::now();
-                parser.feed_bytes(&buf[..n], &mut events, &mut raw);
                 for line in raw.drain(..) {
                     if !send(&tx, ReaderMsg::Raw(line)) {
                         return;
@@ -121,5 +135,26 @@ impl Source for SerialSource {
                 }
             }
         }
+    }
+}
+
+/// One pass of the viewer's read loop: the bytes waiting in the driver are queried first (on
+/// Windows this fails once the device is gone), then up to a buffer is read with the timeout.
+/// Ok(0) is a timeout; a read that reports readiness but returns no data is an error, as in
+/// pyserial.
+fn read_once(port: &mut dyn SerialPort, buf: &mut [u8]) -> Result<usize, String> {
+    port.bytes_to_read().map_err(|e| e.to_string())?;
+    match port.read(buf) {
+        Ok(0) => Err("device reports readiness to read but returned no data".into()),
+        Ok(n) => Ok(n),
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::TimedOut | ErrorKind::WouldBlock | ErrorKind::Interrupted
+            ) =>
+        {
+            Ok(0)
+        }
+        Err(e) => Err(e.to_string()),
     }
 }

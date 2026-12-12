@@ -41,6 +41,9 @@ pub enum ReaderMsg {
     /// Frames this source's parser has dropped since the source started (a running total,
     /// sent whenever it changes).
     BadFrames(u32),
+    /// A detail for the log (written as a warning), such as the operating system's reason for
+    /// a serial error. Sent when it changes, not on every retry.
+    Note(String),
     /// The source has delivered everything it will deliver (the end of a replay). A link
     /// message may still follow.
     Finished,

@@ -1973,6 +1973,7 @@ dependencies = [
  "clap",
  "crossbeam-channel",
  "dirs",
+ "libc",
  "mining_sentry_core",
  "rusqlite",
  "serde",

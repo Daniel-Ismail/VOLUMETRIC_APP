@@ -13,14 +13,38 @@ use mining_sentry_lib::sources::{
     clean_description, pick_default,
 };
 
-fn scratch(name: &str) -> PathBuf {
+/// A scratch folder, removed when the guard is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn scratch(name: &str) -> Scratch {
     let dir = std::env::temp_dir().join(format!(
         "mining-sentry-sources-{name}-{}",
         std::process::id()
     ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
-    dir
+    Scratch(dir)
+}
+
+fn notes(msgs: &[ReaderMsg]) -> Vec<String> {
+    msgs.iter()
+        .filter_map(|m| match m {
+            ReaderMsg::Note(n) => Some(n.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Every message the reader delivers until `until` returns true for the messages so far or the
@@ -275,7 +299,9 @@ fn replay_source_reports_a_bad_file() {
     assert_eq!(last.text, "REPLAY \u{b7} not a recording \u{b7} x");
     assert!(!last.ok);
 
-    // A byte that is not UTF-8 ends the replay as not a recording; frames before it are kept.
+    // A byte that is not UTF-8 ends the replay as not a recording. Every complete line before
+    // the bad byte is played (the viewer, decoding in chunks of about 8 KB, loses the whole
+    // chunk that holds it).
     let mut bytes = (frames_header().join(",") + "\n" + &row(0.0, 1, 10) + "\n").into_bytes();
     bytes.extend(b"2026-12-09 21:30:00.000,0.100,2,8,\xff\n");
     bytes.extend((row(0.1, 3, 10) + "\n").as_bytes());
@@ -302,8 +328,8 @@ fn serial_source_retries_on_a_missing_port() {
     let reader = Reader::start(Box::new(SerialSource::new(port, 921600)));
     assert_eq!(reader.kind(), SourceKind::Serial);
     let error = format!("{port} \u{b7} SerialException");
-    let msgs = collect(&reader, Duration::from_millis(2500), |m| {
-        links(m).iter().filter(|l| l.text == error).count() >= 2
+    let msgs = collect(&reader, Duration::from_millis(3500), |m| {
+        links(m).iter().filter(|l| l.text == error).count() >= 3
     });
     let took = started.elapsed();
     stop_within(reader, Duration::from_millis(1500));
@@ -312,10 +338,92 @@ fn serial_source_retries_on_a_missing_port() {
     assert_eq!(ls[0].text, format!("{port} \u{b7} connecting"));
     assert!(!ls[0].ok);
     let errors: Vec<_> = ls[1..].iter().filter(|l| l.text == error).collect();
-    assert!(errors.len() >= 2, "{ls:?}");
+    assert!(errors.len() >= 3, "{ls:?}");
     assert!(errors.iter().all(|l| !l.ok && !l.demo && !l.replay));
-    // One retry a second: the second error comes after about one second.
-    assert!(took >= Duration::from_millis(900), "{took:?}");
+    // One retry a second: the third error comes after about two seconds.
+    assert!(took >= Duration::from_millis(1800), "{took:?}");
+
+    // The reason reaches the log once, not once a second.
+    let ns = notes(&msgs);
+    assert_eq!(ns.len(), 1, "{ns:?}");
+    let prefix = format!("{port}: could not open: ");
+    assert!(ns[0].starts_with(&prefix), "{}", ns[0]);
+    assert!(ns[0].len() > prefix.len(), "{}", ns[0]);
+    #[cfg(unix)]
+    assert!(ns[0].contains("No such file or directory"), "{}", ns[0]);
+}
+
+/// A port that opens and then vanishes: the error link, the reason in a note, and a reconnect
+/// attempt a second later.
+#[cfg(unix)]
+#[test]
+fn serial_source_notices_an_unplugged_port() {
+    use std::ffi::CStr;
+
+    let (mut master, mut slave) = (0, 0);
+    let mut name = [0 as libc::c_char; 128];
+    // SAFETY: openpty writes two descriptors and a NUL-terminated name shorter than the buffer.
+    let r = unsafe {
+        libc::openpty(
+            &mut master,
+            &mut slave,
+            name.as_mut_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    };
+    assert_eq!(r, 0, "openpty failed");
+    // SAFETY: the name was written by openpty; the slave is not used by the test.
+    let path = unsafe { CStr::from_ptr(name.as_ptr()) }
+        .to_string_lossy()
+        .into_owned();
+    unsafe { libc::close(slave) };
+
+    let reader = Reader::start(Box::new(SerialSource::new(path.clone(), 921600)));
+    let open = format!("{path} \u{b7} 921600");
+    let msgs = collect(&reader, Duration::from_secs(5), |m| {
+        links(m).iter().any(|l| l.text == open)
+    });
+    assert!(
+        links(&msgs).iter().any(|l| l.text == open && l.ok),
+        "{msgs:?}"
+    );
+
+    // A frame written by the board arrives.
+    let text = b"Sensor 1 results:\n1 2 3 4\n1 2 3 4\n1 2 3 4\n1 2 3 4\n";
+    // SAFETY: writing a byte buffer to the master descriptor opened above.
+    let written = unsafe { libc::write(master, text.as_ptr().cast(), text.len()) };
+    assert_eq!(written, text.len() as isize);
+    let msgs = collect(&reader, Duration::from_secs(5), |m| {
+        m.iter()
+            .any(|x| matches!(x, ReaderMsg::Event(Event::Frame(_), _)))
+    });
+    assert!(
+        msgs.iter()
+            .any(|x| matches!(x, ReaderMsg::Event(Event::Frame(f), _) if f.sensor == 1))
+    );
+
+    // Unplug: the error link within about 1.5 s, then the reconnect attempt a second later.
+    unsafe { libc::close(master) };
+    let error = format!("{path} \u{b7} SerialException");
+    let is_error = |m: &ReaderMsg| matches!(m, ReaderMsg::Link(l) if l.text == error);
+    let mut msgs = collect(&reader, Duration::from_millis(1500), |m| {
+        m.iter().any(is_error)
+    });
+    assert!(msgs.iter().any(is_error), "{msgs:?}");
+    msgs.extend(collect(&reader, Duration::from_secs(3), |m| {
+        m.iter().any(is_error)
+    }));
+    stop_within(reader, Duration::from_millis(1500));
+    let ls = links(&msgs);
+    assert!(ls.iter().filter(|l| l.text == error).count() >= 2, "{ls:?}");
+    assert!(!ls.iter().any(|l| l.ok), "{ls:?}");
+    let ns = notes(&msgs);
+    assert!(
+        ns.iter()
+            .any(|n| n.starts_with(&format!("{path}: read failed: "))),
+        "{ns:?}"
+    );
 }
 
 #[cfg(windows)]

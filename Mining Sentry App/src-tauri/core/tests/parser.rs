@@ -94,3 +94,37 @@ fn frame_index_counts_from_0() {
     assert_eq!(frame(4).index(3), None);
     assert_eq!(FrameParser::default().bad_frames, 0);
 }
+
+#[test]
+fn clear_partial_drops_only_the_unfinished_line() {
+    let mut p = FrameParser::new();
+    let (mut out, mut raw) = (Vec::new(), Vec::new());
+    // A frame in progress, then half a row from a connection that ended.
+    p.feed_bytes(b"Sensor 2 results:\n10 20 30 40\n123 456", &mut out, &mut raw);
+    p.clear_partial();
+    p.feed_bytes(b"50 60 70 80\n1 2 3 4\n5 6 7 8\n", &mut out, &mut raw);
+    assert_eq!(
+        out,
+        vec![Event::Frame(Frame {
+            sensor: 2,
+            res: 4,
+            values: vec![
+                10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0,
+                7.0, 8.0
+            ],
+        })]
+    );
+    assert_eq!(raw[2], "50 60 70 80");
+    assert_eq!(p.bad_frames, 0);
+
+    // A clean frame after a cleared partial line arrives whole.
+    p.feed_bytes(b"123 456", &mut out, &mut raw);
+    p.clear_partial();
+    let frame = b"Sensor 1 results:\n1 2 3 4\n1 2 3 4\n1 2 3 4\n9 9 9 9\n";
+    p.feed_bytes(frame, &mut out, &mut raw);
+    assert!(matches!(
+        out.last(),
+        Some(Event::Frame(f)) if f.sensor == 1 && f.values[0] == 1.0 && f.values[15] == 9.0
+    ));
+    assert_eq!(p.bad_frames, 0);
+}

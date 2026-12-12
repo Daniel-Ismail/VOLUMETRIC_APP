@@ -33,6 +33,9 @@ rusqlite = { version = "0.44", features = ["bundled"] }
 crossbeam-channel = "0.5"
 serialport = { version = "4", default-features = false }
 
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.101", features = ["Win32_UI_WindowsAndMessaging"] }
 
