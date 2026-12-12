@@ -47,12 +47,49 @@ jobs:
         working-directory: Mining Sentry App/src-tauri
         run: cargo test
 
+      - name: Lint
+        working-directory: Mining Sentry App/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: Build exe
         run: npm run tauri build -- --no-bundle
+
+      - name: Exe size
+        shell: pwsh
+        run: |
+          $size = (Get-Item -LiteralPath 'src-tauri/target/release/MiningSentry.exe').Length
+          Write-Output "MiningSentry.exe size: $size bytes"
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
         with:
           name: MiningSentry-exe
           path: Mining Sentry App/src-tauri/target/release/MiningSentry.exe
+          retention-days: 14
+
+  handover:
+    needs: build
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: Mining Sentry App
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Download exe
+        uses: actions/download-artifact@v4
+        with:
+          name: MiningSentry-exe
+          path: Mining Sentry App/handover/MiningSentry
+
+      - name: Assemble folder
+        shell: pwsh
+        run: ./handover/assemble.ps1
+
+      - name: Upload folder
+        uses: actions/upload-artifact@v4
+        with:
+          name: MiningSentry-folder
+          path: Mining Sentry App/handover/MiningSentry
           retention-days: 14
