@@ -4,9 +4,9 @@ MINING SENTRY
 This folder is the Mining Sentry desktop program for Windows. It shows the
 conveyor belt seen by the three distance sensors: the 3D and top views, the
 key figures, belt speed and flow, the volume history, tare, filter, dashboard,
-spike monitor, CSV exports and recordings. Nothing needs to be installed: keep
-the files of this folder together and start the program from here. The folder
-can live anywhere, also on a USB stick.
+spike monitor, CSV exports and recordings.
+Nothing needs to be installed: keep the files of this folder together and
+start the program from here. The folder can live anywhere, also on a USB stick.
 
 What is in the folder
 ---------------------
@@ -52,5 +52,7 @@ When the window does not open
 2. Otherwise install the Microsoft Edge WebView2 Runtime (search for
    "WebView2 Runtime" on microsoft.com) or bring Windows up to date with
    Windows Update, then start MiningSentry.exe again.
-3. If the window still does not appear, the file data\mining_sentry.log (or
-   %LOCALAPPDATA%\MiningSentry\mining_sentry.log) says what went wrong.
+3. If the window still does not appear, the file mining_sentry.log says what
+   went wrong. It is in the data\ folder beside MiningSentry.exe, else in
+   %LOCALAPPDATA%\MiningSentry, else in %TEMP%\MiningSentry (the Windows temp
+   folder).

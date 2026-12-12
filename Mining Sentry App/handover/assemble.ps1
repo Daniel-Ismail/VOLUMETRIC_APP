@@ -32,9 +32,22 @@ function Get-Prop {
     return $property.Value
 }
 
-# Expands a Fixed Version Runtime cab and moves its files up into WebView2\.
+# Logs a file's Authenticode signature and throws unless it is valid and Microsoft's.
+function Assert-MicrosoftSignature {
+    param([string] $Path, [string] $Label)
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    $subject = 'no signer'
+    if ($null -ne $signature.SignerCertificate) { $subject = $signature.SignerCertificate.Subject }
+    Write-Output "$Label signature: $($signature.Status), $subject"
+    if ($signature.Status -ne 'Valid' -or $subject -notlike '*Microsoft Corporation*') {
+        throw "$Label is not validly signed by Microsoft Corporation"
+    }
+}
+
+# Expands a Fixed Version Runtime cab, moves its files up into WebView2\ and checks the engine.
 function Install-EngineCab {
     param([string] $Cab)
+    Write-Output "Cab size: $((Get-Item -LiteralPath $Cab).Length) bytes"
     $expanded = Join-Path $work 'expanded'
     if (Test-Path -LiteralPath $expanded) { Remove-Item -LiteralPath $expanded -Recurse -Force }
     New-Item -ItemType Directory -Path $expanded | Out-Null
@@ -48,6 +61,9 @@ function Install-EngineCab {
     if (-not (Test-Path -LiteralPath $engineExe -PathType Leaf)) {
         throw 'msedgewebview2.exe is not at the top of WebView2\'
     }
+    $files = Get-ChildItem -LiteralPath $engine -Recurse -File | Measure-Object -Property Length -Sum
+    Write-Output "WebView2 folder: $($files.Count) files, $($files.Sum) bytes"
+    Assert-MicrosoftSignature -Path $engineExe -Label 'Engine'
 }
 
 # Route (a): a product named *WebView2* in the enterprise list with a Windows x64 cab.
@@ -101,13 +117,30 @@ function Get-EngineFromDownloadPage {
 # Route (c): the Evergreen standalone installer beside the exe, noted in the README.
 function Get-EngineInstaller {
     Invoke-WebRequest -Uri $installerUrl -OutFile $installer -UseBasicParsing
-    if ((Get-Item -LiteralPath $installer).Length -eq 0) { throw 'WebView2-Setup.exe is empty' }
-    Add-Content -LiteralPath (Join-Path $folder 'README.txt') -Encoding ascii -Value @(
-        '',
-        'This copy carries WebView2-Setup.exe instead of the WebView2\ folder. If the',
-        'window does not appear, double-click WebView2-Setup.exe once, let it finish,',
-        'then start MiningSentry.exe again.'
-    )
+    Write-Output "Installer size: $((Get-Item -LiteralPath $installer).Length) bytes"
+    Assert-MicrosoftSignature -Path $installer -Label 'Installer'
+    $readme = Join-Path $folder 'README.txt'
+    $changed = 0
+    $lines = foreach ($line in @(Get-Content -LiteralPath $readme)) {
+        if ($line -eq 'Nothing needs to be installed: keep the files of this folder together and') {
+            'Keep the files of this folder together and'
+            $changed++
+        } elseif ($line -like '  WebView2\ *') {
+            '  WebView2-Setup.exe the installer of the window engine (see the note below)'
+            $changed++
+        } else {
+            $line
+        }
+        if ($line -like '  README.txt *') {
+            ''
+            'Note: this copy carries WebView2-Setup.exe instead of the WebView2\ folder.'
+            'If the window does not appear, double-click WebView2-Setup.exe once, let it'
+            'finish, then start MiningSentry.exe again.'
+            $changed++
+        }
+    }
+    if ($changed -ne 3) { throw 'README.txt does not have the lines the installer note replaces' }
+    Set-Content -LiteralPath $readme -Encoding ascii -Value $lines
 }
 
 if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "MiningSentry.exe is missing in $folder" }
@@ -150,6 +183,7 @@ Write-Output "Route taken: $route"
 if (Test-Path -LiteralPath $engineExe -PathType Leaf) {
     Write-Output "WebView2 runtime version: $((Get-Item -LiteralPath $engineExe).VersionInfo.FileVersion)"
 }
+Write-Output "Folder contents: $((Get-ChildItem -LiteralPath $folder -Name) -join ', ')"
 Write-Output "MiningSentry.exe size: $((Get-Item -LiteralPath $exe).Length) bytes"
 $total = (Get-ChildItem -LiteralPath $folder -Recurse -File | Measure-Object -Property Length -Sum).Sum
 Write-Output "Folder size: $total bytes"
