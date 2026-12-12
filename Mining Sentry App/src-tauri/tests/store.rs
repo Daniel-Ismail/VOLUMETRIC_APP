@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use mining_sentry_core::flow::MinuteRow;
@@ -49,6 +50,14 @@ fn second(t: NaiveDateTime) -> SecondRow {
     }
 }
 
+fn error_lines(log_path: &std::path::Path) -> usize {
+    fs::read_to_string(log_path)
+        .unwrap_or_default()
+        .lines()
+        .filter(|l| l.contains(" ERROR "))
+        .count()
+}
+
 fn count(path: &std::path::Path, table: &str) -> i64 {
     let conn = rusqlite::Connection::open(path).unwrap();
     conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
@@ -62,6 +71,8 @@ fn wal_and_schema() {
     let path = dir.join("data").join("mining_sentry.db");
     let store = Store::open(&path).unwrap();
     assert!(path.exists());
+    // The mode granted by the pragma is kept for the caller.
+    assert_eq!(store.journal_mode(), "wal");
 
     let conn = rusqlite::Connection::open(&path).unwrap();
     let mode: String = conn
@@ -258,9 +269,29 @@ fn recording_rows() {
         stopped: at(4, 9, 30, 15),
         frames: 54_000,
     });
+    // A stop for a recording that was never started is reported.
+    handle.send(StoreMsg::RecordingStop {
+        id: 99,
+        stopped: at(4, 11, 0, 0),
+        frames: 10,
+    });
     handle.flush_and_stop();
+    let text = fs::read_to_string(dir.join("mining_sentry.log")).unwrap();
+    assert!(
+        text.lines()
+            .any(|l| l.contains(" WARN ") && l.contains("recording 99")),
+        "{text}"
+    );
 
-    let store = Store::open(&path).unwrap();
+    let mut store = Store::open(&path).unwrap();
+    let outcome = store
+        .apply(&[StoreMsg::RecordingStop {
+            id: 98,
+            stopped: at(4, 11, 0, 0),
+            frames: 1,
+        }])
+        .unwrap();
+    assert_eq!(outcome.unknown_recordings, vec![98]);
     let rows = store.recordings().unwrap();
     assert_eq!(
         rows,
@@ -292,9 +323,16 @@ fn failed_batches_are_dropped_after_three_tries() {
 
     handle.send(StoreMsg::Minute(minute(5, 9, 0, 1.0, None)));
     handle.send(StoreMsg::Second(second(at(5, 9, 0, 0))));
-    handle.send(StoreMsg::Flush); // first failure
-    handle.send(StoreMsg::Flush); // second
-    handle.send(StoreMsg::Flush); // third: both messages are dropped
+    // Flushes queued together are taken as one write, so each one waits for the error line of
+    // the try before; the third failure drops both messages.
+    for tries in 1..=3 {
+        handle.send(StoreMsg::Flush);
+        let started = Instant::now();
+        while error_lines(&log_path) < tries {
+            assert!(started.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     let counter = handle.clone();
     handle.flush_and_stop();
     assert_eq!(counter.dropped(), 2);
@@ -305,5 +343,150 @@ fn failed_batches_are_dropped_after_three_tries() {
     let errors = text.lines().filter(|l| l.contains(" ERROR ")).count();
     assert_eq!(errors, 4, "{text}");
     assert!(text.contains("2 messages dropped"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// Holds the write lock of the database from another connection until dropped or committed.
+fn lock_writes(path: &std::path::Path) -> rusqlite::Connection {
+    let conn = rusqlite::Connection::open(path).unwrap();
+    conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    conn
+}
+
+#[test]
+fn rows_are_written_within_a_second_without_flush() {
+    let dir = scratch("timer");
+    let path = dir.join("mining_sentry.db");
+    let handle = StoreHandle::spawn(
+        Store::open(&path).unwrap(),
+        Logger::open(&dir.join("mining_sentry.log")),
+    );
+    // A first row, then a second one that waits for the 1 s timer.
+    handle.send(StoreMsg::Minute(minute(6, 9, 0, 1.0, None)));
+    std::thread::sleep(Duration::from_millis(100));
+    handle.send(StoreMsg::Minute(minute(6, 9, 1, 1.0, None)));
+    let started = Instant::now();
+    while count(&path, "minutes") < 2 {
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "the rows were not written within 3 s"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    handle.flush_and_stop();
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stop_gives_up_after_two_seconds_when_the_disk_is_stuck() {
+    let dir = scratch("stuck");
+    let path = dir.join("mining_sentry.db");
+    let log_path = dir.join("mining_sentry.log");
+    let handle = StoreHandle::spawn(Store::open(&path).unwrap(), Logger::open(&log_path));
+    let lock = lock_writes(&path);
+    // The thread waits on the lock (2 s busy timeout) with this row...
+    handle.send(StoreMsg::Minute(minute(7, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Flush);
+    std::thread::sleep(Duration::from_millis(300));
+    let counter = handle.clone();
+    let started = Instant::now();
+    handle.flush_and_stop();
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(1900) && waited < Duration::from_millis(3000),
+        "{waited:?}"
+    );
+    let text = fs::read_to_string(&log_path).unwrap();
+    assert!(text.contains("did not stop within 2 s"), "{text}");
+    // ...and its last write fails as well: the row is counted as dropped once the thread ends.
+    let started = Instant::now();
+    while counter.dropped() < 1 && started.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(counter.dropped(), 1);
+    drop(lock);
+    let text = fs::read_to_string(&log_path).unwrap();
+    assert!(text.contains("1 messages dropped"), "{text}");
+    assert!(!text.contains("try 2 of 3"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_slow_write_is_followed_by_one_batch_for_the_backlog() {
+    let dir = scratch("backlog");
+    let path = dir.join("mining_sentry.db");
+    let handle = StoreHandle::spawn(
+        Store::open(&path).unwrap(),
+        Logger::open(&dir.join("mining_sentry.log")),
+    );
+    let lock = lock_writes(&path);
+    let locked_at = Instant::now();
+    handle.send(StoreMsg::Second(second(at(8, 9, 0, 0))));
+    handle.send(StoreMsg::Flush);
+    std::thread::sleep(Duration::from_millis(200));
+    // Queued while the first write waits for the disk for longer than a second.
+    for s in 1..=4 {
+        handle.send(StoreMsg::Second(second(at(8, 9, 0, s))));
+    }
+    std::thread::sleep(Duration::from_millis(1500).saturating_sub(locked_at.elapsed()));
+    lock.execute_batch("COMMIT").unwrap();
+    // Wait until the timer has written the backlog.
+    let started = Instant::now();
+    while count(&path, "seconds") < 5 {
+        assert!(started.elapsed() < Duration::from_secs(4));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let counter = handle.clone();
+    handle.flush_and_stop();
+    assert_eq!(counter.writes(), 2);
+    assert_eq!(counter.dropped(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn messages_behind_stop_are_counted() {
+    let dir = scratch("behind-stop");
+    let path = dir.join("mining_sentry.db");
+    let handle = StoreHandle::spawn(
+        Store::open(&path).unwrap(),
+        Logger::open(&dir.join("mining_sentry.log")),
+    );
+    handle.send(StoreMsg::Minute(minute(9, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Stop);
+    handle.send(StoreMsg::Minute(minute(9, 9, 1, 1.0, None)));
+    let counter = handle.clone();
+    handle.flush_and_stop();
+    assert_eq!(counter.dropped(), 1);
+    assert_eq!(count(&path, "minutes"), 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_failing_trim_costs_only_the_trim() {
+    let dir = scratch("trim-fails");
+    let path = dir.join("mining_sentry.db");
+    let log_path = dir.join("mining_sentry.log");
+    let handle = StoreHandle::spawn(Store::open(&path).unwrap(), Logger::open(&log_path));
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("DROP TABLE seconds")
+        .unwrap();
+    handle.send(StoreMsg::Minute(minute(10, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Trim {
+        retention_days: 30,
+        now: at(10, 9, 0, 0),
+    });
+    handle.send(StoreMsg::Event {
+        t: at(10, 9, 0, 0),
+        kind: "info".to_string(),
+        text: "kept".to_string(),
+    });
+    let counter = handle.clone();
+    handle.flush_and_stop();
+    assert_eq!(count(&path, "minutes"), 1);
+    assert_eq!(count(&path, "events"), 1);
+    assert_eq!(counter.dropped(), 1);
+    let text = fs::read_to_string(&log_path).unwrap();
+    assert!(text.contains("could not trim"), "{text}");
     let _ = fs::remove_dir_all(&dir);
 }

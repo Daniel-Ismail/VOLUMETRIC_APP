@@ -125,6 +125,14 @@ impl StoreMsg {
 /// One open database.
 pub struct Store {
     conn: Connection,
+    journal_mode: String,
+}
+
+/// What a batch did beyond its rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApplyOutcome {
+    /// Ids of `RecordingStop` messages that matched no recording.
+    pub unknown_recordings: Vec<i64>,
 }
 
 impl std::fmt::Debug for Store {
@@ -183,10 +191,18 @@ impl Store {
         }
         let conn = Connection::open(path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
-        conn.pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?;
+        let journal_mode = conn
+            .pragma_update_and_check(None, "journal_mode", "WAL", |r| r.get::<_, String>(0))?
+            .to_ascii_lowercase();
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
-        Ok(Store { conn })
+        Ok(Store { conn, journal_mode })
+    }
+
+    /// The journal mode the database granted at open: `wal`, unless the file system refused it
+    /// (the caller then logs a warning).
+    pub fn journal_mode(&self) -> &str {
+        &self.journal_mode
     }
 
     /// The `synchronous` setting of the store's connection (1 is NORMAL).
@@ -248,8 +264,10 @@ impl Store {
 
     /// Writes `batch` in one transaction: seconds, minutes and recording starts with
     /// `INSERT OR REPLACE`, events appended, recording stops as updates, trims as deletes.
-    /// Flush and Stop are ignored. On an error nothing of the batch is written.
-    pub fn apply(&mut self, batch: &[StoreMsg]) -> rusqlite::Result<()> {
+    /// Flush and Stop are ignored. On an error nothing of the batch is written. The outcome
+    /// names the recording stops that matched no recording.
+    pub fn apply(&mut self, batch: &[StoreMsg]) -> rusqlite::Result<ApplyOutcome> {
+        let mut outcome = ApplyOutcome::default();
         let tx = self.conn.transaction()?;
         for msg in batch {
             match msg {
@@ -311,7 +329,7 @@ impl Store {
                     stopped,
                     frames,
                 } => {
-                    tx.execute(
+                    let n = tx.execute(
                         "UPDATE recordings SET stopped = ?2, frames = ?3 WHERE id = ?1",
                         params![
                             id,
@@ -319,6 +337,9 @@ impl Store {
                             clamp_frames(*frames)
                         ],
                     )?;
+                    if n == 0 {
+                        outcome.unknown_recordings.push(*id);
+                    }
                 }
                 StoreMsg::Trim {
                     retention_days,
@@ -329,7 +350,8 @@ impl Store {
                 StoreMsg::Flush | StoreMsg::Stop => {}
             }
         }
-        tx.commit()
+        tx.commit()?;
+        Ok(outcome)
     }
 
     /// Deletes the seconds older than `retention_days` (clamped to 1..=365) before `now`;
@@ -348,6 +370,7 @@ impl Store {
 pub struct StoreHandle {
     tx: Option<Sender<StoreMsg>>,
     dropped: Arc<AtomicU64>,
+    writes: Arc<AtomicU64>,
     thread: Arc<Mutex<Option<JoinHandle<()>>>>,
     log: Option<Logger>,
 }
@@ -365,17 +388,24 @@ impl StoreHandle {
     /// Starts the store thread. It collects messages and writes them once a second, at once on
     /// `Flush`, and a last time on `Stop` (or when every handle is gone). A failed write is
     /// logged and tried again with the next batch; after three failures in a row the pending
-    /// messages are dropped and counted in [`StoreHandle::dropped`].
+    /// messages are dropped and counted in [`StoreHandle::dropped`]. Each write first takes
+    /// everything already queued, so a slow disk is caught up in one transaction; trims run in
+    /// their own transactions after it. Messages behind a `Stop`, and those of a failed last
+    /// write, are counted as dropped.
     pub fn spawn(store: Store, log: Logger) -> StoreHandle {
         let (tx, rx) = crossbeam_channel::unbounded();
         let dropped = Arc::new(AtomicU64::new(0));
+        let writes = Arc::new(AtomicU64::new(0));
         let writer = Writer {
+            writes: Arc::clone(&writes),
             store,
             log: log.clone(),
             dropped: Arc::clone(&dropped),
             pending: Vec::new(),
+            trims: Vec::new(),
             failures: 0,
             last_apply: Instant::now(),
+            stopping: false,
         };
         let thread = std::thread::Builder::new()
             .name("store".to_string())
@@ -390,6 +420,7 @@ impl StoreHandle {
         StoreHandle {
             tx: thread.as_ref().map(|_| tx),
             dropped,
+            writes,
             thread: Arc::new(Mutex::new(thread)),
             log: Some(log),
         }
@@ -400,6 +431,7 @@ impl StoreHandle {
         StoreHandle {
             tx: None,
             dropped: Arc::new(AtomicU64::new(0)),
+            writes: Arc::new(AtomicU64::new(0)),
             thread: Arc::new(Mutex::new(None)),
             log: None,
         }
@@ -420,6 +452,11 @@ impl StoreHandle {
     /// thread ended.
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// Transactions the thread has committed (a diagnostic: one per batch).
+    pub fn writes(&self) -> u64 {
+        self.writes.load(Ordering::Relaxed)
     }
 
     /// Writes what is pending and ends the thread, waiting at most 2 s for it.
@@ -449,56 +486,124 @@ struct Writer {
     store: Store,
     log: Logger,
     dropped: Arc<AtomicU64>,
+    writes: Arc<AtomicU64>,
+    /// Rows, events and recording changes waiting for the next transaction.
     pending: Vec<StoreMsg>,
+    /// Trims waiting for the next write; each runs in its own transaction.
+    trims: Vec<(u32, NaiveDateTime)>,
     failures: u32,
+    /// When the last write ended.
     last_apply: Instant,
+    /// A `Stop` was taken from the queue.
+    stopping: bool,
 }
 
 impl Writer {
     fn run(mut self, rx: Receiver<StoreMsg>) {
         loop {
-            let next = if self.pending.is_empty() {
-                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
-            } else {
+            let waiting = !self.pending.is_empty() || !self.trims.is_empty();
+            let next = if waiting {
                 rx.recv_deadline(self.last_apply + APPLY_INTERVAL)
+            } else {
+                rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
             match next {
-                Ok(StoreMsg::Flush) | Err(RecvTimeoutError::Timeout) => self.write(),
-                Ok(StoreMsg::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                    self.write();
-                    return;
-                }
+                Ok(StoreMsg::Flush) | Err(RecvTimeoutError::Timeout) => self.write(&rx),
+                Ok(StoreMsg::Stop) => self.stopping = true,
+                Err(RecvTimeoutError::Disconnected) => self.stopping = true,
                 Ok(msg) => {
-                    self.pending.push(msg);
+                    self.take(msg);
                     if self.last_apply.elapsed() >= APPLY_INTERVAL {
-                        self.write();
+                        self.write(&rx);
                     }
                 }
+            }
+            if self.stopping {
+                self.write(&rx);
+                // Whatever was sent after the Stop is not written.
+                let behind = rx.try_iter().filter(StoreMsg::is_data).count() as u64;
+                if behind > 0 {
+                    self.dropped.fetch_add(behind, Ordering::Relaxed);
+                    self.log.error(&format!(
+                        "store: {behind} messages dropped: they arrived after the stop"
+                    ));
+                }
+                return;
             }
         }
     }
 
-    /// Writes the pending messages in one transaction.
-    fn write(&mut self) {
-        self.last_apply = Instant::now();
-        if self.pending.is_empty() {
+    /// Adds a data message to the pending work.
+    fn take(&mut self, msg: StoreMsg) {
+        match msg {
+            StoreMsg::Trim {
+                retention_days,
+                now,
+            } => self.trims.push((retention_days, now)),
+            StoreMsg::Flush | StoreMsg::Stop => {}
+            msg => self.pending.push(msg),
+        }
+    }
+
+    /// Moves everything already queued into the pending work, up to a `Stop`, so one
+    /// transaction takes the whole backlog after a slow write.
+    fn drain(&mut self, rx: &Receiver<StoreMsg>) {
+        if self.stopping {
             return;
         }
+        while let Ok(msg) = rx.try_recv() {
+            if msg == StoreMsg::Stop {
+                self.stopping = true;
+                return;
+            }
+            self.take(msg);
+        }
+    }
+
+    /// Writes the pending messages in one transaction, then each trim in its own.
+    fn write(&mut self, rx: &Receiver<StoreMsg>) {
+        self.drain(rx);
+        if !self.pending.is_empty() {
+            self.write_pending();
+        }
+        for (retention_days, now) in std::mem::take(&mut self.trims) {
+            if let Err(e) = self.store.trim(retention_days, now) {
+                self.dropped.fetch_add(1, Ordering::Relaxed);
+                self.log
+                    .error(&format!("store: could not trim the seconds: {e}"));
+            }
+        }
+        self.last_apply = Instant::now();
+    }
+
+    fn write_pending(&mut self) {
+        let n = self.pending.len();
         match self.store.apply(&self.pending) {
-            Ok(()) => {
+            Ok(outcome) => {
+                self.writes.fetch_add(1, Ordering::Relaxed);
                 self.pending.clear();
                 self.failures = 0;
+                for id in outcome.unknown_recordings {
+                    self.log
+                        .warn(&format!("store: recording {id} to stop was not found"));
+                }
+            }
+            Err(e) if self.stopping => {
+                // The last write: there is no further try.
+                self.dropped.fetch_add(n as u64, Ordering::Relaxed);
+                self.log.error(&format!(
+                    "store: {n} messages dropped: the last write before stopping failed: {e}"
+                ));
+                self.pending.clear();
             }
             Err(e) => {
                 self.failures += 1;
                 self.log.error(&format!(
-                    "store: could not write {} messages (try {} of {MAX_FAILURES}): {e}",
-                    self.pending.len(),
+                    "store: could not write {n} messages (try {} of {MAX_FAILURES}): {e}",
                     self.failures
                 ));
                 if self.failures >= MAX_FAILURES {
-                    let n = self.pending.len() as u64;
-                    self.dropped.fetch_add(n, Ordering::Relaxed);
+                    self.dropped.fetch_add(n as u64, Ordering::Relaxed);
                     self.log.error(&format!(
                         "store: {n} messages dropped after {MAX_FAILURES} failed writes"
                     ));
