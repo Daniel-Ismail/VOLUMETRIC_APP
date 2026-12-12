@@ -335,8 +335,9 @@ impl SpikeStats {
         ((value / Self::BIN_MM) as usize).min(bins - 1)
     }
 
-    /// One frame of sensor `s`; `high` and `lone` hold one flag per zone. The
-    /// per-second buckets are filled by [`SpikeStats::note_second`].
+    /// One frame of sensor `s` that arrived at `now`; `high` and `lone` hold one flag
+    /// per zone. A frame of the wrong size or sensor is not counted anywhere, neither
+    /// in the totals nor in the per-second buckets.
     #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
@@ -347,6 +348,7 @@ impl SpikeStats {
         confirmed: u64,
         excess: &[f64],
         heights: &[f64],
+        now: f64,
     ) {
         let rr = self.res * self.res;
         if s >= self.n || high.len() != rr || lone.len() != rr {
@@ -374,6 +376,7 @@ impl SpikeStats {
         for &h in heights {
             self.hist_height[Self::bin(h, Self::HEIGHT_BINS)] += 1;
         }
+        self.note_second(now, nh as u32, nl as u32);
         self.version += 1;
     }
 }
@@ -425,9 +428,23 @@ impl ZoneFilter {
     }
 
     /// Forgets all zone state and the running statistics; `res` is the new resolution.
+    /// The statistics keep their start time; [`ZoneFilter::reset_at`] sets it.
     pub fn reset(&mut self, res: usize) {
         self.reset_zones(res);
         self.stats.reset(res);
+    }
+
+    /// As [`ZoneFilter::reset`], with the statistics counting from `now` (the clock
+    /// of the frames).
+    pub fn reset_at(&mut self, res: usize, now: f64) {
+        self.reset_zones(res);
+        self.stats.reset_at(res, now);
+    }
+
+    /// Clears only the running statistics, counting from `now`; the zone state
+    /// (spike runs, removal times, last good readings, blocked zones) is kept.
+    pub fn reset_stats_at(&mut self, now: f64) {
+        self.stats.reset_at(0, now);
     }
 
     /// Forgets the zone state (spike runs, removal times, last good readings, frame
@@ -510,10 +527,8 @@ impl ZoneFilter {
             confirmed as u64,
             &stick,
             &above,
+            now,
         );
-        let n_high = high.iter().filter(|&&b| b).count() as u32;
-        let n_lone = lone.iter().filter(|&&b| b).count() as u32;
-        self.stats.note_second(now, n_high, n_lone);
         let excess_mm = (0..rr)
             .filter(|&z| lone[z] && excess[z].is_finite())
             .map(|z| excess[z])
@@ -550,8 +565,8 @@ impl ZoneFilter {
             blocked,
             dirty: self.dirty(),
             stats: FilterStats {
-                high: n_high,
-                lone: n_lone,
+                high: high.iter().filter(|&&b| b).count() as u32,
+                lone: lone.iter().filter(|&&b| b).count() as u32,
                 removed: removed_count,
                 confirmed,
                 excess_mm,

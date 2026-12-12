@@ -100,3 +100,67 @@ fn note_second_buckets_and_cap() {
     assert_eq!((st.since_t, st.res), (42.5, 4));
     assert!(st.per_sec.is_empty());
 }
+
+/// A frame with zone 20 too high, as a dirty window gives it.
+fn dirty() -> Vec<f32> {
+    let mut h = flat();
+    h[20] = 700.0;
+    h
+}
+
+#[test]
+fn filter_resets_at_a_known_time() {
+    // Zone 20 removed since t = 0, blocked from t = 10 s.
+    let mut filter = ZoneFilter::new(1, 8);
+    let mut t = 0.0;
+    while t <= 12.0 {
+        filter.apply(0, &dirty(), t, &SETTINGS);
+        t += 0.5;
+    }
+    assert_eq!(filter.blocked_zones().len(), 1);
+    let mut kept = filter.clone();
+
+    // reset_at: zone state and statistics cleared, counting from `now`.
+    filter.reset_at(8, 12.5);
+    assert_eq!(filter.stats().since_t, 12.5);
+    assert_eq!(filter.stats().frames, vec![0]);
+    assert!(filter.stats().per_sec.is_empty());
+    assert!(filter.blocked_zones().is_empty());
+    // The removal starts again from the next frame: not blocked 1 s later.
+    filter.apply(0, &dirty(), 13.0, &SETTINGS);
+    assert!(filter.blocked_zones().is_empty());
+
+    // reset_stats_at: only the statistics; the blocked zone keeps its age.
+    kept.reset_stats_at(12.5);
+    let st = kept.stats();
+    assert_eq!(st.since_t, 12.5);
+    assert_eq!((st.frames.clone(), st.high.clone()), (vec![0], vec![0]));
+    assert!(st.per_sec.is_empty() && st.zone_hits.iter().all(|&h| h == 0));
+    assert_eq!(st.res, 8);
+    let out = kept.apply(0, &dirty(), 13.0, &SETTINGS);
+    assert!(out.blocked[20]);
+    assert_eq!(kept.blocked_zones()[0].age, 13.0);
+    assert_eq!(kept.stats().frames, vec![1]);
+    assert_eq!(kept.stats().per_sec, [(13, 1, 0)]);
+
+    // A lone spike's run also survives reset_stats_at: confirmed on its third frame.
+    let mut f = ZoneFilter::new(1, 8);
+    let mut lone = flat();
+    lone[27] = 300.0;
+    f.apply(0, &lone, 0.0, &SETTINGS);
+    f.apply(0, &lone, 0.1, &SETTINGS);
+    f.reset_stats_at(0.15);
+    assert_eq!(f.apply(0, &lone, 0.2, &SETTINGS).stats.confirmed, 1);
+}
+
+#[test]
+fn a_wrong_size_frame_is_not_counted() {
+    let mut filter = ZoneFilter::new(2, 8);
+    filter.apply(0, &[500.0; 16], 1.0, &SETTINGS);
+    filter.apply(5, &dirty(), 1.0, &SETTINGS);
+    let st = filter.stats();
+    assert_eq!(st.frames, vec![0, 0]);
+    assert_eq!(st.zones_checked(), 0);
+    assert!(st.per_sec.is_empty());
+    assert_eq!(st.rate(1.0), 0.0);
+}

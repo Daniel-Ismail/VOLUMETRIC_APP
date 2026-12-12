@@ -344,3 +344,27 @@ fn a_geometry_change_keeps_the_spike_statistics() {
     assert_eq!(stats.frames, vec![1, 0, 0]);
     assert_eq!(stats.lone, vec![0, 0, 0]);
 }
+
+#[test]
+fn a_resolution_switch_and_a_connect_reset_count_from_their_time() {
+    let mut p = pipeline();
+    assert_eq!(p.filter.stats().since_t, 0.0);
+    p.push_frame(flat(1, 8, 700.0), 0.0);
+    p.tick(0.0, wall_at(wall0(), 0.0));
+
+    // The switch happens on the third 4 x 4 frame, processed at 2.25 s.
+    for (t, now) in [(1.0, 1.05), (1.5, 1.55), (2.0, 2.25)] {
+        p.push_frame(flat(1, 4, 700.0), t);
+        p.tick(now, wall_at(wall0(), now));
+    }
+    assert_eq!(p.res, 4);
+    assert_eq!(p.filter.stats().since_t, 2.25);
+    assert_eq!(p.filter.stats().per_sec, [(2, 0, 0)]);
+
+    p.connect_reset(7.5);
+    let stats = p.filter.stats();
+    assert_eq!(stats.since_t, 7.5);
+    assert_eq!(stats.res, 4);
+    assert_eq!(stats.frames, vec![0, 0, 0]);
+    assert!(stats.per_sec.is_empty());
+}

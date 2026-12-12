@@ -290,7 +290,7 @@ impl Pipeline {
             self.zone_h = vec![0.0; self.n * res * res];
             self.last_frame = vec![None; self.n];
             self.tare = self.tare.for_resolution(res);
-            self.filter.reset(res);
+            self.filter.reset_at(res, now);
             self.rebuild(now);
         } else {
             self.res_votes = 0;
@@ -632,9 +632,10 @@ impl Pipeline {
     }
 
     /// A new source is connected: everything received so far is forgotten, the
-    /// heights start from zero and a running tare test is cancelled. The total, the
-    /// running minute, the motion, the tracking and the trend history are kept.
-    pub fn connect_reset(&mut self) {
+    /// heights start from zero, a running tare test is cancelled and the outlier
+    /// statistics count from `now`. The total, the running minute, the motion, the
+    /// tracking and the trend history are kept.
+    pub fn connect_reset(&mut self, now: f64) {
         self.tare_cancel();
         self.queue.clear();
         self.raw = vec![None; self.n];
@@ -645,7 +646,7 @@ impl Pipeline {
         self.speed.clear_board();
         self.mode = Mode::Waiting;
         self.zone_h.fill(0.0);
-        self.filter.reset(self.res);
+        self.filter.reset_at(self.res, now);
         self.last_frame = vec![None; self.n];
         self.view_new = true;
     }
