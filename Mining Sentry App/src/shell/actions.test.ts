@@ -1,3 +1,4 @@
+import { registerView3DCapture } from "../panels/capture";
 import { useApp } from "../state/store";
 import { saveSnapshot } from "./actions";
 
@@ -36,12 +37,14 @@ test("a snapshot the app could not write leaves its message to the footer", asyn
   expect(toastTexts()).toEqual([]);
 });
 
-test("the 3D view's canvas is the one captured", async () => {
-  const marked = document.createElement("canvas");
-  marked.dataset.snapshot = "";
-  marked.toDataURL = () => "data:image/png;base64,3D";
-  document.body.append(document.createElement("canvas"), marked);
+test("the open 3D view's picture is the one saved", async () => {
+  document.body.append(document.createElement("canvas"));
+  const withdraw = registerView3DCapture(() => "data:image/png;base64,3D");
   invoke.mockResolvedValue("saved");
-  await saveSnapshot();
+  try {
+    await saveSnapshot();
+  } finally {
+    withdraw();
+  }
   expect(invoke).toHaveBeenCalledWith("save_snapshot_png", { base64: "data:image/png;base64,3D" });
 });

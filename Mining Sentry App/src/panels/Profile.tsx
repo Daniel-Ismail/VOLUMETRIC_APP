@@ -60,7 +60,7 @@ function options(snap: Snapshot, unit: Unit, w: number, h: number): uPlot.Option
 export function Profile() {
   const snap = useApp((s) => s.snapshot);
   const settings = useApp((s) => s.settings);
-  const theme = useApp((s) => s.theme);
+  const theme = useApp((s) => s.resolvedTheme);
   const box = useRef<HTMLDivElement>(null);
   const holder = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);

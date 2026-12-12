@@ -1,9 +1,13 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { backend } from "../backend";
 import type { Settings, SettingsReply, Snapshot } from "../backend/types";
+import { followTheme } from "../lib/theme";
 import { useApp } from "../state/store";
 import { drawTopView, TopView } from "./TopView";
 import { fixtureSnapshot, mockSettings } from "./testing";
+
+/** Every stroke colour set on a recording context, in order. */
+const strokeStyles: string[] = [];
 
 /** A 2D context that records the calls made on it. */
 function recordingContext() {
@@ -20,6 +24,7 @@ function recordingContext() {
       };
     },
     set(t, key, value) {
+      if (key === "strokeStyle") strokeStyles.push(value as string);
       t[key] = value;
       return true;
     },
@@ -125,4 +130,51 @@ test("the palette button cycles the palettes", async () => {
   fireEvent.click(screen.getByRole("button", { name: "THERMAL" }));
 
   expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { palette: "CLASSIC" } });
+});
+
+test("with the theme set to system, a system flip redraws the map in the new colours", async () => {
+  // A system colour scheme the test can flip, and a box that has a size at once.
+  let systemDark = true;
+  const listeners = new Set<(e: MediaQueryListEvent) => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("dark") && systemDark,
+    media: query,
+    addEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => listeners.add(cb),
+    removeEventListener: (_: string, cb: (e: MediaQueryListEvent) => void) => listeners.delete(cb),
+  }));
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() {
+        this.cb([{ contentRect: { width: 600, height: 300 } } as ResizeObserverEntry], this as never);
+      }
+      disconnect() {}
+    },
+  );
+  const { ctx, named } = recordingContext();
+  strokeStyles.length = 0;
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+  useApp.setState({ snapshot: fixtureSnapshot(), theme: "system" });
+  useApp.getState().setSettings({ ...(await mockSettings()), theme: "system" });
+  const stop = followTheme();
+  try {
+    render(<TopView />);
+    // The map was drawn; the grid is its first stroke colour, the theme's line colour.
+    expect(named("stroke").length).toBeGreaterThan(0);
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(strokeStyles.splice(0)[0]).toBe("#26384a");
+
+    act(() => {
+      systemDark = false;
+      for (const cb of listeners) cb({ matches: false } as MediaQueryListEvent);
+    });
+
+    expect(useApp.getState().resolvedTheme).toBe("light");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(strokeStyles[0]).toBe("#d9e1ea");
+  } finally {
+    stop();
+    vi.unstubAllGlobals();
+  }
 });

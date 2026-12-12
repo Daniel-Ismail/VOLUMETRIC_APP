@@ -2,7 +2,7 @@
 // shaded by its slope; the camera orbits with the mouse. The world is the viewer's: x across
 // the belt, y along it, z up, in mm.
 
-import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { Html, Line, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -11,6 +11,7 @@ import { colorAt, type PaletteName } from "../lib/palette";
 import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
 import type { Unit } from "../lib/units";
 import { useApp } from "../state/store";
+import { composeView3D, LABEL_FAMILY, registerView3DCapture } from "./capture";
 import { sensorColor } from "./sensors";
 
 // z is up in this world; the orbit controls take their up from the camera when they are made.
@@ -49,6 +50,11 @@ function frameOf(snap: Snapshot): Frame {
   return { n: snap.n, h: snap.h_mm, half: snap.half_mm, sx, x0, x1, pad: 0.18 * (x1 - x0), yl: 1.45 * snap.half_mm };
 }
 
+/** Where the arrow of travel runs: left of the belt. */
+function arrowX(f: Frame): number {
+  return f.x0 - f.pad * 0.8;
+}
+
 /** Whether this window can draw WebGL 2. */
 function hasWebGL2(): boolean {
   if (typeof WebGL2RenderingContext === "undefined") return false;
@@ -59,27 +65,56 @@ function hasWebGL2(): boolean {
   }
 }
 
+const TITLE = "3D HEIGHT MAP";
+
+/** A text of the scene: where it is anchored, centred, and how it is written. */
+interface SceneLabel {
+  text: string;
+  at: [number, number, number];
+  colour: string;
+  font: string;
+}
+
+/** Every label of the scene: the travel arrow, each sensor's name and the axis names. */
+function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
+  const small = `11px ${LABEL_FAMILY}`;
+  const muted = themeColour("muted");
+  const xl = f.x1 + f.pad;
+  return [
+    { text: "▲ BELT TRAVEL", at: [arrowX(f), 0.75 * f.yl, 0], colour: SIGNAL_COLOURS.accent, font: `700 ${small}` },
+    ...f.sx.map((x, s): SceneLabel => ({
+      text: `S${s + 1}`,
+      at: [x, 0, f.h * 1.045],
+      colour: sensorColor(s),
+      font: `700 13px ${LABEL_FAMILY}`,
+    })),
+    { text: `ACROSS BELT  X  (${unit})`, at: [(f.x0 + f.x1) / 2, -f.yl * 1.25, 0], colour: muted, font: small },
+    { text: `ALONG BELT  Y  (${unit})`, at: [xl * 1.08, 0, 0], colour: muted, font: small },
+    { text: `HEIGHT  Z  (${unit})`, at: [xl, f.yl, 0.55 * f.h], colour: muted, font: small },
+  ];
+}
+
 /**
- * A text label at a point of the scene, kept at the same size on the screen. It mounts one
- * commit after the scene: a label mounted while the canvas connects stays empty.
+ * The labels, kept at the same size on the screen. They mount one commit after the scene: a
+ * label mounted while the canvas connects stays empty.
  */
-function Label({ at, children }: { at: [number, number, number]; children: ReactNode }) {
+function SceneLabels({ f, unit }: { f: Frame; unit: Unit }) {
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
   if (!ready) return null;
-  return (
-    <Html position={at} center zIndexRange={LABEL_Z} pointerEvents="none">
-      {children}
+  return labelsOf(f, unit).map((l) => (
+    <Html key={l.text} position={l.at} center zIndexRange={LABEL_Z} pointerEvents="none">
+      <span style={{ font: l.font, color: l.colour, whiteSpace: "pre" }}>{l.text}</span>
     </Html>
-  );
+  ));
 }
 
-/** The belt, its rails and the arrow of travel. */
+/** The belt, its rails and the arrow of travel (its label is in `labelsOf`). */
 function Belt({ f }: { f: Frame }) {
   const bx0 = f.x0 - f.pad * 0.55;
   const bx1 = f.x1 + f.pad * 0.55;
   const zb = -f.h * 0.004;
-  const ax = bx0 - f.pad * 0.25;
+  const ax = arrowX(f);
   return (
     <group>
       <mesh position={[(bx0 + bx1) / 2, 0, zb]}>
@@ -90,14 +125,11 @@ function Belt({ f }: { f: Frame }) {
         <Line key={x} points={[[x, -f.yl, zb], [x, f.yl, zb]]} color={themeColour("muted")} lineWidth={2} />
       ))}
       <Line points={[[ax, -0.75 * f.yl, 0], [ax, 0.75 * f.yl, 0]]} color={SIGNAL_COLOURS.accent} lineWidth={1.6} />
-      <Label at={[ax, 0.75 * f.yl, 0]}>
-        <span className="whitespace-pre text-xs font-bold text-accent">▲ BELT TRAVEL</span>
-      </Label>
     </group>
   );
 }
 
-/** A sensor: its coverage pyramid (when shown), its body and its name. */
+/** A sensor: its coverage pyramid (when shown) and its body (its name is in `labelsOf`). */
 function Sensor({ f, s, coverage }: { f: Frame; s: number; coverage: boolean }) {
   const colour = sensorColor(s);
   const x = f.sx[s];
@@ -140,9 +172,6 @@ function Sensor({ f, s, coverage }: { f: Frame; s: number; coverage: boolean }) 
         color={themeColour("ink")}
         lineWidth={0.6}
       />
-      <Label at={[x, 0, h * 1.045]}>
-        <span className="text-sm font-bold" style={{ color: colour }}>{`S${s + 1}`}</span>
-      </Label>
     </group>
   );
 }
@@ -236,23 +265,6 @@ function Surface({ snap, palette, lo, hi, mesh }: { snap: Snapshot; palette: Pal
   );
 }
 
-/** The axis names at the edges of the scene. */
-function AxisLabels({ f, unit }: { f: Frame; unit: Unit }) {
-  const xl = f.x1 + f.pad;
-  const label = (text: string, at: [number, number, number]) => (
-    <Label at={at}>
-      <span className="whitespace-pre text-xs text-muted">{text}</span>
-    </Label>
-  );
-  return (
-    <group>
-      {label(`ACROSS BELT  X  (${unit})`, [(f.x0 + f.x1) / 2, -f.yl * 1.25, 0])}
-      {label(`ALONG BELT  Y  (${unit})`, [xl * 1.08, 0, 0])}
-      {label(`HEIGHT  Z  (${unit})`, [xl, f.yl, 0.55 * f.h])}
-    </group>
-  );
-}
-
 /** The default view: elevation 26°, azimuth −62°, the whole scene in sight. */
 function defaultView(f: Frame): { position: THREE.Vector3; target: THREE.Vector3 } {
   const target = new THREE.Vector3((f.x0 + f.x1) / 2, 0, 0.4 * f.h);
@@ -264,6 +276,57 @@ function defaultView(f: Frame): { position: THREE.Vector3; target: THREE.Vector3
   const a = THREE.MathUtils.degToRad(AZIM_DEG);
   const dir = new THREE.Vector3(Math.cos(e) * Math.cos(a), Math.cos(e) * Math.sin(a), Math.sin(e));
   return { position: target.clone().addScaledVector(dir, d), target };
+}
+
+/**
+ * SNAPSHOT's picture while the view is open: a fresh frame of the scene with the title, the
+ * subtitle, the overlay and the labels drawn over it where the panel shows them.
+ */
+function Capture({ snap, f, unit }: { snap: Snapshot; f: Frame; unit: Unit }) {
+  const get = useThree((s) => s.get);
+  const latest = useRef({ snap, f, unit });
+  latest.current = { snap, f, unit };
+  useEffect(
+    () =>
+      registerView3DCapture(() => {
+        const { gl, scene, camera, size } = get();
+        gl.render(scene, camera);
+        const src = gl.domElement;
+        const out = document.createElement("canvas");
+        out.width = src.width;
+        out.height = src.height;
+        const ctx = out.getContext("2d");
+        if (!ctx) return null;
+        const { snap: now, f: frame, unit: u } = latest.current;
+        const anchor = new THREE.Vector3();
+        const labels = labelsOf(frame, u).flatMap((l) => {
+          anchor.set(...l.at).project(camera);
+          if (anchor.z > 1) return [];
+          const x = ((anchor.x + 1) / 2) * size.width;
+          const y = ((1 - anchor.y) / 2) * size.height;
+          return [{ text: l.text, x, y, colour: l.colour, font: l.font }];
+        });
+        composeView3D(ctx, src, {
+          width: src.width,
+          height: src.height,
+          dpr: src.width / size.width,
+          background: themeColour("panel"),
+          title: TITLE,
+          subtitle: now.subtitle_3d,
+          overlay: now.overlay,
+          labels,
+          colours: {
+            ink: themeColour("ink"),
+            muted: themeColour("muted"),
+            raised: themeColour("raised"),
+            warn: SIGNAL_COLOURS.warn,
+          },
+        });
+        return out.toDataURL("image/png");
+      }),
+    [get],
+  );
+  return null;
 }
 
 /** Mouse orbiting, and the default view at start and on every RESET VIEW. */
@@ -292,7 +355,7 @@ export default function View3D() {
   const range = useApp((s) => s.range);
   const coverage = useApp((s) => s.coverage);
   const mesh = useApp((s) => s.mesh);
-  const theme = useApp((s) => s.theme);
+  const theme = useApp((s) => s.resolvedTheme);
   const [webgl] = useState(hasWebGL2);
   const key = snap ? `${snap.n} ${snap.h_mm} ${snap.half_mm} ${snap.spacing_mm} ${snap.nx}` : "";
   // The scene's shape changes only with the geometry, not with every snapshot.
@@ -317,7 +380,8 @@ export default function View3D() {
   const unit = (settings?.units ?? snap.unit) as Unit;
 
   return (
-    <div className="relative h-full min-h-0 overflow-hidden">
+    // Its own stacking context keeps the labels under the dock's floating panels and sheets.
+    <div className="relative isolate h-full min-h-0 overflow-hidden">
       <Canvas
         frameloop="demand"
         gl={{ preserveDrawingBuffer: true, antialias: true }}
@@ -332,11 +396,12 @@ export default function View3D() {
           <Sensor key={s} f={f} s={s} coverage={coverage} />
         ))}
         <Surface snap={snap} palette={snap.palette} lo={range[0]} hi={range[1]} mesh={mesh} />
-        <AxisLabels f={f} unit={unit} />
+        <SceneLabels f={f} unit={unit} />
         <CameraRig f={f} />
+        <Capture snap={snap} f={f} unit={unit} />
       </Canvas>
       <div className="pointer-events-none absolute left-2 top-2 flex flex-col gap-1">
-        <span className="text-sm font-bold text-ink">3D HEIGHT MAP</span>
+        <span className="text-sm font-bold text-ink">{TITLE}</span>
         <span className="whitespace-pre text-xs text-muted">{snap.subtitle_3d}</span>
       </div>
       {snap.overlay && (

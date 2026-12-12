@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { backend } from "../backend";
 import type { AppInfo, Settings, ToastEvent } from "../backend/types";
 import { bindKeys } from "../lib/keys";
-import { applyTheme, systemIsDark, watchSystemTheme } from "../lib/theme";
+import { followTheme } from "../lib/theme";
 import { followAppliedRange } from "../state/appliedRange";
 import { startPolling, useApp } from "../state/store";
 import { TOAST_MS, togglePause } from "./actions";
@@ -19,15 +19,12 @@ import { Toasts } from "./Toasts";
 import { Toolbar } from "./Toolbar";
 
 export default function App() {
-  const theme = useApp((s) => s.theme);
-  const [systemDark, setSystemDark] = useState(systemIsDark);
+  const dark = useApp((s) => s.resolvedTheme === "dark");
   const [sheet, setSheet] = useState(false);
   const sheetOpen = useRef(false);
   sheetOpen.current = sheet;
-  const dark = theme === "system" ? systemDark : theme === "dark";
 
-  useEffect(() => watchSystemTheme(setSystemDark), []);
-  useLayoutEffect(() => applyTheme(theme, systemDark), [theme, systemDark]);
+  useLayoutEffect(() => followTheme(), []);
 
   useEffect(() => {
     const b = backend();

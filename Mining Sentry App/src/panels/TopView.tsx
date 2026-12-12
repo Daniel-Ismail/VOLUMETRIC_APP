@@ -203,7 +203,7 @@ export function TopView() {
   const snap = useApp((s) => s.snapshot);
   const settings = useApp((s) => s.settings);
   const range = useApp((s) => s.range);
-  const theme = useApp((s) => s.theme);
+  const theme = useApp((s) => s.resolvedTheme);
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(box);

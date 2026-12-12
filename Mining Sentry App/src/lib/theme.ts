@@ -1,7 +1,7 @@
 // The colour theme: dark, light, or whatever Windows uses.
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import type { Theme } from "../state/store";
+import { useApp, type ResolvedTheme, type Theme } from "../state/store";
 
 const QUERY = "(prefers-color-scheme: dark)";
 
@@ -9,6 +9,33 @@ const QUERY = "(prefers-color-scheme: dark)";
 export function applyTheme(theme: Theme, systemDark: boolean): void {
   const dark = theme === "system" ? systemDark : theme === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+
+/**
+ * Keeps the document's theme and the store's `resolvedTheme` on the theme in force: the
+ * setting, or the system's choice while the setting is "system". The document changes first,
+ * so whatever follows `resolvedTheme` reads the new colours. Returns the function that stops it.
+ */
+export function followTheme(): () => void {
+  let systemDark = systemIsDark();
+  function apply() {
+    const theme = useApp.getState().theme;
+    applyTheme(theme, systemDark);
+    const resolved: ResolvedTheme = (theme === "system" ? systemDark : theme === "dark") ? "dark" : "light";
+    if (useApp.getState().resolvedTheme !== resolved) useApp.setState({ resolvedTheme: resolved });
+  }
+  apply();
+  const stopStore = useApp.subscribe((state, prev) => {
+    if (state.theme !== prev.theme) apply();
+  });
+  const stopSystem = watchSystemTheme((dark) => {
+    systemDark = dark;
+    apply();
+  });
+  return () => {
+    stopStore();
+    stopSystem();
+  };
 }
 
 /** Whether the system asks for dark colours now (dark when it cannot tell). */
@@ -49,26 +76,25 @@ export function watchSystemTheme(cb: (dark: boolean) => void): () => void {
 /** The colours that are the same in both themes, as styles/tailwind.css defines them. */
 export const SIGNAL_COLOURS = {
   accent: "#0091d5",
+  warn: "#e08600",
   bad: "#d6363c",
 } as const;
 
-/** The theme colours of styles/tailwind.css, as the dark theme sets them. */
-const DARK_TOKENS = {
-  bg: "#0b1622",
-  panel: "#122233",
-  raised: "#1a2d41",
-  ink: "#e6edf5",
-  muted: "#8a9bb0",
-  line: "#26384a",
+/** The theme colours of styles/tailwind.css, for both themes. */
+const TOKENS = {
+  dark: { bg: "#0b1622", panel: "#122233", raised: "#1a2d41", ink: "#e6edf5", muted: "#8a9bb0", line: "#26384a" },
+  light: { bg: "#ffffff", panel: "#f5f8fb", raised: "#ffffff", ink: "#0b1f33", muted: "#6b7a90", line: "#d9e1ea" },
 } as const;
 
-export type ThemeToken = keyof typeof DARK_TOKENS;
+export type ThemeToken = keyof (typeof TOKENS)["dark"];
 
 /**
- * A colour of the theme in force, for drawings that cannot take a class (canvas, WebGL):
- * the value of its custom property on the document, the dark one when none is set.
+ * A colour of the theme in force, for drawings that cannot take a class (canvas, WebGL): the
+ * value of its custom property on the document, else the value tailwind.css gives it in the
+ * theme the document carries.
  */
 export function themeColour(token: ThemeToken): string {
-  const v = getComputedStyle(document.documentElement).getPropertyValue(`--ms-${token}`).trim();
-  return v || DARK_TOKENS[token];
+  const root = document.documentElement;
+  const v = getComputedStyle(root).getPropertyValue(`--ms-${token}`).trim();
+  return v || TOKENS[root.dataset.theme === "light" ? "light" : "dark"][token];
 }

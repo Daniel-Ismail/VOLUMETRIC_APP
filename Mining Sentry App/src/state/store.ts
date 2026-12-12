@@ -13,6 +13,8 @@ const WARNING_TOAST_MS = 6000;
 const BELT_HEIGHT_MM = 800;
 
 export type Theme = "dark" | "light" | "system";
+/** The colours in force: the theme setting with "system" resolved. */
+export type ResolvedTheme = "dark" | "light";
 
 export interface Toast {
   id: number;
@@ -27,6 +29,8 @@ export interface AppState {
   settings: Settings | null;
   appInfo: AppInfo | null;
   theme: Theme;
+  /** The theme in force on the document, written by lib/theme.ts `followTheme`. */
+  resolvedTheme: ResolvedTheme;
   toasts: Toast[];
   openPanels: string[];
   /** The 3D view shows which zones the sensors cover. */
@@ -68,6 +72,7 @@ export const useApp = create<AppState>()((set, get) => ({
   settings: null,
   appInfo: null,
   theme: "dark",
+  resolvedTheme: "dark",
   toasts: [],
   openPanels: [],
   coverage: false,
