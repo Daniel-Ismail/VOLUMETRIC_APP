@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import type { Tone } from "../backend/types";
 import { TONE_TEXT } from "./tone";
 
@@ -14,14 +14,16 @@ export interface CardProps {
 
 /** A titled block inside a panel. */
 export function Card({ title, aside, warning, children, className = "" }: CardProps) {
+  const titleId = useId();
   return (
     <section
+      aria-labelledby={titleId}
       className={`flex flex-col gap-2 rounded-md border p-3 ${
         warning ? "border-bad/60" : "border-line"
       } bg-raised ${className}`}
     >
       <header className="flex items-baseline justify-between gap-2">
-        <h3 className="text-xs font-bold tracking-wide text-ink">{title}</h3>
+        <h3 id={titleId} className="text-xs font-bold tracking-wide text-ink">{title}</h3>
         {aside && <span className="text-xs text-muted">{aside}</span>}
       </header>
       {warning && (

@@ -52,7 +52,7 @@ export function NumberField({
 
   return (
     <label className={`inline-flex flex-col gap-1 ${className}`}>
-      {label && <span className="text-xs font-semibold tracking-wide text-muted">{label}</span>}
+      {label && <span className="whitespace-pre text-xs font-semibold tracking-wide text-muted">{label}</span>}
       <span className="inline-flex items-center gap-1">
         <input
           type="text"
