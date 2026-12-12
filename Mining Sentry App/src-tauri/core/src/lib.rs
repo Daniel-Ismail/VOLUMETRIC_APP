@@ -8,6 +8,7 @@ pub mod motion;
 pub mod parser;
 pub mod pipeline;
 pub mod settings;
+pub mod status;
 pub mod tare;
 pub mod track;
 pub mod units;
