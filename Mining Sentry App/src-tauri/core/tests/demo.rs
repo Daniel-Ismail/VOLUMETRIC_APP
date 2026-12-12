@@ -79,6 +79,8 @@ fn demo_has_a_moving_load() {
         // ghosts, so look at the fourth tallest zone.
         let mut sorted = h.clone();
         sorted.sort_by(|a, b| b.total_cmp(a));
+        // Ghosts average about 1.15 per step (0.6 % of 192 zones): the fourth
+        // tallest zone is material, not a ghost.
         if sorted[3] > 100.0 {
             seen = true;
         }
@@ -99,6 +101,40 @@ fn demo_has_a_moving_load() {
     // Ghosts are drawn with probability 0.6 % per zone.
     let frac = spikes as f64 / zones as f64;
     assert!(frac <= 0.012, "spike fraction {frac}");
+}
+
+#[test]
+fn belt_emptied_under_load() {
+    // A tare test starts while items are on the belt: they vanish at once,
+    // and the load comes back when the test ends.
+    let mut demo = scene();
+    let mut k = 0;
+    let mut loaded = false;
+    while k < 3 * 15 {
+        k += 1;
+        let mut h = heights(&demo.step(k as f64 / DEMO_FPS));
+        h.sort_by(|a, b| b.total_cmp(a));
+        loaded |= h[3] > 100.0;
+    }
+    assert!(loaded, "no load on the belt before emptying");
+
+    demo.empty = true;
+    for _ in 0..30 {
+        k += 1;
+        let h = heights(&demo.step(k as f64 / DEMO_FPS));
+        let over = h.iter().filter(|&&v| v > 60.0).count();
+        assert!(over <= 6, "step {k}: {over} zones above 60 mm while empty");
+    }
+
+    demo.empty = false;
+    let mut back = false;
+    for _ in 0..(5 * 15) {
+        k += 1;
+        let mut h = heights(&demo.step(k as f64 / DEMO_FPS));
+        h.sort_by(|a, b| b.total_cmp(a));
+        back |= h[3] > 100.0;
+    }
+    assert!(back, "no load after the belt was emptied");
 }
 
 #[test]

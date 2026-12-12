@@ -158,7 +158,8 @@ impl DemoScene {
     }
 
     /// Takes a new geometry from the next cycle on, as the viewer reads its
-    /// geometry every cycle.
+    /// geometry every cycle. It builds a whole [`Geometry`], so call it only
+    /// when the geometry changes, not before every step.
     ///
     /// # Panics
     ///
