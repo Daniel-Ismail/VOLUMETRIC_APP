@@ -46,12 +46,16 @@
   --color-warn: #e08600;
   --color-warn-hover: #c77700;
   --color-bad: #d6363c;
+  --color-bad-hover: #b23a3a;
   --color-brand: #ffcd11;
   --color-s1: #6d5df6;
   --color-s2: #00a6a6;
   --color-s3: #e04e9a;
   --color-s4: #3b82f6;
   --color-s5: #f59e0b;
+  /* The serial console: light cyan on the viewer's ink, in both themes. */
+  --color-console: #0b1f33;
+  --color-console-ink: #7fe3f0;
 
   /* The 8-pt grid: Tailwind's step is 4 px, so layouts use even steps (2 = 8 px). */
   --spacing: 4px;

@@ -11,6 +11,8 @@ type Listener = (payload: unknown) => void;
 
 /** How long a command's footer message stays (s), as in the engine. */
 const FLASH_S = 4;
+/** How long the mock's file dialog takes to answer (ms). */
+const PICK_DELAY_MS = 150;
 
 export function mockBackend(): Backend & { dispose(): void } {
   const listeners = new Map<string, Set<Listener>>();
@@ -86,6 +88,10 @@ export function mockBackend(): Backend & { dispose(): void } {
       return () => {
         set.delete(cb);
       };
+    },
+    async pickFile() {
+      await new Promise((resolve) => setTimeout(resolve, PICK_DELAY_MS));
+      return "C:\\MiningSentry\\exports\\recordings\\tof_rec_frames.csv";
     },
   };
 }

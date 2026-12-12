@@ -13,6 +13,7 @@ export function sensorColor(s: number): string {
 /** The text and edge classes of each sensor's colour, S1 first. */
 export const SENSOR_TEXT = ["text-s1", "text-s2", "text-s3", "text-s4", "text-s5"] as const;
 export const SENSOR_EDGE = ["border-l-s1", "border-l-s2", "border-l-s3", "border-l-s4", "border-l-s5"] as const;
+export const SENSOR_FILL = ["bg-s1", "bg-s2", "bg-s3", "bg-s4", "bg-s5"] as const;
 
 /** The first warning in force for sensor `k` (1-based): no data, blocked zones or a dirty window. */
 export function sensorWarning(active: readonly Warning[], k: number): Warning | null {

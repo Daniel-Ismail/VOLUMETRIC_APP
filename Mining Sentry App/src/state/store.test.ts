@@ -60,6 +60,9 @@ test("polling fills the store and toasts a new warning", async () => {
     listen() {
       return () => {};
     },
+    async pickFile() {
+      return null;
+    },
   };
   const stop = startPolling(fake);
   try {

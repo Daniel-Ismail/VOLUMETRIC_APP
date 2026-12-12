@@ -2,6 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import type { Backend } from "./types";
 
 /** The raw reply of the `snapshot` command as bytes. */
@@ -38,6 +39,15 @@ export function tauriBackend(): Backend {
         unlisten?.();
         unlisten = null;
       };
+    },
+    pickFile({ title, extensions }) {
+      // Dialog filters go by extension only; the name tells which files are meant.
+      return open({
+        title,
+        multiple: false,
+        directory: false,
+        filters: [{ name: "Frame recordings (*_frames.csv)", extensions }],
+      });
     },
   };
 }

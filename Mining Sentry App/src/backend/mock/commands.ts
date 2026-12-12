@@ -3,8 +3,9 @@
 
 import type { AppInfo, PortEntry, Settings, SettingsReply } from "../types";
 import { g6 } from "../../lib/format";
+import { BAUD } from "../../lib/serial";
 import { fmtIn, ulen } from "../../lib/units";
-import { BAUD, DOT, N, RATE_HZ, RES, SEP, type MockState, localMs } from "./scene";
+import { DOT, N, RATE_HZ, RES, SEP, type MockState, localMs } from "./scene";
 import { dashboardData, exportData, spikeData } from "./windows";
 
 /** What the commands need from the running mock besides its state. */
@@ -59,7 +60,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       return reply;
     },
     ports_list: (): PortEntry[] => [
-      { device: "COM3", description: "USB Serial Device (COM3)" },
+      { device: "COM3", description: "USB Serial Device" },
       { device: "COM4", description: "" },
     ],
     source_connect: ({ kind, port, path }) => {
@@ -70,7 +71,9 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
         st.link = { text: `DEMO${DOT}simulated belt`, ok: true, demo: true, replay: false };
       } else if (kind === "replay") {
         if (typeof path !== "string" || !path.trim()) throw "no recording given";
-        const title = path.split(/[\\/]/).pop() ?? path;
+        // The title is the file name without "_frames.csv", as the engine's.
+        const name = path.split(/[\\/]/).pop() ?? path;
+        const title = name.endsWith("_frames.csv") ? name.substring(0, name.length - 11) : name;
         st.link = { text: `REPLAY${DOT}${title}`, ok: true, demo: false, replay: true };
       } else {
         throw `unknown source '${String(kind)}'`;

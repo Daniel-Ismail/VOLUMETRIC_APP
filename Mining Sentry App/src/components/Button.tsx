@@ -1,9 +1,9 @@
 import type { ButtonHTMLAttributes } from "react";
 
-export type ButtonVariant = "normal" | "primary" | "warn" | "quiet";
+export type ButtonVariant = "normal" | "primary" | "warn" | "bad" | "quiet";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  /** normal: panel face; primary: accent face; warn: warning face; quiet: no face. */
+  /** normal: panel face; primary: accent face; warn: warning face; bad: alarm face; quiet: no face. */
   variant?: ButtonVariant;
 }
 
@@ -11,6 +11,7 @@ const FACES: Record<ButtonVariant, string> = {
   normal: "bg-panel text-ink hover:bg-hover border border-line",
   primary: "bg-accent text-white hover:bg-accent-hover",
   warn: "bg-warn text-white hover:bg-warn-hover",
+  bad: "bg-bad text-white hover:bg-bad-hover",
   quiet: "bg-transparent text-ink hover:bg-hover",
 };
 

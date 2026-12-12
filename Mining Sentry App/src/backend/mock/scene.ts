@@ -16,6 +16,7 @@ import {
   ulen,
   uvol,
 } from "../../lib/units";
+import { BAUD } from "../../lib/serial";
 
 export const RATE_HZ = 15;
 export const N = 3;
@@ -28,7 +29,6 @@ export const BOX_SPEED_MMS = 260;
 const BOX_WIDTH_MM = 250;
 const BOX_LENGTH_MM = 300;
 const BOX_HEIGHT_MM = 360;
-export const BAUD = 921600;
 const RAW_LINES = 12;
 export const DOT = " · ";
 export const SEP = "  ·  ";

@@ -12,6 +12,11 @@ export interface NumberFieldProps {
    * settles; then the field shows `value` as it stands, taken or not.
    */
   onCommit(value: number | null): boolean | void | Promise<unknown>;
+  /**
+   * Called when the typed text is refused: it does not parse, is empty without `allowEmpty`,
+   * lies outside min..max, or `onCommit` returned false.
+   */
+  onRefuse?(): void;
   /** An empty field commits null; otherwise it is refused. */
   allowEmpty?: boolean;
   min?: number;
@@ -34,7 +39,7 @@ export function parseNumber(text: string): number | null {
  * parse or lies outside min..max is refused and the old value comes back.
  */
 export function NumberField({
-  label, value, format = String, onCommit, allowEmpty = false, min, max, unit, disabled,
+  label, value, format = String, onCommit, onRefuse, allowEmpty = false, min, max, unit, disabled,
   className = "",
 }: NumberFieldProps) {
   const shown = value === null ? "" : format(value);
@@ -55,6 +60,7 @@ export function NumberField({
         ? allowEmpty
         : !Number.isNaN(v) && (min === undefined || v >= min) && (max === undefined || v <= max);
     const result = ok ? onCommit(v) : false;
+    if (result === false) onRefuse?.();
     const resync = () => setText(latest.current);
     if (result instanceof Promise) void result.then(resync, resync);
     else resync();
