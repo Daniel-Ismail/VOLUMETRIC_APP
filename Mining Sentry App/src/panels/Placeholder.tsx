@@ -1,4 +1,4 @@
-import type { IDockviewPanelProps } from "dockview";
+import type { IDockviewPanelProps } from "dockview-react";
 
 /** Stands in for a panel whose contents are not built yet: its title, centred. */
 export function Placeholder({ api }: IDockviewPanelProps) {

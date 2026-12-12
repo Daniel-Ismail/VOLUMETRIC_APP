@@ -1,7 +1,7 @@
 // Which component draws each panel. A panel is registered by putting its component here.
 
 import type { FunctionComponent } from "react";
-import type { IDockviewPanelProps } from "dockview";
+import type { IDockviewPanelProps } from "dockview-react";
 import type { PanelId } from "./ids";
 import { Placeholder } from "./Placeholder";
 

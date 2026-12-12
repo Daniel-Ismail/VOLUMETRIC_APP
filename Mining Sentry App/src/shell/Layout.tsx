@@ -10,7 +10,7 @@ import {
   type DockviewReadyEvent,
   type IDockviewPanelProps,
   type SerializedDockview,
-} from "dockview";
+} from "dockview-react";
 import type { FunctionComponent } from "react";
 import { PANEL_IDS, PANEL_TITLES, isPanelId, type PanelId } from "../panels/ids";
 import { PANEL_COMPONENTS } from "../panels/registry";

@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@import "dockview/dist/styles/dockview.css";
+@import "dockview-react/dist/styles/dockview.css";
 
 /* The colours of both themes; `data-theme` on <html> picks one (lib/theme.ts). */
 :root,
