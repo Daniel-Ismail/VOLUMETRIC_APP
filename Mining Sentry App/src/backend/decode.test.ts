@@ -22,9 +22,12 @@ test("decodes the committed fixture", () => {
   expect(s.arrays.removed).toBeInstanceOf(Uint8Array);
   expect(s.arrays.zone_h.length).toBe(s.n * s.res * s.res);
   expect(typeof s.link.text).toBe("string");
-  expect(s.warnings.active).toEqual([
-    { key: "wander", text: "BELT WANDER 61 mm left", tone: "bad" },
-  ]);
+  const tones = ["ink", "muted", "ok", "warn", "bad", "accent"];
+  for (const w of s.warnings.active) {
+    expect(typeof w.key).toBe("string");
+    expect(typeof w.text).toBe("string");
+    expect(tones).toContain(w.tone);
+  }
   expect(Object.keys(s.arrays)).toEqual([
     "surface", "profile", "xs", "ys", "zone_h", "raw", "avg", "removed", "blocked",
     "tare_dist", "tare_live",

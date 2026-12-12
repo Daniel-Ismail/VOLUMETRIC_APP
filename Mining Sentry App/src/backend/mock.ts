@@ -151,9 +151,18 @@ interface MockState {
   minuteMm3: number;
   framesTotal: number;
   lone: number;
+  /** The load centre across the belt (mm); NaN with nothing on the belt. */
   centreMm: number;
   avg: Float32Array;
+  /** Scene time and frame count: they stand still while paused, and so does the picture. */
+  sceneT: number;
+  sceneFrame: number;
+  /** A footer message and when it goes (s on the mock's clock). */
+  flash: { text: string; until: number } | null;
 }
+
+/** How long a command's footer message stays (s), as in the engine. */
+const FLASH_S = 4;
 
 const TARE_HELP = [
   "Belt EMPTY -> set the time -> START TARE.",
@@ -180,8 +189,11 @@ export function mockBackend(): Backend & { dispose(): void } {
     minuteMm3: 0,
     framesTotal: 0,
     lone: 0,
-    centreMm: 0,
+    centreMm: Number.NaN,
     avg: new Float32Array(0),
+    sceneT: 0,
+    sceneFrame: 0,
+    flash: null,
   };
   let seq = 0;
   let last = 0;
@@ -200,6 +212,10 @@ export function mockBackend(): Backend & { dispose(): void } {
     const dt = Math.min(Math.max(t - last, 0), 5);
     last = t;
     seq += 1;
+    if (!st.paused) {
+      st.sceneT += dt;
+      st.sceneFrame += 1;
+    }
     latest = publish(st, seq, t, dt);
     if (st.tareTest && t - st.tareTest.start >= st.tareTest.seconds) {
       st.tareTest = null;
@@ -207,7 +223,17 @@ export function mockBackend(): Backend & { dispose(): void } {
       st.tareExists = true;
       tareLine(st, "tare saved · 8x8 S1 S2 S3");
       emit("toast", { text: "tare saved", tone: "ok", ms: 3000 });
+      saved();
     }
+  }
+
+  /** The settings were saved: the engine says so with settings-changed. */
+  function saved() {
+    emit("settings-changed", structuredClone(st.settings));
+  }
+
+  function flash(text: string) {
+    st.flash = { text, until: now() + FLASH_S };
   }
 
   tick();
@@ -253,12 +279,18 @@ export function mockBackend(): Backend & { dispose(): void } {
       st.totalMm3 = 0;
       st.liveS = 0;
       st.sinceMs = localMs();
+      flash("total reset");
       return "total reset";
     },
     set_centre: () => {
-      st.settings.track_ref = Math.round(st.centreMm);
-      const side = st.centreMm > 0 ? "right" : "left";
-      return `load centre set  (${Math.abs(st.centreMm).toFixed(0)} mm ${side} from the sensor row)`;
+      let text = "load centre: nothing on the belt";
+      if (Number.isFinite(st.centreMm)) {
+        st.settings.track_ref = st.centreMm;
+        saved();
+        text = `load centre set  (${st.centreMm.toFixed(0)} mm from the sensor row)`;
+      }
+      flash(text);
+      return text;
     },
     tare_start: ({ mode, value }) => {
       const v = Number(value);
@@ -267,6 +299,8 @@ export function mockBackend(): Backend & { dispose(): void } {
       const what = mode === "s" ? `${v} s` : `${Math.max(1, Math.round(v))} frames per sensor`;
       const seconds = mode === "s" ? v : Math.max(1, Math.round(v)) / RATE_HZ;
       st.tareTest = { start: now(), seconds };
+      st.settings.tare_duration = mode === "s" ? [v, "s"] : [Math.max(1, Math.round(v)), "f"];
+      saved();
       const text = `> TARE TEST ${what}${DOT}keep the belt EMPTY`;
       tareLine(st, text);
       return text;
@@ -280,6 +314,7 @@ export function mockBackend(): Backend & { dispose(): void } {
     },
     tare_toggle: ({ on }) => {
       st.settings.tare_on = Boolean(on);
+      saved();
       return on ? "tare ON" : `tare OFF${DOT}every zone uses the belt height`;
     },
     tare_edit: ({ sensor, zone, mm }) => {
@@ -294,6 +329,7 @@ export function mockBackend(): Backend & { dispose(): void } {
       }
       st.tareUndo.push(st.tareExists);
       st.tareExists = true;
+      saved();
       const val = mm === null ? "not set (belt height)" : `${(mm as number).toFixed(0)} mm`;
       return `S${s + 1} R${Math.floor(z / RES) + 1} C${(z % RES) + 1} = ${val}`;
     },
@@ -301,12 +337,14 @@ export function mockBackend(): Backend & { dispose(): void } {
       const prev = st.tareUndo.pop();
       if (prev === undefined) return "nothing to undo";
       st.tareExists = prev;
+      saved();
       return `undone${DOT}previous tare back`;
     },
     tare_clear: () => {
       if (!st.tareExists) return "no 8x8 tare to clear";
       st.tareUndo.push(true);
       st.tareExists = false;
+      saved();
       return "8x8 tare cleared (UNDO brings it back)";
     },
     filter_set: ({ on, maxHMm, spikeMm, confirm }) => {
@@ -319,6 +357,7 @@ export function mockBackend(): Backend & { dispose(): void } {
       if (typeof maxHMm === "number") f.max_h_mm = clamp(maxHMm, 50, Math.max(50, st.settings.belt_height));
       if (typeof spikeMm === "number") f.spike_mm = clamp(spikeMm, 20, 400);
       if (typeof confirm === "number") f.confirm = clamp(Math.round(confirm), 1, 10);
+      saved();
       return null;
     },
     spike_reset: () => {
@@ -497,9 +536,10 @@ function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array 
   const covered = Array.from(xs, (x) => centres.some((c) => Math.abs(x - c) <= half + 1e-6));
 
   // The box runs along the belt and sways a little across it; its centre stays in view.
-  const by = -half + ((t * BOX_SPEED_MMS) % (2 * half));
-  const bx = -20 + 8 * Math.sin((2 * Math.PI * t) / 20);
-  const rnd = noise(seq);
+  const ts = st.sceneT;
+  const by = -half + ((ts * BOX_SPEED_MMS) % (2 * half));
+  const bx = -20 + 8 * Math.sin((2 * Math.PI * ts) / 20);
+  const rnd = noise(st.sceneFrame);
 
   function height(x: number, y: number): number {
     const edge = Math.max(0, (Math.abs(x) - 0.65 * x1) / (0.35 * x1)) * 40;
@@ -534,7 +574,7 @@ function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array 
         const zh = height(centres[sn] - half + (c + 0.5) * zoneMm, half - (r + 0.5) * zoneMm);
         zoneH[i] = zh;
         raw[i] = Math.round(h - zh);
-        st.avg[i] += (raw[i] - st.avg[i]) / s.avg_samples;
+        if (!st.paused) st.avg[i] += (raw[i] - st.avg[i]) / s.avg_samples;
       }
     }
   }
@@ -582,7 +622,7 @@ function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array 
     st.lone += rnd() > 0.3 ? 1 : 0;
   }
   const centre = mass > 0 ? weighted / mass : Number.NaN;
-  if (Number.isFinite(centre)) st.centreMm = centre;
+  st.centreMm = centre;
   const offset = Number.isFinite(centre) ? centre - s.track_ref : null;
 
   const combos: string[][] = [["S1"], ["S2"], ["S3"], ["S1", "S2"], ["S2", "S3"], ["S1", "S3"], ["S1", "S2", "S3"]];
@@ -635,7 +675,17 @@ function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array 
     "muted",
   );
 
+  // Warnings in the engine's order; the footer shows a command's message first, then the
+  // tracking warning, else the frame counts.
+  const trackWarning = track.state === "wander" || track.state === "wobble" ? track.text : null;
   const active: Warning[] = [];
+  if (trackWarning) active.push({ key: track.state, text: trackWarning, tone: "bad" });
+  const flashText = st.flash && t < st.flash.until ? st.flash.text : null;
+  const footer: [string, Tone] = flashText
+    ? [flashText, "muted"]
+    : trackWarning
+      ? [trackWarning, "bad"]
+      : [`frames ${st.framesTotal}${SEP}bad 0`, "muted"];
   if (differs) active.push({ key: "differs", text: "DIFFERS", tone: "bad" });
   if (used <= 0 && !st.paused) {
     active.push({ key: "no-speed", text: `BELT SPEED NOT SET${SEP}nothing is counted`, tone: "warn" });
@@ -706,7 +756,7 @@ function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array 
     paused: st.paused,
     recording: st.recording,
     fresh,
-    running: true,
+    running: counting && fresh,
     frames_total: st.framesTotal,
     bad_frames: 0,
     sensors,
@@ -796,8 +846,8 @@ function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array 
     },
     warnings: {
       blocked: null,
-      track: null,
-      footer: [`frames ${st.framesTotal}${SEP}bad 0`, "muted"],
+      track: trackWarning,
+      footer,
       active,
     },
     overlay: null,
@@ -905,6 +955,7 @@ function spikeData(st: MockState, t: number): SpikeData {
 
 /** The load centre as the tracking writes it: "+12 mm right", "−20 mm left", "centred". */
 function centreText(mm: number): string {
+  if (!Number.isFinite(mm)) return "no load";
   if (Math.abs(mm) < 1) return "centred";
   return `${mm > 0 ? "+" : "−"}${Math.abs(mm).toFixed(0)} mm ${mm > 0 ? "right" : "left"}`;
 }
@@ -948,7 +999,7 @@ function dashboardData(st: MockState, asked: string): DashboardData {
       { name: "TOTAL", value: fmtCompact(st.totalMm3 / 1e6, 4), unit: "L", tone: "ink", sub: `${hms(st.liveS)} live`, sub_tone: "muted" },
       { name: "BELT SPEED", value: fmtPlain(s.speed * tb, 5) || "—", unit: `mm/${s.time_base}`, tone: "ink", sub: speedSub, sub_tone: speedTone },
       { name: "DIRECTION", value: "▲ FORWARD", unit: "", tone: "ink", sub: "along the belt (▲ arrow)", sub_tone: "muted" },
-      { name: "LOAD CENTRE", value: `${st.centreMm >= 0 ? "+" : "−"}${Math.abs(Math.round(st.centreMm))}`, unit: "mm", tone: "ink", sub: `swing ±8${SEP}limit ${s.track_wobble}`, sub_tone: "muted" },
+      { name: "LOAD CENTRE", value: Number.isFinite(st.centreMm) ? `${st.centreMm >= 0 ? "+" : "−"}${Math.abs(Math.round(st.centreMm))}` : "—", unit: "mm", tone: "ink", sub: `swing ±8${SEP}limit ${s.track_wobble}`, sub_tone: "muted" },
     ],
     trends: {
       minutes,

@@ -403,7 +403,6 @@ impl Engine {
         }
     }
 
-    /// A tare is set for the resolution in use.
     /// The key of the blocked-zone warning: "dirty" or "blocked", with the sensor's number
     /// when the line names one sensor.
     fn blocked_key(&self) -> String {
@@ -417,6 +416,7 @@ impl Engine {
         }
     }
 
+    /// A tare is set for the resolution in use.
     fn tare_exists(&self) -> bool {
         self.pipe.tare.zones.iter().any(Option::is_some)
     }

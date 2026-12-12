@@ -38,8 +38,13 @@ export interface AppState {
   /** Counts the requests to reset the 3D camera. */
   resetViewRequested: number;
   setRange(lo: number, hi: number): void;
-  /** Merges `patch` into the settings; the first settings also set the range and theme. */
-  setSettings(patch: Partial<Settings>): void;
+  /**
+   * Takes a whole settings record (from `settings_get`, a `settings_set` reply or a
+   * settings-changed event); the range and the theme follow it.
+   */
+  setSettings(record: Settings): void;
+  /** Merges `patch` into the settings held; nothing while no record has arrived yet. */
+  patchSettings(patch: Partial<Settings>): void;
   /** Shows `text` for `ms` milliseconds; returns the toast's id. */
   pushToast(text: string, tone: Tone, ms: number): number;
   dismissToast(id: number): void;
@@ -50,6 +55,12 @@ export interface AppState {
 }
 
 let nextToastId = 1;
+
+/** The settings and what follows them: the colour range (hi null is the belt height), the theme. */
+function followSettings(settings: Settings): Partial<AppState> {
+  const [lo, hi] = settings.range;
+  return { settings, range: [lo, hi ?? settings.belt_height], theme: settings.theme };
+}
 
 export const useApp = create<AppState>()((set, get) => ({
   snapshot: null,
@@ -64,19 +75,10 @@ export const useApp = create<AppState>()((set, get) => ({
   resetViewRequested: 0,
 
   setRange: (lo, hi) => set({ range: [lo, hi] }),
-  setSettings: (patch) => {
+  setSettings: (record) => set(followSettings(record)),
+  patchSettings: (patch) => {
     const prev = get().settings;
-    const settings = { ...prev, ...patch } as Settings;
-    if (prev !== null) {
-      set({ settings });
-      return;
-    }
-    const [lo, hi] = settings.range ?? [0, null];
-    set({
-      settings,
-      range: [lo, hi ?? settings.belt_height ?? BELT_HEIGHT_MM],
-      theme: settings.theme ?? get().theme,
-    });
+    if (prev !== null) set(followSettings({ ...prev, ...patch }));
   },
   pushToast: (text, tone, ms) => {
     const id = nextToastId++;
@@ -144,7 +146,9 @@ export function startPolling(b: Backend): () => void {
     if (!running) return;
     const t = performance.now();
     if (!busy && t - lastAsk >= minGap) {
-      lastAsk = t;
+      // Steps of exactly 1/15 s keep the rate at 15 Hz on 60 Hz frames; after a stall the
+      // loop starts afresh instead of catching up in a burst.
+      lastAsk = t - lastAsk > 2 * minGap ? t : lastAsk + minGap;
       void poll();
     }
     schedule();

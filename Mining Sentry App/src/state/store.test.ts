@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decodeSnapshot } from "../backend/decode";
 import { encodeSnapshot } from "../backend/encode";
-import type { Backend, SnapshotHead, Warning } from "../backend/types";
+import type { Backend, Settings, SnapshotHead, Warning } from "../backend/types";
 import { startPolling, useApp } from "./store";
 
 const fixture = new Uint8Array(
@@ -103,4 +103,37 @@ test("toasts and panels are managed by their actions", () => {
 
   useApp.getState().setRange(10, 500);
   expect(useApp.getState().range).toEqual([10, 500]);
+});
+
+/** A whole settings record with the given range and belt height. */
+function record(range: [number, number | null], belt_height: number): Settings {
+  return {
+    units: "mm", palette: "THERMAL", range, range_auto: false, tare_on: true,
+    raw_view: "raw", avg_samples: 20, fill_mode: "hold", fill_around: 1,
+    tare_duration: [5, "s"], belt_height, spacing: 300, speed: 260, speed_mode: "manual",
+    time_base: "h", density: null, track_max: 50, track_wobble: 30, track_ref: 0, tare: {},
+    theme: "light", retention_days: 30,
+  };
+}
+
+test("the range follows every settings record that arrives", () => {
+  useApp.setState({ settings: null, range: [0, 800] });
+  useApp.getState().patchSettings({ speed: 100 });
+  expect(useApp.getState().settings).toBeNull();
+
+  useApp.getState().setSettings(record([10, null], 900));
+  expect(useApp.getState().range).toEqual([10, 900]);
+  expect(useApp.getState().theme).toBe("light");
+
+  useApp.getState().setSettings(record([20, 400], 900));
+  expect(useApp.getState().range).toEqual([20, 400]);
+
+  useApp.getState().setSettings(record([0, null], 1200));
+  expect(useApp.getState().range).toEqual([0, 1200]);
+
+  useApp.getState().patchSettings({ range: [5, null] });
+  expect(useApp.getState().settings?.range).toEqual([5, null]);
+  expect(useApp.getState().range).toEqual([5, 1200]);
+  useApp.getState().patchSettings({ speed: 100 });
+  expect(useApp.getState().settings?.speed).toBe(100);
 });

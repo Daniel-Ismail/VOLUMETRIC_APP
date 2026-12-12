@@ -28,7 +28,10 @@ export function tauriBackend(): Backend {
           if (stopped) fn();
           else unlisten = fn;
         },
-        () => {},
+        (err: unknown) => {
+          const text = `could not listen to '${event}': ${String(err)}`;
+          invoke("log_line", { level: "warn", text }).catch(() => {});
+        },
       );
       return () => {
         stopped = true;

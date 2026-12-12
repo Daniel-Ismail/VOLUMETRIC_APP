@@ -1,5 +1,6 @@
 import { decodeSnapshot } from "./decode";
 import { mockBackend } from "./mock";
+import type { Settings, SettingsReply, Snapshot } from "./types";
 
 const made: { dispose(): void }[] = [];
 
@@ -13,8 +14,6 @@ function mock() {
 afterEach(() => {
   for (const b of made.splice(0)) b.dispose();
 });
-import type { SettingsReply } from "./types";
-
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 test("the mock publishes increasing seq and a box on the belt", async () => {
@@ -72,4 +71,82 @@ test("dispose stops the scene", async () => {
   await wait(150);
   const again = await b.snapshot(s.seq);
   expect(again!.length).toBe(16);
+});
+
+/** The newest snapshot of `b`. */
+async function latest(b: ReturnType<typeof mockBackend>): Promise<Snapshot> {
+  return decodeSnapshot((await b.snapshot(0))!)!;
+}
+
+/** The bytes of the surface, for comparing two pictures. */
+function surfaceBytes(s: Snapshot): Uint8Array {
+  const a = s.arrays.surface;
+  return new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+}
+
+test("pause freezes the picture and stops the running state", async () => {
+  const b = mock();
+  expect((await latest(b)).running).toBe(true);
+  await b.invoke("pause", { on: true });
+  await wait(100);
+  const a = await latest(b);
+  await wait(100);
+  const c = await latest(b);
+  expect(c.seq).toBeGreaterThan(a.seq);
+  expect(a.running).toBe(false);
+  expect(c.running).toBe(false);
+  expect(c.paused).toBe(true);
+  expect(c.run_pill).toEqual(["○  PAUSED", "warn"]);
+  expect(surfaceBytes(c)).toEqual(surfaceBytes(a));
+  expect(c.totals.total_mm3).toBe(a.totals.total_mm3);
+
+  await b.invoke("pause", { on: false });
+  await wait(100);
+  const d = await latest(b);
+  await wait(100);
+  const e = await latest(b);
+  expect(e.running).toBe(true);
+  expect(surfaceBytes(e)).not.toEqual(surfaceBytes(d));
+});
+
+test("no speed in force means not running", async () => {
+  const b = mock();
+  await b.invoke("settings_set", { patch: { speed: 0 } });
+  await wait(100);
+  const s = await latest(b);
+  expect(s.running).toBe(false);
+  expect(s.warnings.active.map((w) => w.key)).toContain("no-speed");
+});
+
+test("a wandering load is a wander warning", async () => {
+  const b = mock();
+  await b.invoke("settings_set", { patch: { track_max: 5 } });
+  await wait(100);
+  const s = await latest(b);
+  expect(s.track.state).toBe("wander");
+  expect(s.warnings.track).toBe(s.track.text);
+  expect(s.warnings.active).toContainEqual({ key: "wander", text: s.track.text, tone: "bad" });
+  expect(s.warnings.footer).toEqual([s.track.text, "bad"]);
+});
+
+test("commands save the settings and flash the footer as the engine does", async () => {
+  const b = mock();
+  const heard: Settings[] = [];
+  b.listen("settings-changed", (p) => heard.push(p as Settings));
+  const text = await b.invoke<string>("set_centre");
+  expect(text).toMatch(/^load centre set {2}\(.* mm from the sensor row\)$/);
+  expect(heard).toHaveLength(1);
+  await wait(100);
+  expect((await latest(b)).warnings.footer).toEqual([text, "muted"]);
+
+  await b.invoke("reset_total");
+  await wait(100);
+  expect((await latest(b)).warnings.footer).toEqual(["total reset", "muted"]);
+
+  await b.invoke("tare_toggle", { on: false });
+  await b.invoke("filter_set", { on: false });
+  await b.invoke("tare_start", { mode: "f", value: 30 });
+  expect(heard).toHaveLength(4);
+  expect(heard[3].tare_duration).toEqual([30, "f"]);
+  expect(heard[1].tare_on).toBe(false);
 });
