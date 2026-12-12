@@ -401,36 +401,12 @@ impl ZoneFilter {
         }
         let zs = sensor * rr..(sensor + 1) * rr;
         let mut hm: Vec<f64> = heights.iter().map(|&h| h as f64).collect();
-
-        // Too high, then the height above the highest valid neighbour.
-        let high: Vec<bool> = hm.iter().map(|&h| h > s.max_height_mm).collect();
-        let work: Vec<f64> = hm
-            .iter()
-            .zip(&high)
-            .map(|(&h, &hi)| if hi { f64::NAN } else { h })
-            .collect();
-        let mut excess = vec![f64::NAN; rr];
-        let mut lone = vec![false; rr];
-        for i in 0..r {
-            for j in 0..r {
-                let mut top = f64::NAN;
-                for a in i.saturating_sub(1)..(i + 2).min(r) {
-                    for b in j.saturating_sub(1)..(j + 2).min(r) {
-                        if (a, b) != (i, j) {
-                            // NaN neighbours are skipped; NaN only when none is valid.
-                            top = fmax(top, work[a * r + b]);
-                        }
-                    }
-                }
-                let z = i * r + j;
-                excess[z] = work[z] - top;
-                // Not at or below SPIKE, as in the original: a NaN excess (no valid
-                // neighbour) counts as lone, and so does every zone above the
-                // deadband when SPIKE itself is NaN.
-                lone[z] = work[z] > DEADBAND_MM
-                    && (excess[z] > s.spike_mm || excess[z].is_nan() || s.spike_mm.is_nan());
-            }
-        }
+        let Outliers {
+            high,
+            work,
+            excess,
+            lone,
+        } = outliers(&hm, r, s);
 
         let run = &mut self.spike_run[zs.clone()];
         for (n, &l) in run.iter_mut().zip(&lone) {
@@ -505,6 +481,50 @@ impl ZoneFilter {
                 excess_mm,
             },
         }
+    }
+
+    /// Filters a frame of `sensor` again without counting it, as a frozen picture is
+    /// shown again after a filter or tare change: nothing is added to the statistics,
+    /// no zone state changes, and the runs of lone spikes do not advance (a lone zone
+    /// not seen before counts as seen once). There is no time, so HOLD fills as AVG
+    /// does. Heights that are not `res` x `res`, and a sensor out of range, come back
+    /// unchanged.
+    pub fn apply_frozen(&mut self, sensor: usize, heights: &[f32], s: &FilterSettings) -> Vec<f32> {
+        let r = self.res;
+        let rr = r * r;
+        if sensor >= self.n || heights.len() != rr || rr == 0 {
+            return heights.to_vec();
+        }
+        let zs = sensor * rr..(sensor + 1) * rr;
+        let hm: Vec<f64> = heights.iter().map(|&h| h as f64).collect();
+        let Outliers { high, lone, .. } = outliers(&hm, r, s);
+        let run = &self.spike_run[zs.clone()];
+        let bad: Vec<bool> = (0..rr)
+            .map(|z| high[z] || (lone[z] && run[z].max(1) < s.confirm))
+            .collect();
+        if !s.on || !bad.contains(&true) {
+            return heights.to_vec();
+        }
+        let mut avg = *s;
+        if avg.fill == FillMode::Hold {
+            avg.fill = FillMode::Avg;
+        }
+        let out = fill(
+            &hm,
+            r,
+            &bad,
+            &self.bad_since[zs.clone()],
+            &self.last_good[zs],
+            f64::NAN,
+            &avg,
+        );
+        out.iter().map(|&h| h as f32).collect()
+    }
+
+    /// Forgets how many frames in a row each zone has been a lone spike (after a change
+    /// of the filter or the tare); the rest of the state and the statistics stay.
+    pub fn clear_runs(&mut self) {
+        self.spike_run.fill(0);
     }
 
     /// Re-evaluates the blocked zones of every sensor at `now`; call it about once
@@ -611,6 +631,57 @@ impl ZoneFilter {
                 })
             }
         }
+    }
+}
+
+/// The outliers of one sensor's heights `hm` (`r` x `r`).
+struct Outliers {
+    /// Taller than MAX HEIGHT.
+    high: Vec<bool>,
+    /// The heights with the too-high zones as NaN.
+    work: Vec<f64>,
+    /// Height above the highest valid neighbour, NaN without one.
+    excess: Vec<f64>,
+    /// More than SPIKE above every valid neighbour (and above the deadband).
+    lone: Vec<bool>,
+}
+
+fn outliers(hm: &[f64], r: usize, s: &FilterSettings) -> Outliers {
+    let rr = r * r;
+    // Too high, then the height above the highest valid neighbour.
+    let high: Vec<bool> = hm.iter().map(|&h| h > s.max_height_mm).collect();
+    let work: Vec<f64> = hm
+        .iter()
+        .zip(&high)
+        .map(|(&h, &hi)| if hi { f64::NAN } else { h })
+        .collect();
+    let mut excess = vec![f64::NAN; rr];
+    let mut lone = vec![false; rr];
+    for i in 0..r {
+        for j in 0..r {
+            let mut top = f64::NAN;
+            for a in i.saturating_sub(1)..(i + 2).min(r) {
+                for b in j.saturating_sub(1)..(j + 2).min(r) {
+                    if (a, b) != (i, j) {
+                        // NaN neighbours are skipped; NaN only when none is valid.
+                        top = fmax(top, work[a * r + b]);
+                    }
+                }
+            }
+            let z = i * r + j;
+            excess[z] = work[z] - top;
+            // Not at or below SPIKE, as in the original: a NaN excess (no valid
+            // neighbour) counts as lone, and so does every zone above the
+            // deadband when SPIKE itself is NaN.
+            lone[z] = work[z] > DEADBAND_MM
+                && (excess[z] > s.spike_mm || excess[z].is_nan() || s.spike_mm.is_nan());
+        }
+    }
+    Outliers {
+        high,
+        work,
+        excess,
+        lone,
     }
 }
 
