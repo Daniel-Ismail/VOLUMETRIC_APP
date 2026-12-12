@@ -28,6 +28,10 @@ export interface NumberFieldProps {
   className?: string;
 }
 
+/** The look of a typed field (give it a width). */
+export const FIELD_CLASS =
+  "num min-h-8 min-w-0 rounded-sm border border-line bg-panel px-2 text-sm text-ink outline-none transition-colors duration-150 hover:bg-hover focus:border-accent disabled:opacity-50";
+
 /** Reads a typed number; a comma is a decimal separator too. */
 export function parseNumber(text: string): number | null {
   const t = text.trim().replace(",", ".");
@@ -84,7 +88,7 @@ export function NumberField({
             if (e.key === "Enter") commit();
             if (e.key === "Escape") setText(shown);
           }}
-          className="num min-h-8 w-full min-w-0 rounded-sm border border-line bg-panel px-2 text-sm text-ink outline-none transition-colors duration-150 hover:bg-hover focus:border-accent disabled:opacity-50"
+          className={`${FIELD_CLASS} w-full`}
         />
         {unit && <span className="text-xs text-muted">{unit}</span>}
       </span>

@@ -1,3 +1,5 @@
+import { useEffect, useRef } from "react";
+
 export interface SliderProps {
   label?: string;
   value: number;
@@ -8,7 +10,10 @@ export interface SliderProps {
   /** Greys the label and the fill while the slider stays usable (a setting that is off). */
   muted?: boolean;
   onChange(value: number): void;
-  /** Called with the value when the slider is let go: pointer up, or a key released. */
+  /**
+   * Called with the value when a move is committed: the slider let go (wherever the pointer
+   * is then) or a key step. Comes from the input's native change event.
+   */
   onRelease?(value: number): void;
   className?: string;
 }
@@ -18,6 +23,17 @@ export function Slider({
   label, value, min, max, step = 1, disabled, muted, onChange, onRelease, className = "",
 }: SliderProps) {
   const grey = disabled || muted;
+  const input = useRef<HTMLInputElement>(null);
+  const release = useRef(onRelease);
+  release.current = onRelease;
+  // React's onChange follows every move; the native change event fires only on a commit.
+  useEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const commit = () => release.current?.(Number(el.value));
+    el.addEventListener("change", commit);
+    return () => el.removeEventListener("change", commit);
+  }, []);
   return (
     <label className={`inline-flex flex-col gap-1 ${className}`}>
       {label && (
@@ -26,6 +42,7 @@ export function Slider({
         </span>
       )}
       <input
+        ref={input}
         type="range"
         min={min}
         max={max}
@@ -33,8 +50,6 @@ export function Slider({
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
-        onPointerUp={(e) => onRelease?.(Number(e.currentTarget.value))}
-        onKeyUp={(e) => onRelease?.(Number(e.currentTarget.value))}
         className={`h-8 w-full disabled:opacity-50 ${muted ? "accent-muted" : "accent-accent"}`}
       />
     </label>

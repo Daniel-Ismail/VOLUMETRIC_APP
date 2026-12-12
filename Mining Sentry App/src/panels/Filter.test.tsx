@@ -63,3 +63,32 @@ test("FILTER OFF greys the labels", async () => {
     expect(screen.getByText(label, exact)).toHaveClass("text-muted/60");
   }
 });
+
+test("a slider label follows the drag and the filter changes only on release", async () => {
+  useApp.getState().setSettings(await mockSettings({ units: "mm" }));
+  const invoke = vi.spyOn(backend(), "invoke").mockResolvedValue(null);
+  render(<Filter />);
+
+  const label = screen.getByText(fixtureSnapshot().filter.labels.max_h, exact);
+  const slider = label.closest("label")!.querySelector("input")!;
+  fireEvent.input(slider, { target: { value: "600" } });
+
+  expect(screen.getByText("MAX HEIGHT  600 mm", exact)).toBeInTheDocument();
+  expect(invoke).not.toHaveBeenCalled();
+
+  fireEvent.change(slider, { target: { value: "600" } });
+  expect(invoke).toHaveBeenCalledWith("filter_set", { maxHMm: 600 });
+});
+
+test("FILL takes no second click until the settings are back", async () => {
+  useApp.getState().setSettings(await mockSettings({ fill_mode: "hold" }));
+  const invoke = vi.spyOn(backend(), "invoke").mockReturnValue(new Promise(() => {}));
+  render(<Filter />);
+
+  const button = screen.getByRole("button", { name: "HOLD" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { fill_mode: "avg" } });
+});

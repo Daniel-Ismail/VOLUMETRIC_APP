@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../backend";
 import type { Settings, Snapshot } from "../backend/types";
 import { Button } from "../components/Button";
-import { NumberField, parseNumber } from "../components/NumberField";
+import { FitLines } from "../components/FitLines";
+import { FIELD_CLASS, NumberField, parseNumber } from "../components/NumberField";
 import { Toggle } from "../components/Toggle";
 import { g6 } from "../lib/format";
 import { themeColour } from "../lib/theme";
@@ -13,7 +14,6 @@ import { fmtIn, fromDisplayLength, type Unit } from "../lib/units";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
 import { TareGrid } from "./tare/TareGrid";
-import { Terminal } from "./tare/Terminal";
 
 export { tintOf } from "./tare/tints";
 
@@ -28,6 +28,8 @@ const ZONE_MIN_MM = 10;
 const ZONE_MAX_MM = 10000;
 /** The terminal shows this many lines, plus the progress bar during a test. */
 const LOG_LINES = 10;
+/** The terminal fits this many characters across, as the viewer's. */
+const LOG_COLS = 60;
 /** What the engine shows while the tare log is empty. */
 const HELP = [
   "Belt EMPTY -> set the time -> START TARE.",
@@ -46,7 +48,7 @@ interface Pick {
 }
 
 /** A line for the terminal that the published log does not carry yet. */
-interface Pending {
+export interface Pending {
   /** The line as shown, stamped with the time. */
   line: string;
   /** The text the engine logs for it. */
@@ -73,7 +75,7 @@ function logLines(snap: Snapshot): string[] {
  * The terminal: the published log, a pending line the log does not carry yet (in place of the
  * help), the last ten of those, then the progress bar while a test runs.
  */
-function terminalLines(snap: Snapshot, pending: Pending | null): string[] {
+export function terminalLines(snap: Snapshot, pending: Pending | null): string[] {
   let lines = logLines(snap);
   const last = lines.at(-1);
   if (pending && last === pending.after && !last?.endsWith(`  ${pending.text}`)) {
@@ -100,6 +102,10 @@ export function Tare() {
   const [pending, setPending] = useState<Pending | null>(null);
   /** A tare command is on its way: its buttons take no second click until it is answered. */
   const [busy, setBusy] = useState(false);
+  /** The same, read at once: ENTER and leaving the zone box can come before a re-render. */
+  const pendingCommand = useRef(false);
+  /** A SECONDS / FRAMES change is on its way: the next click converts from the record that comes back. */
+  const [modeBusy, setModeBusy] = useState(false);
   /** A duration typed and taken but not yet back from the engine: START TARE uses it. */
   const typedDuration = useRef<number | null>(null);
   const [zoneText, setZoneText] = useState("");
@@ -137,6 +143,7 @@ export function Tare() {
 
   /** Runs a tare command; its reply goes to the terminal, a failure is toasted. */
   async function command(cmd: string, args?: Record<string, unknown>) {
+    pendingCommand.current = true;
     setBusy(true);
     try {
       const b = backend();
@@ -145,7 +152,18 @@ export function Tare() {
     } catch (err) {
       useApp.getState().pushToast(String(err), "bad", ERROR_MS);
     } finally {
+      pendingCommand.current = false;
       setBusy(false);
+    }
+  }
+
+  async function toggleMode() {
+    const [v, mode] = settings!.tare_duration;
+    setModeBusy(true);
+    try {
+      await sendSettings({ tare_duration: convertDuration(typedDuration.current ?? v, mode) });
+    } finally {
+      setModeBusy(false);
     }
   }
 
@@ -165,6 +183,7 @@ export function Tare() {
 
   /** ENTER in the zone box: that zone's tare in the display unit; empty sets it back to the belt height. */
   function commitZone() {
+    if (pendingCommand.current) return;
     if (!sel) {
       setZoneText("");
       return;
@@ -224,13 +243,7 @@ export function Tare() {
                     onCommit={(v) => commitDuration(v, settings.tare_duration[1])}
                     className="w-16"
                   />
-                  <Button
-                    className="w-20"
-                    onClick={() => {
-                      const [v, mode] = settings.tare_duration;
-                      void sendSettings({ tare_duration: convertDuration(typedDuration.current ?? v, mode) });
-                    }}
-                  >
+                  <Button className="w-20" disabled={modeBusy} onClick={() => void toggleMode()}>
                     {settings.tare_duration[1] === "s" ? "SECONDS" : "FRAMES"}
                   </Button>
                   <Button
@@ -268,7 +281,7 @@ export function Tare() {
                       if (e.key === "Enter") commitZone();
                       if (e.key === "Escape") setZoneText(currentText);
                     }}
-                    className="num min-h-8 w-20 min-w-0 rounded-sm border border-line bg-panel px-2 text-sm text-ink outline-none transition-colors duration-150 hover:bg-hover focus:border-accent"
+                    className={`${FIELD_CLASS} w-20`}
                   />
                   <Button disabled={busy} onClick={() => void command("tare_undo")}>UNDO</Button>
                   <Button disabled={busy} onClick={() => void command("tare_clear")}>CLEAR</Button>
@@ -276,7 +289,13 @@ export function Tare() {
               </div>
             </>
           )}
-          <Terminal lines={lines} />
+          <section
+            role="log"
+            aria-label="tare log"
+            className="flex min-h-0 flex-1 flex-col rounded-md border border-line bg-console p-2 text-console-ink"
+          >
+            <FitLines lines={lines} cols={LOG_COLS} className="flex items-end" />
+          </section>
         </div>
         {Array.from({ length: snap.n }, (_, s) => {
           const [title, right] = snap.tare.per_sensor[s] ?? [`S${s + 1}`, ""];

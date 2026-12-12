@@ -1,11 +1,11 @@
 // RAW DATA: the last lines from the serial port, and per sensor the newest distances or
 // their mean over the last frames, in the display unit.
 
-import { useId, useRef } from "react";
+import { useId } from "react";
 import type { Settings } from "../backend/types";
+import { FitLines } from "../components/FitLines";
 import { NumberField } from "../components/NumberField";
 import { ulen, type Unit } from "../lib/units";
-import { useSize } from "../lib/useSize";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
 import { SENSOR_FILL } from "./sensors";
@@ -22,12 +22,6 @@ const SAMPLES_FLASH = `samples: a whole number 1 .. ${AVG_MAX}`;
 const FLASH_MS = 5000;
 /** The console fits this many characters across, as the viewer's. */
 const CONSOLE_COLS = 50;
-/** Monospace glyph width and line height per px of font size; the font size range (px). */
-const GLYPH_W = 0.6;
-const LINE_H = 1.3;
-const FONT_MIN = 7;
-const FONT_MAX = 13;
-const FONT_UNSIZED = 11;
 
 function subtitle(view: RawView, unit: string): string {
   return view === "avg"
@@ -54,22 +48,6 @@ export function matrixLines(values: Float32Array, res: number, unit: Unit, view:
     lines.push(row.join(" "));
   }
   return lines;
-}
-
-/** Monospace lines at the largest font size that fits the box. */
-function FitLines({ lines, cols, className = "" }: { lines: string[]; cols?: number; className?: string }) {
-  const box = useRef<HTMLDivElement>(null);
-  const { w, h } = useSize(box);
-  const across = cols ?? Math.max(1, ...lines.map((l) => l.length));
-  const fit = Math.min(w / (across * GLYPH_W), h / (Math.max(lines.length, 1) * LINE_H));
-  const size = w > 0 && h > 0 ? Math.min(Math.max(fit, FONT_MIN), FONT_MAX) : FONT_UNSIZED;
-  return (
-    <div ref={box} className={`min-h-0 flex-1 overflow-hidden ${className}`}>
-      <pre className="num m-0" style={{ fontSize: `${size}px`, lineHeight: LINE_H }}>
-        {lines.join("\n")}
-      </pre>
-    </div>
-  );
 }
 
 interface MatrixProps {

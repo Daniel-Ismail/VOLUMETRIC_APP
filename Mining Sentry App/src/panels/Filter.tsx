@@ -10,6 +10,7 @@ import { NumberField } from "../components/NumberField";
 import { Slider } from "../components/Slider";
 import { Toggle } from "../components/Toggle";
 import { TONE_TEXT } from "../components/tone";
+import { ulen, type Unit } from "../lib/units";
 import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
@@ -33,6 +34,13 @@ const SLIDERS = {
 } as const;
 type SliderKey = keyof typeof SLIDERS;
 
+/** A slider's label for `value` while it is moved, worded as the engine publishes it. */
+function dragLabel(key: SliderKey, value: number, unit: Unit): string {
+  if (key === "max_h") return `MAX HEIGHT  ${ulen(value, unit)} ${unit}`;
+  if (key === "spike") return `SPIKE  > ${ulen(value, unit)} ${unit}`;
+  return value > 1 ? `CONFIRM  ${value}` : "CONFIRM  off";
+}
+
 export function Filter() {
   const snap = useApp((s) => s.snapshot);
   const settings = useApp((s) => s.settings);
@@ -40,6 +48,8 @@ export function Filter() {
   const [drag, setDrag] = useState<{ key: SliderKey; value: number } | null>(null);
   /** A filter command is on its way: its controls take no second click until it is answered. */
   const [busy, setBusy] = useState(false);
+  /** A FILL change is on its way: the next click cycles from the record that comes back. */
+  const [fillBusy, setFillBusy] = useState(false);
   if (!snap) {
     return (
       <div className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
@@ -52,6 +62,16 @@ export function Filter() {
   const fill = settings?.fill_mode ?? f.fill;
   const published: Record<SliderKey, number> = { max_h: f.max_h_mm, spike: f.spike_mm, confirm: f.confirm };
   const off = !f.on;
+  const unit = (settings?.units ?? snap.unit) as Unit;
+
+  async function cycleFill() {
+    setFillBusy(true);
+    try {
+      await sendSettings({ fill_mode: NEXT_FILL[fill] });
+    } finally {
+      setFillBusy(false);
+    }
+  }
 
   async function command(cmd: string, args?: Record<string, unknown>) {
     setBusy(true);
@@ -78,10 +98,11 @@ export function Filter() {
 
   function slider(key: SliderKey, max: number) {
     const s = SLIDERS[key];
+    const moving = drag?.key === key ? drag.value : null;
     return (
       <Slider
-        label={f.labels[key]}
-        value={drag?.key === key ? drag.value : published[key]}
+        label={moving === null ? f.labels[key] : dragLabel(key, moving, unit)}
+        value={moving ?? published[key]}
         min={s.min}
         max={max}
         step={s.step}
@@ -113,7 +134,7 @@ export function Filter() {
               {f.labels.fill}
             </span>
             <div className="flex items-center gap-1">
-              <Button className="w-16" onClick={() => void sendSettings({ fill_mode: NEXT_FILL[fill] })}>
+              <Button className="w-16" disabled={fillBusy} onClick={() => void cycleFill()}>
                 {fill.toUpperCase()}
               </Button>
               <NumberField
