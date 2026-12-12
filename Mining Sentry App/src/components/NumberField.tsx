@@ -19,6 +19,13 @@ export interface NumberFieldProps {
    * lies outside min..max, or `onCommit` returned false.
    */
   onRefuse?(): void;
+  /** Called with the text as it is typed, before it is committed. */
+  onText?(text: string): void;
+  /**
+   * Whether leaving the field commits the typed text (the default). Without it the text waits
+   * for Enter or for the panel to take it some other way.
+   */
+  commitOnBlur?: boolean;
   /** An empty field commits null; otherwise it is refused. */
   allowEmpty?: boolean;
   min?: number;
@@ -45,8 +52,8 @@ export function parseNumber(text: string): number | null {
  * parse or lies outside min..max is refused and the old value comes back.
  */
 export function NumberField({
-  label, "aria-label": ariaLabel, value, format = String, onCommit, onRefuse, allowEmpty = false, min, max, unit,
-  disabled, className = "",
+  label, "aria-label": ariaLabel, value, format = String, onCommit, onRefuse, onText, commitOnBlur = true, allowEmpty = false,
+  min, max, unit, disabled, className = "",
 }: NumberFieldProps) {
   const shown = value === null ? "" : format(value);
   const [text, setText] = useState(shown);
@@ -82,11 +89,17 @@ export function NumberField({
           aria-label={ariaLabel}
           value={text}
           disabled={disabled}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={commit}
+          onChange={(e) => {
+            setText(e.target.value);
+            onText?.(e.target.value);
+          }}
+          onBlur={commitOnBlur ? commit : undefined}
           onKeyDown={(e) => {
             if (e.key === "Enter") commit();
-            if (e.key === "Escape") setText(shown);
+            if (e.key === "Escape") {
+              setText(shown);
+              onText?.(shown);
+            }
           }}
           className={`${FIELD_CLASS} w-full`}
         />
