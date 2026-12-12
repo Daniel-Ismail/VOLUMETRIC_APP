@@ -290,6 +290,7 @@ impl Pipeline {
             self.zone_h = vec![0.0; self.n * res * res];
             self.last_frame = vec![None; self.n];
             self.tare = self.tare.for_resolution(res);
+            self.filter.reset(res);
             self.rebuild(now);
         } else {
             self.res_votes = 0;
@@ -335,8 +336,8 @@ impl Pipeline {
     }
 
     /// New geometry and motion for the resolution, belt height and spacing in use; the
-    /// zone state of the filter starts again, MAX HEIGHT stays within the belt height,
-    /// and an existing picture is rendered again.
+    /// zone state of the filter starts again (its statistics stay), MAX HEIGHT stays
+    /// within the belt height, and an existing picture is rendered again.
     fn rebuild(&mut self, now: f64) {
         let (h, w) = (self.geo.h_mm, self.geo.spacing_mm);
         self.geo = Geometry::new(self.n, self.res, h, w, self.mesh);
@@ -345,7 +346,7 @@ impl Pipeline {
         if self.zone_h.len() != size {
             self.zone_h = vec![0.0; size];
         }
-        self.filter.reset(self.res);
+        self.filter.reset_zones(self.res);
         let fs = &mut self.filter_settings;
         fs.max_height_mm = fs.max_height_mm.max(MAX_HEIGHT_MIN_MM).min(h);
         if !self.surface.is_empty() {
@@ -503,7 +504,8 @@ impl Pipeline {
 
     /// New belt height and sensor spacing (mm). Values outside the limits of the
     /// settings, and values that change nothing, are ignored. The smoothed heights
-    /// are kept; the motion and the filter's zone state start again.
+    /// and the outlier statistics are kept; the motion and the filter's zone state
+    /// start again.
     pub fn set_geometry(&mut self, h_mm: f64, spacing_mm: f64) {
         let ok = (BELT_HEIGHT_RANGE_MM.0..=BELT_HEIGHT_RANGE_MM.1).contains(&h_mm)
             && (SPACING_RANGE_MM.0..=SPACING_RANGE_MM.1).contains(&spacing_mm);

@@ -305,3 +305,42 @@ fn paused_frames_update_statistics_only() {
     p.refilter_frozen();
     assert!(p.zone_h.iter().all(|&h| h == 100.0));
 }
+
+#[test]
+fn a_geometry_change_keeps_the_spike_statistics() {
+    let mut p = pipeline();
+    // MAX HEIGHT at the belt height, so a 790 mm zone is a lone spike, not too high.
+    let mut fs = p.filter_settings;
+    fs.max_height_mm = 800.0;
+    p.set_filter(fs);
+    let mut spike = flat(1, 8, 700.0);
+    spike.values[27] = 10.0;
+    p.push_frame(spike, 0.0);
+    p.push_frame(flat(2, 8, 700.0), 0.0);
+    p.push_frame(flat(3, 8, 700.0), 0.0);
+    p.tick(0.0, wall_at(wall0(), 0.0));
+    p.render(0.0);
+    let before = p.filter.stats().clone();
+    assert_eq!(before.lone[0], 1);
+    assert_eq!(before.frames, vec![1, 1, 1]);
+
+    p.set_geometry(900.0, 300.0);
+    assert_eq!(p.geo.h_mm, 900.0);
+    assert_eq!(p.filter.stats(), &before);
+    assert_eq!(p.filter.stats().res, 8);
+    assert!(p.filter.blocked_zones().is_empty());
+
+    // A resolution switch starts the statistics again; the switching frame is the
+    // first one counted.
+    let mut t = 0.1;
+    for _ in 0..3 {
+        p.push_frame(flat(1, 4, 700.0), t);
+        p.tick(t, wall_at(wall0(), t));
+        t += 0.1;
+    }
+    assert_eq!(p.res, 4);
+    let stats = p.filter.stats();
+    assert_eq!(stats.res, 4);
+    assert_eq!(stats.frames, vec![1, 0, 0]);
+    assert_eq!(stats.lone, vec![0, 0, 0]);
+}

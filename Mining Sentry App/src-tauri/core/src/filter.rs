@@ -359,6 +359,14 @@ impl ZoneFilter {
 
     /// Forgets all zone state and the running statistics; `res` is the new resolution.
     pub fn reset(&mut self, res: usize) {
+        self.reset_zones(res);
+        self.stats.reset(res);
+    }
+
+    /// Forgets the zone state (spike runs, removal times, last good readings, frame
+    /// arrivals and blocked zones) but keeps the running statistics; `res` is the
+    /// resolution of the new state.
+    pub fn reset_zones(&mut self, res: usize) {
         self.res = res;
         let total = self.n * res * res;
         self.spike_run = vec![0; total];
@@ -366,7 +374,6 @@ impl ZoneFilter {
         self.last_good = vec![f32::NAN; total];
         self.last_rx = vec![f64::NAN; self.n];
         self.blocked = vec![Vec::new(); self.n];
-        self.stats.reset(res);
     }
 
     /// The running statistics.
