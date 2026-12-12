@@ -95,19 +95,18 @@ export const useApp = create<AppState>()((set, get) => ({
   requestResetView: () => set({ resetViewRequested: get().resetViewRequested + 1 }),
 }));
 
-/** The tone of a warning's toast: the tone it is published with when warn or bad, else warn. */
-function warningTone(s: Snapshot, text: string): Tone {
-  const [footer, tone] = s.warnings.footer;
-  return footer === text && (tone === "warn" || tone === "bad") ? tone : "warn";
-}
-
-/** Stores `next` and toasts every warning that was not in force in the snapshot before. */
+/**
+ * Stores `next` and toasts every warning whose key was not in force in the snapshot before,
+ * with its text as published and its tone when that is warn or bad, else warn.
+ */
 function takeSnapshot(next: Snapshot) {
   const app = useApp.getState();
-  const before = new Set(app.snapshot?.warnings.active ?? []);
+  const before = new Set((app.snapshot?.warnings.active ?? []).map((w) => w.key));
   useApp.setState({ snapshot: next });
-  for (const text of next.warnings.active) {
-    if (!before.has(text)) app.pushToast(text, warningTone(next, text), WARNING_TOAST_MS);
+  for (const w of next.warnings.active) {
+    if (before.has(w.key)) continue;
+    const tone = w.tone === "warn" || w.tone === "bad" ? w.tone : "warn";
+    app.pushToast(w.text, tone, WARNING_TOAST_MS);
   }
 }
 

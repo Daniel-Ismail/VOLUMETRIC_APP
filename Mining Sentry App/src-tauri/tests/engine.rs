@@ -347,6 +347,13 @@ fn a_silent_sensor_shows_no_data() {
         "S2's first zone is blocked"
     );
     assert_eq!(blocked(&arrays), 1);
+    let blocked_text = head["warnings"]["blocked"].clone();
+    assert!(blocked_text.is_string());
+    assert!(
+        head["warnings"]["active"].as_array().unwrap().contains(
+            &serde_json::json!({"key": "blocked:2", "text": blocked_text, "tone": "bad"})
+        )
+    );
     // S2 falls silent for two seconds: its blocked zone goes away.
     for k in 120..140 {
         let t = 10.0 + k as f64 * 0.1;
@@ -359,10 +366,9 @@ fn a_silent_sensor_shows_no_data() {
     assert_eq!(head["sensors"][1]["health"][0], "● NO DATA 2s");
     assert_eq!(head["sensors"][1]["health"][1], "bad");
     assert!(
-        head["warnings"]["active"]
-            .as_array()
-            .unwrap()
-            .contains(&Value::from("S2 NO DATA"))
+        head["warnings"]["active"].as_array().unwrap().contains(
+            &serde_json::json!({"key": "no-data:2", "text": "S2 NO DATA", "tone": "bad"})
+        )
     );
     assert_eq!(head["fresh"], true);
     assert_eq!(blocked(&arrays), 0, "a silent sensor shows nothing blocked");

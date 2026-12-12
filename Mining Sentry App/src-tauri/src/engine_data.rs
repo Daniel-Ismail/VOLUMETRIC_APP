@@ -22,7 +22,8 @@ use serde_json::{Value, json};
 use crate::engine::{Engine, TareRun};
 use crate::snapshot::{
     Array, FilterHead, FilterLabels, KpiHead, KpiTexts, RangeHead, SensorHead, SnapshotHead,
-    SpeedHead, TareHead, TareTestHead, TotalsHead, TrackHead, WarningsHead, encode, tone, toned,
+    SpeedHead, TareHead, TareTestHead, TotalsHead, TrackHead, Warning, WarningsHead, encode, tone,
+    toned,
 };
 
 /// Characters of a console line the RAW DATA terminal shows.
@@ -300,19 +301,32 @@ impl Engine {
             .as_ref()
             .filter(|(_, until)| now < *until)
             .map(|(t, _)| t.as_str());
-        let mut active: Vec<String> = ages
+        let mut active: Vec<Warning> = ages
             .iter()
             .enumerate()
             .filter(|(_, a)| a.is_some_and(|a| a > STALE_S))
-            .map(|(i, _)| format!("S{} NO DATA", i + 1))
+            .map(|(i, _)| {
+                let key = format!("no-data:{}", i + 1);
+                Warning::new(&key, format!("S{} NO DATA", i + 1), Tone::Bad)
+            })
             .collect();
-        active.extend(blocked.iter().cloned());
-        active.extend(track_warn.iter().cloned());
+        if let Some(text) = &blocked {
+            active.push(Warning::new(&self.blocked_key(), text.clone(), Tone::Bad));
+        }
+        if let Some(text) = &track_warn {
+            let key = if tr.state == TrackState::Wobble {
+                "wobble"
+            } else {
+                "wander"
+            };
+            active.push(Warning::new(key, text.clone(), Tone::Bad));
+        }
         if belt.differs {
-            active.push("DIFFERS".into());
+            active.push(Warning::new("differs", "DIFFERS".into(), Tone::Bad));
         }
         if used <= 0.0 && !p.paused {
-            active.push(no_speed_line(s.speed_mode, p.speed.no_speed_text()));
+            let text = no_speed_line(s.speed_mode, p.speed.no_speed_text());
+            active.push(Warning::new("no-speed", text, Tone::Warn));
         }
         let warnings = WarningsHead {
             footer: toned(footer(
@@ -390,6 +404,19 @@ impl Engine {
     }
 
     /// A tare is set for the resolution in use.
+    /// The key of the blocked-zone warning: "dirty" or "blocked", with the sensor's number
+    /// when the line names one sensor.
+    fn blocked_key(&self) -> String {
+        let filter = &self.pipe.filter;
+        let word = if filter.dirty() { "dirty" } else { "blocked" };
+        let mut sensors: Vec<usize> = filter.blocked_zones().iter().map(|z| z.sensor).collect();
+        sensors.dedup();
+        match sensors.as_slice() {
+            [s] => format!("{word}:{}", s + 1),
+            _ => word.to_string(),
+        }
+    }
+
     fn tare_exists(&self) -> bool {
         self.pipe.tare.zones.iter().any(Option::is_some)
     }

@@ -167,6 +167,18 @@ export interface TareHead {
   per_sensor: [title: string, text: string][];
 }
 
+/**
+ * One warning in force. Its key stays the same while the warning lasts, though its text may
+ * change ("BELT WANDER 61 mm left", then "62 mm left"): "no-data:1", "blocked:2", "blocked",
+ * "dirty:2", "dirty", "wander", "wobble", "differs", "no-speed".
+ */
+export interface Warning {
+  key: string;
+  /** As its card shows it; the no-speed line keeps its double-spaced "  ·  ". */
+  text: string;
+  tone: Tone;
+}
+
 /** The warnings in force. */
 export interface WarningsHead {
   /** Blocked zones or a dirty window. */
@@ -175,8 +187,8 @@ export interface WarningsHead {
   track: string | null;
   /** The footer line. */
   footer: Toned;
-  /** Every warning in force as published; a new one is toasted. */
-  active: string[];
+  /** Every warning in force; each new key is toasted. */
+  active: Warning[];
 }
 
 /** The colour range of the height views. */

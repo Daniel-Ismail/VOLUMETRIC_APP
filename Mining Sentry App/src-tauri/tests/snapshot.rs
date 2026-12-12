@@ -10,11 +10,14 @@ use mining_sentry_core::demo::{DEMO_SEED, DemoScene, link_text};
 use mining_sentry_core::parser::FrameParser;
 use mining_sentry_core::settings::Settings;
 use mining_sentry_core::status::LinkState;
+use mining_sentry_core::status::Tone;
 use mining_sentry_lib::args::Args;
 use mining_sentry_lib::engine::{Engine, EngineCmd};
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
-use mining_sentry_lib::snapshot::{Array, ArrayDesc, MAGIC, SnapshotHead, empty, encode};
+use mining_sentry_lib::snapshot::{
+    Array, ArrayDesc, MAGIC, SnapshotHead, Warning, WarningsHead, empty, encode,
+};
 use mining_sentry_lib::sources::ReaderMsg;
 use mining_sentry_lib::store::StoreHandle;
 use serde_json::Value;
@@ -106,6 +109,17 @@ fn encode_roundtrip() {
                 count: 3,
             },
         ],
+        warnings: WarningsHead {
+            active: vec![
+                Warning::new("no-data:2", "S2 NO DATA".into(), Tone::Bad),
+                Warning::new(
+                    "no-speed",
+                    "BELT SPEED NOT SET  ·  nothing is counted".into(),
+                    Tone::Warn,
+                ),
+            ],
+            ..WarningsHead::default()
+        },
         ..SnapshotHead::default()
     };
     let surface = [1.5f32, f32::NAN, -0.0, 1e-30];
@@ -132,6 +146,18 @@ fn encode_roundtrip() {
     }
     assert_eq!(arrays[1], (2, removed.to_vec()));
     assert_eq!(json["run_pill"][1], "accent");
+    assert_eq!(
+        json["warnings"]["active"][0],
+        serde_json::json!({"key": "no-data:2", "text": "S2 NO DATA", "tone": "bad"})
+    );
+    assert_eq!(
+        json["warnings"]["active"][1],
+        serde_json::json!({
+            "key": "no-speed",
+            "text": "BELT SPEED NOT SET  ·  nothing is counted",
+            "tone": "warn"
+        })
+    );
 
     let e = empty(7);
     assert_eq!(e.len(), 16);
@@ -194,6 +220,9 @@ fn write_fixture() {
     assert_eq!(head["link"]["text"], "DEMO · simulated belt");
     assert!(head["kpis"]["peak_mm"].as_f64().unwrap() > 0.0);
     assert_eq!(arrays.len(), 11);
+    for w in head["warnings"]["active"].as_array().unwrap() {
+        assert!(w["key"].is_string() && w["text"].is_string() && w["tone"].is_string());
+    }
     let out =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/backend/__fixtures__/snapshot.bin");
     fs::write(&out, &bytes).unwrap();

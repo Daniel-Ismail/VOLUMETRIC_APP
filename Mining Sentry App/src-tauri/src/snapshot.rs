@@ -209,6 +209,28 @@ pub struct TareHead {
     pub per_sensor: Vec<(String, String)>,
 }
 
+/// One warning in force: a key that stays the same while the warning lasts (its text may
+/// change: "BELT WANDER 61 mm left", then "62 mm left"), the text as its card shows it, and
+/// its tone.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Warning {
+    /// "no-data:1", "blocked:2", "dirty", "wander", "wobble", "differs", "no-speed", ...
+    pub key: String,
+    pub text: String,
+    /// The lower-case name of its [`Tone`].
+    pub tone: String,
+}
+
+impl Warning {
+    pub fn new(key: &str, text: String, t: Tone) -> Warning {
+        Warning {
+            key: key.to_string(),
+            text,
+            tone: tone(t),
+        }
+    }
+}
+
 /// The warnings in force.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct WarningsHead {
@@ -218,8 +240,8 @@ pub struct WarningsHead {
     pub track: Option<String>,
     /// The footer line.
     pub footer: (String, String),
-    /// Every warning in force as its card shows it; the interface toasts a new one.
-    pub active: Vec<String>,
+    /// Every warning in force; the interface toasts each new key.
+    pub active: Vec<Warning>,
 }
 
 /// The colour range of the height views.

@@ -17,6 +17,7 @@ import type {
   SpikeData,
   Tile,
   Tone,
+  Warning,
 } from "./types";
 
 const RATE_HZ = 15;
@@ -35,7 +36,7 @@ const RAW_LINES = 12;
 const DOT = " · ";
 const SEP = "  ·  ";
 
-/** The settings of the mock: the file's defaults with a typed belt speed of 2000 mm/s. */
+/** The settings of the mock: the file's defaults with the box's speed typed in. */
 function defaultSettings(): Settings {
   return {
     units: "mm",
@@ -50,7 +51,7 @@ function defaultSettings(): Settings {
     tare_duration: [5, "s"],
     belt_height: 800,
     spacing: 300,
-    speed: 2000,
+    speed: BOX_SPEED_MMS,
     speed_mode: "manual",
     time_base: "h",
     density: null,
@@ -160,7 +161,7 @@ const TARE_HELP = [
   "height = tare - distance from then on.",
 ];
 
-export function mockBackend(): Backend {
+export function mockBackend(): Backend & { dispose(): void } {
   const listeners = new Map<string, Set<Listener>>();
   const t0 = performance.now();
   const st: MockState = {
@@ -210,7 +211,7 @@ export function mockBackend(): Backend {
   }
 
   tick();
-  setInterval(tick, 1000 / RATE_HZ);
+  const timer = setInterval(tick, 1000 / RATE_HZ);
 
   const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
     settings_get: () => structuredClone(st.settings),
@@ -375,6 +376,10 @@ export function mockBackend(): Backend {
   };
 
   return {
+    /** Stops the scene; the last snapshot stays. */
+    dispose() {
+      clearInterval(timer);
+    },
     async snapshot(since) {
       if (seq > Number(since)) return latest;
       const empty = new Uint8Array(16);
@@ -630,9 +635,11 @@ function publish(st: MockState, seq: number, t: number, dt: number): Uint8Array 
     "muted",
   );
 
-  const active: string[] = [];
-  if (differs) active.push("DIFFERS");
-  if (used <= 0 && !st.paused) active.push(`BELT SPEED NOT SET${SEP}nothing is counted`);
+  const active: Warning[] = [];
+  if (differs) active.push({ key: "differs", text: "DIFFERS", tone: "bad" });
+  if (used <= 0 && !st.paused) {
+    active.push({ key: "no-speed", text: `BELT SPEED NOT SET${SEP}nothing is counted`, tone: "warn" });
+  }
 
   const fresh = true;
   const sensors = Array.from({ length: N }, () => ({
@@ -922,6 +929,10 @@ function dashboardData(st: MockState, asked: string): DashboardData {
   const tb = s.time_base === "min" ? 60 : 3600;
   const minutes = Array.from({ length: 600 }, (_, i) => (i - 599) / 60);
   const lim = s.track_max;
+  const measured = fmtSig(BOX_SPEED_MMS * tb, 4);
+  const differs = s.speed > 0 && Math.abs(BOX_SPEED_MMS - s.speed) > 0.15 * s.speed;
+  const speedSub = `measured ${measured}${differs ? `${SEP}DIFFERS` : ""}`;
+  const speedTone: Tone = differs ? "bad" : "muted";
   return {
     range,
     bucket: k.bucket,
@@ -935,7 +946,7 @@ function dashboardData(st: MockState, asked: string): DashboardData {
       { name: "THIS HOUR", value: "512.4", unit: "L", tone: "ink", sub: "since 10:00", sub_tone: "muted" },
       { name: "TODAY", value: "4,120", unit: "L", tone: "ink", sub: "since midnight", sub_tone: "muted" },
       { name: "TOTAL", value: fmtCompact(st.totalMm3 / 1e6, 4), unit: "L", tone: "ink", sub: `${hms(st.liveS)} live`, sub_tone: "muted" },
-      { name: "BELT SPEED", value: fmtPlain(s.speed * tb, 5) || "—", unit: `mm/${s.time_base}`, tone: "ink", sub: `measured ${fmtSig(BOX_SPEED_MMS * tb, 4)}${SEP}DIFFERS`, sub_tone: "bad" },
+      { name: "BELT SPEED", value: fmtPlain(s.speed * tb, 5) || "—", unit: `mm/${s.time_base}`, tone: "ink", sub: speedSub, sub_tone: speedTone },
       { name: "DIRECTION", value: "▲ FORWARD", unit: "", tone: "ink", sub: "along the belt (▲ arrow)", sub_tone: "muted" },
       { name: "LOAD CENTRE", value: `${st.centreMm >= 0 ? "+" : "−"}${Math.abs(Math.round(st.centreMm))}`, unit: "mm", tone: "ink", sub: `swing ±8${SEP}limit ${s.track_wobble}`, sub_tone: "muted" },
     ],
