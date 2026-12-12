@@ -3,6 +3,7 @@
 pub mod filter;
 pub mod geometry;
 pub mod kpis;
+pub mod motion;
 pub mod parser;
 pub mod tare;
 pub mod units;
