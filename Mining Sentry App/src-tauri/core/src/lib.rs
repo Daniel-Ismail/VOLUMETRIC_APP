@@ -9,6 +9,7 @@ pub mod kpis;
 pub mod motion;
 pub mod parser;
 pub mod pipeline;
+pub mod recording;
 pub mod settings;
 pub mod status;
 pub mod tare;
