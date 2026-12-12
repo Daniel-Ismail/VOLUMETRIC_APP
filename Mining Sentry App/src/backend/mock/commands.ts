@@ -1,0 +1,281 @@
+// The commands of the mock: each answered from the mock's state the way the engine answers
+// it, and the settings file's checks for a settings patch.
+
+import type { AppInfo, PortEntry, Settings, SettingsReply } from "../types";
+import { g6 } from "../../lib/format";
+import { fmtIn, ulen } from "../../lib/units";
+import { BAUD, DOT, N, RATE_HZ, RES, SEP, type MockState, localMs } from "./scene";
+import { dashboardData, exportData, spikeData } from "./windows";
+
+/** What the commands need from the running mock besides its state. */
+export interface CommandContext {
+  st: MockState;
+  /** Seconds on the mock's clock. */
+  now(): number;
+  emit(event: string, payload: unknown): void;
+  /** The settings were saved: the engine says so with settings-changed. */
+  saved(): void;
+  /** Shows a command's message in the footer for a while. */
+  flash(text: string): void;
+}
+
+export type Command = (args: Record<string, unknown>) => unknown;
+
+/** A line of the tare terminal, stamped with the local time; the last twelve stay. */
+export function tareLine(st: MockState, msg: string) {
+  const d = new Date(localMs());
+  const time = d.toISOString().substring(11, 19);
+  st.tareLog.push(`${time}  ${msg}`);
+  if (st.tareLog.length > 12) st.tareLog.shift();
+}
+
+/** The command table of the mock, by command name. */
+export function mockCommands(ctx: CommandContext): Record<string, Command> {
+  const { st, now, emit, saved, flash } = ctx;
+  return {
+    settings_get: () => structuredClone(st.settings),
+    settings_set: ({ patch }) => {
+      if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
+        throw "the patch is not an object";
+      }
+      const rejected = applyPatch(st.settings, patch as Record<string, unknown>);
+      const reply: SettingsReply = { settings: structuredClone(st.settings), rejected };
+      emit("settings-changed", structuredClone(st.settings));
+      return reply;
+    },
+    ports_list: (): PortEntry[] => [
+      { device: "COM3", description: "USB Serial Device (COM3)" },
+      { device: "COM4", description: "" },
+    ],
+    source_connect: ({ kind, port, path }) => {
+      if (kind === "serial") {
+        if (typeof port !== "string" || !port.trim()) throw "no serial port given";
+        st.link = { text: `${port}${DOT}${BAUD}`, ok: true, demo: false, replay: false };
+      } else if (kind === "demo") {
+        st.link = { text: `DEMO${DOT}simulated belt`, ok: true, demo: true, replay: false };
+      } else if (kind === "replay") {
+        if (typeof path !== "string" || !path.trim()) throw "no recording given";
+        const title = path.split(/[\\/]/).pop() ?? path;
+        st.link = { text: `REPLAY${DOT}${title}`, ok: true, demo: false, replay: true };
+      } else {
+        throw `unknown source '${String(kind)}'`;
+      }
+      emit("link-changed", { ...st.link });
+      emit("source-changed", kind);
+      return null;
+    },
+    pause: ({ on }) => {
+      st.paused = Boolean(on);
+      return null;
+    },
+    reset_total: () => {
+      st.totalMm3 = 0;
+      st.liveS = 0;
+      st.sinceMs = localMs();
+      flash("total reset");
+      return "total reset";
+    },
+    set_centre: () => {
+      let text = "load centre: nothing on the belt";
+      if (Number.isFinite(st.centreMm)) {
+        st.settings.track_ref = st.centreMm;
+        saved();
+        const unit = st.settings.units;
+        text = `load centre set  (${ulen(st.centreMm, unit)} ${unit} from the sensor row)`;
+      }
+      flash(text);
+      return text;
+    },
+    tare_start: ({ mode, value }) => {
+      const v = Number(value);
+      if (!(Number.isFinite(v) && v > 0)) throw `'${String(value)}' is not a tare duration`;
+      if (mode !== "s" && mode !== "f") throw `unknown tare duration mode '${String(mode)}'`;
+      const what = mode === "s" ? `${g6(v)} s` : `${Math.max(1, Math.round(v))} frames per sensor`;
+      const seconds = mode === "s" ? v : Math.max(1, Math.round(v)) / RATE_HZ;
+      st.tareTest = { start: now(), seconds };
+      st.settings.tare_duration = mode === "s" ? [v, "s"] : [Math.max(1, Math.round(v)), "f"];
+      saved();
+      const text = `> TARE TEST ${what}${DOT}keep the belt EMPTY`;
+      tareLine(st, text);
+      return text;
+    },
+    tare_cancel: () => {
+      if (!st.tareTest) return "no tare test is running";
+      st.tareTest = null;
+      const text = `tare test cancelled${DOT}nothing changed`;
+      tareLine(st, text);
+      return text;
+    },
+    tare_toggle: ({ on }) => {
+      st.settings.tare_on = Boolean(on);
+      saved();
+      return on ? "tare ON" : `tare OFF${DOT}every zone uses the belt height`;
+    },
+    tare_edit: ({ sensor, zone, mm }) => {
+      const s = Number(sensor);
+      const z = Number(zone);
+      if (!(Number.isInteger(s) && s >= 0 && s < N && Number.isInteger(z) && z >= 0 && z < RES * RES)) {
+        return "! no such zone";
+      }
+      const h = st.settings.belt_height;
+      const unit = st.settings.units;
+      if (mm !== null && !(typeof mm === "number" && mm >= 1 && mm <= 4 * h)) {
+        const shown = typeof mm === "number" ? fmtIn(mm, unit) : String(mm);
+        return `! '${shown}' is not a distance (${fmtIn(1, unit)}..${fmtIn(4 * h, unit)} ${unit})`;
+      }
+      st.tareUndo.push(st.tareExists);
+      st.tareExists = true;
+      saved();
+      const val = mm === null ? "not set (belt height)" : `${ulen(mm as number, unit)} ${unit}`;
+      return `S${s + 1} R${Math.floor(z / RES) + 1} C${(z % RES) + 1} = ${val}`;
+    },
+    tare_undo: () => {
+      const prev = st.tareUndo.pop();
+      if (prev === undefined) return "nothing to undo";
+      st.tareExists = prev;
+      saved();
+      return `undone${DOT}previous tare back`;
+    },
+    tare_clear: () => {
+      if (!st.tareExists) return "no 8x8 tare to clear";
+      st.tareUndo.push(true);
+      st.tareExists = false;
+      saved();
+      return "8x8 tare cleared (UNDO brings it back)";
+    },
+    filter_set: ({ on, maxHMm, spikeMm, confirm }) => {
+      const f = st.filter;
+      for (const v of [maxHMm, spikeMm]) {
+        if (v !== undefined && !Number.isFinite(v)) throw `'${String(v)}' is not a height`;
+      }
+      const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
+      if (typeof on === "boolean") f.on = on;
+      if (typeof maxHMm === "number") f.max_h_mm = clamp(maxHMm, 50, Math.max(50, st.settings.belt_height));
+      if (typeof spikeMm === "number") f.spike_mm = clamp(spikeMm, 20, 400);
+      if (typeof confirm === "number") f.confirm = clamp(Math.round(confirm), 1, 10);
+      saved();
+      return null;
+    },
+    spike_reset: () => {
+      st.lone = 0;
+      return null;
+    },
+    spike_data: () => spikeData(st, now()),
+    dashboard_data: ({ range }) => dashboardData(st, String(range)),
+    export_data: ({ period }) => exportData(st, String(period)),
+    export_csv: ({ period }) => {
+      const p = typeof period === "string" ? period : "reset";
+      return ["volume", "minutes", "seconds", "tracking", "summary"].map(
+        (sheet) => `C:\\MiningSentry\\exports\\tof_${sheet}_${p}.csv`,
+      );
+    },
+    export_spike_csv: () => "C:\\MiningSentry\\exports\\tof_spikes.csv",
+    export_volume_csv: () => "C:\\MiningSentry\\exports\\tof_volume_log.csv",
+    recording_start: () => {
+      st.recording = true;
+      return "C:\\MiningSentry\\exports\\recordings\\tof_rec.csv";
+    },
+    recording_stop: () => {
+      if (!st.recording) throw "no recording is running";
+      st.recording = false;
+      return `recording saved${SEP}tof_rec.csv  +  tof_rec_kpi.csv`;
+    },
+    save_snapshot_png: () => "C:\\MiningSentry\\exports\\tof_snapshot.png",
+    open_folder: ({ kind }) => {
+      const paths: Record<string, string> = {
+        data: "C:\\MiningSentry\\data",
+        exports: "C:\\MiningSentry\\exports",
+        recordings: "C:\\MiningSentry\\exports\\recordings",
+        log: "C:\\MiningSentry\\data\\mining_sentry.log",
+      };
+      if (!(String(kind) in paths)) throw `unknown folder '${String(kind)}'`;
+      return paths[String(kind)];
+    },
+    app_info: (): AppInfo => ({
+      version: "0.1.0",
+      exe_dir: "C:\\MiningSentry",
+      data_dir: "C:\\MiningSentry\\data",
+      exports_dir: "C:\\MiningSentry\\exports",
+      fallback: false,
+      log_path: "C:\\MiningSentry\\data\\mining_sentry.log",
+      webview2_version: null,
+      engine_bundled: false,
+      build: "0.1.0 mock",
+    }),
+    log_line: ({ level }) => {
+      if (level !== "info" && level !== "warn" && level !== "error") {
+        throw `unknown log level '${String(level)}'`;
+      }
+      return null;
+    },
+  };
+}
+
+// ---- Settings patches ----
+
+const ONE_OF: Partial<Record<keyof Settings, readonly string[]>> = {
+  units: ["mm", "cm", "m", "in", "ft"],
+  palette: ["THERMAL", "CLASSIC"],
+  raw_view: ["raw", "avg"],
+  fill_mode: ["hold", "avg", "zero"],
+  speed_mode: ["manual", "board", "sensors"],
+  time_base: ["min", "h"],
+  theme: ["dark", "light", "system"],
+};
+
+const BETWEEN: Partial<Record<keyof Settings, [number, number]>> = {
+  belt_height: [50, 10000],
+  spacing: [0, 10000],
+  speed: [0, 50000],
+  track_max: [1, 5000],
+  track_wobble: [1, 5000],
+  track_ref: [-5000, 5000],
+};
+
+function isNum(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+/** Applies `patch` with the settings file's checks; the keys not taken, in the patch's order. */
+function applyPatch(s: Settings, patch: Record<string, unknown>): string[] {
+  const rejected: string[] = [];
+  const rec = s as unknown as Record<string, unknown>;
+  for (const [key, v] of Object.entries(patch)) {
+    const k = key as keyof Settings;
+    let ok = false;
+    if (ONE_OF[k]) {
+      ok = typeof v === "string" && ONE_OF[k].includes(v);
+    } else if (BETWEEN[k]) {
+      const [lo, hi] = BETWEEN[k];
+      ok = isNum(v) && v >= lo && v <= hi;
+    } else if (k === "range_auto" || k === "tare_on") {
+      rec[k] = Boolean(v);
+      continue;
+    } else if (k === "avg_samples" || k === "fill_around") {
+      ok = isNum(v) && Number.isInteger(v);
+      if (ok) {
+        rec[k] = Math.min(Math.max(v as number, 1), k === "avg_samples" ? 1000 : 7);
+        continue;
+      }
+    } else if (k === "range") {
+      ok = Array.isArray(v) && v.length === 2 && isNum(v[0]) && (v[1] === null || isNum(v[1]));
+      if (ok) {
+        const [lo, hi] = v as [number, number | null];
+        const l = Math.max(lo, 0);
+        s.range = [l, hi === null ? null : Math.max(hi, l + 1)];
+        continue;
+      }
+    } else if (k === "tare_duration") {
+      ok = Array.isArray(v) && v.length === 2 && isNum(v[0]) && v[0] > 0 && (v[1] === "s" || v[1] === "f");
+    } else if (k === "density") {
+      ok = v === null || (isNum(v) && v >= 1e-6 && v <= 30000);
+      s.density = ok ? (v as number | null) : null;
+      if (ok) continue;
+    } else if (k === "retention_days") {
+      ok = isNum(v) && Number.isInteger(v) && v >= 1 && v <= 365;
+    }
+    if (ok) rec[k] = structuredClone(v);
+    else rejected.push(key);
+  }
+  return rejected;
+}
