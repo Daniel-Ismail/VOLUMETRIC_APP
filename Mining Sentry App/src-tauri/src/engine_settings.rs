@@ -1,0 +1,108 @@
+//! Settings patches from the interface: each key checked as the settings file is read, the
+//! pipeline following every value that changed, the file saved once.
+
+use mining_sentry_core::filter::FilterSettings;
+use serde_json::{Map, Value};
+
+use crate::engine::{Engine, FLASH_MODE_S, SettingsReply};
+
+/// The settings-file key of the tare, which a patch never changes.
+const TARE_KEY: &str = "tare";
+
+impl Engine {
+    /// Gives the pipeline and the simulated belt a new belt height and spacing; false when the
+    /// pipeline refuses them.
+    pub(crate) fn apply_geometry(&mut self, h_mm: f64, spacing_mm: f64) -> bool {
+        self.pipe.set_geometry(h_mm, spacing_mm);
+        let geo = &self.pipe.geo;
+        if (geo.h_mm, geo.spacing_mm) != (h_mm, spacing_mm) {
+            return false;
+        }
+        if let Some(demo) = &self.demo_geo
+            && !demo.set(self.pipe.n, self.pipe.res, h_mm, spacing_mm)
+        {
+            self.log
+                .warn("the simulated belt cannot take this geometry; it keeps the old one");
+        }
+        true
+    }
+
+    /// Takes the keys of `patch` one by one, each as the settings file is read; a key whose
+    /// value is not taken in full is rejected and leaves its stored value as it was. The tare
+    /// is always rejected: only the tare commands change it. Then
+    /// follows every value that changed as its own command does, saves the file once (when
+    /// anything changed) and returns the settings with the rejected keys.
+    pub(crate) fn settings_patch(&mut self, patch: &Value, now: f64) -> SettingsReply {
+        let before = self.settings.clone();
+        let mut next = before.clone();
+        let mut rejected = Vec::new();
+        for (key, value) in patch.as_object().into_iter().flatten() {
+            if key == TARE_KEY {
+                rejected.push(key.clone());
+                continue;
+            }
+            let mut one = Map::new();
+            one.insert(key.clone(), value.clone());
+            let mut trial = next.clone();
+            if trial.apply_patch(&Value::Object(one)).is_empty() {
+                next = trial;
+            } else {
+                rejected.push(key.clone());
+            }
+        }
+        if (next.belt_height_mm, next.spacing_mm) != (before.belt_height_mm, before.spacing_mm)
+            && !self.apply_geometry(next.belt_height_mm, next.spacing_mm)
+        {
+            next.belt_height_mm = before.belt_height_mm;
+            next.spacing_mm = before.spacing_mm;
+            for key in ["belt_height", "spacing"] {
+                if patch.get(key).is_some() && !rejected.iter().any(|k| k == key) {
+                    rejected.push(key.to_string());
+                }
+            }
+        }
+        if next.speed_mms != before.speed_mms {
+            self.pipe.set_speed(next.speed_mms);
+        }
+        if next.speed_mode != before.speed_mode {
+            let text = self.pipe.set_speed_mode(next.speed_mode, now);
+            self.flash(text, FLASH_MODE_S, now);
+        }
+        if next.density_kgm3 != before.density_kgm3 {
+            self.pipe.set_density(next.density_kgm3);
+        }
+        if (next.fill_mode, next.fill_around) != (before.fill_mode, before.fill_around) {
+            let mut fs: FilterSettings = self.pipe.filter_settings;
+            fs.fill = next.fill_mode;
+            fs.around = next.fill_around;
+            self.pipe.set_filter(fs);
+        }
+        if (next.track_max_mm, next.track_wobble_mm, next.track_ref_mm)
+            != (
+                before.track_max_mm,
+                before.track_wobble_mm,
+                before.track_ref_mm,
+            )
+        {
+            let tr = &mut self.pipe.track;
+            tr.max_mm = next.track_max_mm;
+            tr.wobble_mm = next.track_wobble_mm;
+            tr.ref_mm = next.track_ref_mm;
+            tr.classify();
+        }
+        if next.avg_samples != before.avg_samples {
+            self.pipe.set_avg_samples(next.avg_samples as usize);
+        }
+        if next.tare_on != before.tare_on {
+            self.pipe.set_tare_on(next.tare_on);
+        }
+        self.settings = next;
+        if self.settings != before {
+            self.save_settings();
+        }
+        SettingsReply {
+            settings: self.settings.to_json(),
+            rejected,
+        }
+    }
+}

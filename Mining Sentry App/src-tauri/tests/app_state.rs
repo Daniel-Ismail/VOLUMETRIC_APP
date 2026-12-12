@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use mining_sentry_core::settings::Settings;
+use mining_sentry_core::flow::mode_change_text;
+use mining_sentry_core::settings::{Settings, SpeedMode};
 use mining_sentry_lib::app_state::AppState;
 use mining_sentry_lib::args::Args;
 use mining_sentry_lib::engine::EngineHandle;
@@ -167,8 +168,7 @@ fn tare_commands_reply_with_log_lines() {
         line.contains("TARE TEST 0.2 s · keep the belt EMPTY"),
         "{line}"
     );
-    std::thread::sleep(Duration::from_millis(500));
-    wait_for(&app, Duration::from_secs(2), |h| {
+    wait_for(&app, Duration::from_secs(5), |h| {
         h["tare"]["exists"] == json!(true)
     });
     assert_eq!(
@@ -252,7 +252,64 @@ fn a_patch_reaches_the_pipeline() {
     wait_for(&app, Duration::from_secs(2), |h| {
         h["h_mm"].as_f64() == Some(900.0) && h["density_kgm3"].as_f64() == Some(1600.0)
     });
+
+    let reply = app
+        .settings_set(json!({
+            "fill_mode": "avg",
+            "fill_around": 3,
+            "speed_mode": "sensors",
+            "tare_on": false,
+            "track_max": 80,
+            "track_wobble": 40,
+        }))
+        .unwrap();
+    assert!(reply.rejected.is_empty(), "{:?}", reply.rejected);
+    let flash = mode_change_text(SpeedMode::Sensors);
+    wait_for(&app, Duration::from_secs(2), |h| {
+        h["filter"]["fill"] == json!("avg")
+            && h["filter"]["around"] == json!(3)
+            && h["speed"]["mode"] == json!("sensors")
+            && h["warnings"]["footer"][0] == json!(flash)
+            && h["tare"]["on"] == json!(false)
+            && h["track"]["max_mm"].as_f64() == Some(80.0)
+            && h["track"]["wobble_mm"].as_f64() == Some(40.0)
+    });
+
+    // Outside the limits the pipeline takes: the stored geometry stays.
+    let reply = app
+        .settings_set(json!({"belt_height": 20, "spacing": 300}))
+        .unwrap();
+    assert_eq!(reply.rejected, vec!["belt_height".to_string()]);
+    assert_eq!(reply.settings["belt_height"], json!(900.0));
     assert!(app.settings_set(json!([1, 2])).is_err());
+    app.engine.stop();
+}
+
+#[test]
+fn a_patch_never_touches_the_tare() {
+    let dir = scratch("tare-patch");
+    let app = state(&dir.0);
+    wait_for(&app, Duration::from_secs(2), |h| {
+        h["frames_total"].as_u64() > Some(0)
+    });
+    app.tare_start("s", 0.2).unwrap();
+    wait_for(&app, Duration::from_secs(5), |h| {
+        h["tare"]["exists"] == json!(true)
+    });
+    let tare = app.settings_get()["tare"].clone();
+    assert!(tare.as_object().is_some_and(|t| !t.is_empty()));
+    let zones = vec![vec![500.0; 8]; 8];
+    for patch in [
+        json!({"tare": {"x": 1}}),
+        json!({"tare": {"8": {"dist": [zones, zones, zones]}}}),
+    ] {
+        let reply = app.settings_set(patch).unwrap();
+        assert_eq!(reply.rejected, vec!["tare".to_string()]);
+        assert_eq!(reply.settings["tare"], tare);
+        assert_eq!(app.settings_get()["tare"], tare);
+    }
+    // The undo history is still there: the tare before the test (none) comes back.
+    assert_eq!(app.tare_undo().unwrap(), "undone · previous tare back");
     app.engine.stop();
 }
 

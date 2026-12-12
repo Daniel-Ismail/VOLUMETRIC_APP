@@ -8,6 +8,7 @@ pub mod commands;
 pub mod engine;
 mod engine_data;
 mod engine_rec;
+mod engine_settings;
 mod engine_source;
 mod engine_tare;
 pub mod exports;
@@ -185,7 +186,9 @@ pub fn run(startup: Startup) {
     forward_events(app.handle().clone(), &engine, &log);
     app.run(move |_, event| match event {
         RunEvent::ExitRequested { .. } => {
-            engine.stop();
+            if !engine.stop() {
+                log.warn("the engine did not stop within 3 s; rows it sends later are lost");
+            }
             store.clone().flush_and_stop();
         }
         RunEvent::Exit => log.info("closed"),
