@@ -150,3 +150,27 @@ test("commands save the settings and flash the footer as the engine does", async
   expect(heard[3].tare_duration).toEqual([30, "f"]);
   expect(heard[1].tare_on).toBe(false);
 });
+
+test("a new speed source flashes its message in the footer as the engine does", async () => {
+  const b = mock();
+  await b.invoke("settings_set", { patch: { speed_mode: "board" } });
+  await wait(100);
+  expect((await latest(b)).warnings.footer).toEqual([
+    "BOARD: the belt speed follows the board's BELT SPEED line  ·  nothing is counted while none arrives",
+    "muted",
+  ]);
+
+  await b.invoke("settings_set", { patch: { speed_mode: "sensors" } });
+  await wait(100);
+  expect((await latest(b)).warnings.footer).toEqual([
+    "SENSORS: the belt speed is measured from the movement of the material",
+    "muted",
+  ]);
+
+  await b.invoke("settings_set", { patch: { speed_mode: "manual", palette: "CLASSIC" } });
+  await wait(100);
+  expect((await latest(b)).warnings.footer).toEqual([
+    "MANUAL: the belt is assumed to run at the typed speed",
+    "muted",
+  ]);
+});

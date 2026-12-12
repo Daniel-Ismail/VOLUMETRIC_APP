@@ -6,7 +6,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, X } from "lucide-react";
 import { Pill } from "../components/Pill";
 import { useApp } from "../state/store";
-import { openPanel } from "./Layout";
+import { openPanel } from "./panels";
 
 const inApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 

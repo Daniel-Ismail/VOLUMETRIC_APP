@@ -67,10 +67,11 @@ export function KeyFigures() {
         <ul aria-label="VOLUME per sensor" className="flex min-w-0 flex-1 divide-x divide-line">
           {snap.kpis.volume_row.map(([name, , text]) => {
             const single = /^S(\d)$/.exec(name);
-            const colour = single ? SENSOR_TEXT[Number(single[1]) - 1] : "text-muted";
+            // Singles in their sensor's colour (S1..S5 have one), every other column muted.
+            const colour = (single && SENSOR_TEXT[Number(single[1]) - 1]) || "text-muted";
             return (
               <li key={name} className="flex min-w-0 flex-1 flex-col items-center gap-1 px-1">
-                <span className={`text-xs font-bold ${colour ?? "text-muted"}`}>{name}</span>
+                <span className={`text-xs font-bold ${colour}`}>{name}</span>
                 <span className="num text-sm font-semibold text-ink">{text}</span>
               </li>
             );

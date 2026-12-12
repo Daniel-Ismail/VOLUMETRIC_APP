@@ -5,7 +5,7 @@ import { Toggle } from "../components/Toggle";
 import type { PanelId } from "../panels/ids";
 import { useApp } from "../state/store";
 import { saveSnapshot, togglePause } from "./actions";
-import { openPanel } from "./Layout";
+import { openPanel } from "./panels";
 
 const PANEL_BUTTONS: [PanelId, string][] = [
   ["dashboard", "DASHBOARD"],

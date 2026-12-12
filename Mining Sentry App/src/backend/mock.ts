@@ -53,8 +53,8 @@ export function mockBackend(): Backend & { dispose(): void } {
     emit("settings-changed", structuredClone(st.settings));
   }
 
-  function flash(text: string) {
-    st.flash = { text, until: now() + FLASH_S };
+  function flash(text: string, seconds = FLASH_S) {
+    st.flash = { text, until: now() + seconds };
   }
 
   tick();

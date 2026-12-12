@@ -9,7 +9,7 @@ import { NumberField } from "../components/NumberField";
 import { Tile } from "../components/Tile";
 import { fmtPlain } from "../lib/format";
 import { fmtIn, fromDisplayLength, fromDisplaySpeed, speedText, UNITS } from "../lib/units";
-import { openPanel } from "../shell/Layout";
+import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
 import { warningOf } from "./sensors";
 
@@ -34,9 +34,12 @@ function toast(text: string, tone: Tone, ms: number) {
   useApp.getState().pushToast(text, tone, ms);
 }
 
-/** Sends a settings change; the engine's record comes back and becomes the store's. */
-function patchSettings(patch: Partial<Settings>) {
-  backend()
+/**
+ * Sends a settings change; the engine's record comes back and becomes the store's. A failure
+ * is toasted. Settles when the record is in (or the failure shown).
+ */
+function sendSettings(patch: Partial<Settings>): Promise<void> {
+  return backend()
     .invoke<SettingsReply>("settings_set", { patch })
     .then((reply) => useApp.getState().setSettings(reply.settings))
     .catch((err: unknown) => toast(String(err), "bad", ERROR_MS));
@@ -93,21 +96,24 @@ export function Belt() {
 
   function commitSpeed(v: number | null) {
     const mms = v === null ? 0 : fromDisplaySpeed(v, u, tb);
-    if (!(Number.isFinite(mms) && mms >= 0 && mms <= SPEED_MAX_MMS)) return false;
-    if (mms !== settings!.speed) patchSettings({ speed: mms });
+    if (!(Number.isFinite(mms) && mms >= 0 && mms <= SPEED_MAX_MMS) || mms === settings!.speed) {
+      return false;
+    }
+    return sendSettings({ speed: mms });
   }
 
   function commitDensity(v: number | null) {
     const kgm3 = v === null ? null : v * spec.dens[1];
     if (kgm3 !== null && !(Number.isFinite(kgm3) && kgm3 > 0 && kgm3 <= DENSITY_MAX_KGM3)) return false;
-    if (kgm3 !== settings!.density) patchSettings({ density: kgm3 });
+    if (kgm3 === settings!.density) return false;
+    return sendSettings({ density: kgm3 });
   }
 
   function commitTrack(key: "track_max" | "track_wobble", v: number | null) {
     if (v === null) return false;
     const mm = Math.round(fromDisplayLength(v, u) * 1000) / 1000;
-    if (!(mm >= TRACK_MIN_MM && mm <= TRACK_MAX_MM)) return false;
-    if (mm !== settings![key]) patchSettings({ [key]: mm });
+    if (!(mm >= TRACK_MIN_MM && mm <= TRACK_MAX_MM) || mm === settings![key]) return false;
+    return sendSettings({ [key]: mm });
   }
 
   return (
@@ -128,8 +134,8 @@ export function Belt() {
           ) : (
             <SpeedReading label={speedLabel} text={speedText(snap?.speed.used_mms ?? 0, u, tb)} mode={mode} />
           )}
-          <Button onClick={() => patchSettings({ speed_mode: NEXT_MODE[mode] })}>{MODE_NAMES[mode]}</Button>
-          <Button onClick={() => patchSettings({ time_base: tb === "min" ? "h" : "min" })}>
+          <Button onClick={() => sendSettings({ speed_mode: NEXT_MODE[mode] })}>{MODE_NAMES[mode]}</Button>
+          <Button onClick={() => sendSettings({ time_base: tb === "min" ? "h" : "min" })}>
             {tb === "min" ? "PER MIN" : "PER HOUR"}
           </Button>
           <NumberField

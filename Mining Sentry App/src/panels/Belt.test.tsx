@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { backend } from "../backend";
+import type { SettingsReply } from "../backend/types";
 import { useApp } from "../state/store";
 import { Belt } from "./Belt";
 import { fixtureSnapshot, mockSettings } from "./testing";
@@ -65,4 +66,43 @@ test("RESET TOTAL calls the command and leaves its message to the footer", async
 
   expect(invoke).toHaveBeenCalledWith("reset_total");
   expect(useApp.getState().toasts).toEqual([]);
+});
+
+test("a value the engine rejects puts the stored value back in the field", async () => {
+  const settings = await mockSettings({ units: "m", density: 1600 });
+  useApp.getState().setSettings(settings);
+  const reply: SettingsReply = { settings, rejected: ["density"] };
+  const invoke = vi.spyOn(backend(), "invoke").mockResolvedValue(reply);
+  render(<Belt />);
+
+  const box = typeInto(/^DENSITY/, "2.5");
+
+  expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { density: 2500 } });
+  await waitFor(() => expect(box.value).toBe("1.6"));
+});
+
+test("a failed change puts the stored value back in the field", async () => {
+  useApp.getState().setSettings(await mockSettings({ units: "m", track_max: 50 }));
+  vi.spyOn(backend(), "invoke").mockRejectedValue("the engine is gone");
+  render(<Belt />);
+
+  const box = typeInto(/^MAX WANDER/, "0.07");
+
+  await waitFor(() => expect(box.value).toBe("0.05"));
+  expect(useApp.getState().toasts.map((t) => t.text)).toContain("the engine is gone");
+});
+
+test("the stored value written differently is shown as stored, with no call", async () => {
+  useApp
+    .getState()
+    .setSettings(await mockSettings({ units: "m", time_base: "min", speed: 2000, density: 1600 }));
+  const invoke = vi.spyOn(backend(), "invoke");
+  render(<Belt />);
+
+  const density = typeInto(/^DENSITY/, "1.60");
+  const speed = typeInto(/^BELT SPEED/, "120.0");
+
+  expect(density.value).toBe("1.6");
+  expect(speed.value).toBe("120");
+  expect(invoke).not.toHaveBeenCalled();
 });

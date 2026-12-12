@@ -15,11 +15,22 @@ export interface CommandContext {
   emit(event: string, payload: unknown): void;
   /** The settings were saved: the engine says so with settings-changed. */
   saved(): void;
-  /** Shows a command's message in the footer for a while. */
-  flash(text: string): void;
+  /** Shows a command's message in the footer for a while (4 s unless given). */
+  flash(text: string, seconds?: number): void;
 }
 
 export type Command = (args: Record<string, unknown>) => unknown;
+
+/** How long the message of a new speed source stays in the footer (s), as the engine's. */
+const FLASH_MODE_S = 5;
+
+/** The footer message of each speed source when it is chosen, as the engine's. */
+const MODE_CHANGE_TEXT: Record<Settings["speed_mode"], string> = {
+  manual: "MANUAL: the belt is assumed to run at the typed speed",
+  board:
+    "BOARD: the belt speed follows the board's BELT SPEED line  ·  nothing is counted while none arrives",
+  sensors: "SENSORS: the belt speed is measured from the movement of the material",
+};
 
 /** A line of the tare terminal, stamped with the local time; the last twelve stay. */
 export function tareLine(st: MockState, msg: string) {
@@ -38,7 +49,11 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
         throw "the patch is not an object";
       }
+      const mode = st.settings.speed_mode;
       const rejected = applyPatch(st.settings, patch as Record<string, unknown>);
+      if (st.settings.speed_mode !== mode) {
+        flash(MODE_CHANGE_TEXT[st.settings.speed_mode], FLASH_MODE_S);
+      }
       const reply: SettingsReply = { settings: structuredClone(st.settings), rejected };
       emit("settings-changed", structuredClone(st.settings));
       return reply;

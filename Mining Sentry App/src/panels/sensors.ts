@@ -8,8 +8,7 @@ export const SENSOR_EDGE = ["border-l-s1", "border-l-s2", "border-l-s3", "border
 
 /** The first warning in force for sensor `k` (1-based): no data, blocked zones or a dirty window. */
 export function sensorWarning(active: readonly Warning[], k: number): Warning | null {
-  const keys = [`no-data:${k}`, `dirty:${k}`, `blocked:${k}`];
-  return active.find((w) => keys.includes(w.key)) ?? null;
+  return warningOf(active, [`no-data:${k}`, `dirty:${k}`, `blocked:${k}`]);
 }
 
 /** The first warning in force among `keys`. */

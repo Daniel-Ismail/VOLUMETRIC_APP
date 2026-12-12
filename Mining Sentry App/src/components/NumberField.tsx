@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface NumberFieldProps {
   label?: string;
@@ -8,9 +8,10 @@ export interface NumberFieldProps {
   format?(value: number): string;
   /**
    * Called with the typed value on Enter or when the field loses focus. Return false to
-   * refuse it: the field shows the old value again.
+   * refuse it: the field shows the old value again. A promise holds the typed text until it
+   * settles; then the field shows `value` as it stands, taken or not.
    */
-  onCommit(value: number | null): boolean | void;
+  onCommit(value: number | null): boolean | void | Promise<unknown>;
   /** An empty field commits null; otherwise it is refused. */
   allowEmpty?: boolean;
   min?: number;
@@ -38,8 +39,14 @@ export function NumberField({
 }: NumberFieldProps) {
   const shown = value === null ? "" : format(value);
   const [text, setText] = useState(shown);
-  useEffect(() => setText(shown), [shown]);
+  // The text of the value in force, for a commit that settles after a re-render.
+  const latest = useRef(shown);
+  useEffect(() => {
+    latest.current = shown;
+    setText(shown);
+  }, [shown]);
 
+  /** After every commit the field shows the value in force, as the viewer's boxes do. */
   function commit() {
     if (text === shown) return;
     const v = parseNumber(text);
@@ -47,7 +54,10 @@ export function NumberField({
       v === null
         ? allowEmpty
         : !Number.isNaN(v) && (min === undefined || v >= min) && (max === undefined || v <= max);
-    if (!ok || onCommit(v) === false) setText(shown);
+    const result = ok ? onCommit(v) : false;
+    const resync = () => setText(latest.current);
+    if (result instanceof Promise) void result.then(resync, resync);
+    else resync();
   }
 
   return (
