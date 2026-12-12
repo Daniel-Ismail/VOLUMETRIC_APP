@@ -11,6 +11,8 @@ import { BAUD } from "../lib/serial";
 import { useApp } from "../state/store";
 
 const CAPTION = `SERIAL PORT   ·   USB-UART  ${BAUD} 8N1`;
+/** The file dialog's filter for the frames file of a recording. */
+const RECORDING_FILTER = "Frame recordings (*_frames.csv)";
 const DEMO_TEXT = "DEMO  ·  simulated belt";
 /** A port's description is cut to this many characters in the picker, as the viewer's. */
 const DESCRIPTION_CHARS = 22;
@@ -26,13 +28,13 @@ function toast(text: string, tone: Tone, ms: number) {
 function run<T>(cmd: string, args?: Record<string, unknown>): Promise<T | undefined> {
   const b = backend();
   return (args === undefined ? b.invoke<T>(cmd) : b.invoke<T>(cmd, args)).catch((err: unknown) => {
-      toast(String(err), "bad", ERROR_MS);
-      return undefined;
-    });
+    toast(String(err), "bad", ERROR_MS);
+    return undefined;
+  });
 }
 
 /** The serial port in use: the link of a serial source reads "<port> · <state>". */
-function activePort(link: LinkState | undefined): string | null {
+export function activePort(link: LinkState | undefined): string | null {
   if (!link || link.demo || link.replay) return null;
   const dot = link.text.indexOf(" · ");
   return dot > 0 ? link.text.substring(0, dot) : null;
@@ -75,6 +77,8 @@ export function Connection() {
   const recording = useApp((s) => s.snapshot?.recording ?? false);
   const [ports, setPorts] = useState<PortEntry[] | null>(null);
   const [shown, setShown] = useState<string | null>(null);
+  /** A recording command is on its way: RECORD takes no second click until it is answered. */
+  const [recordBusy, setRecordBusy] = useState(false);
   const active = activePort(link);
 
   /** Lists the ports again; the port shown stays, else the one in use, else the first. */
@@ -110,13 +114,22 @@ export function Connection() {
   }
 
   async function replay() {
-    const path = await backend().pickFile({ title: "Play back a recording", extensions: ["csv"] });
+    const path = await backend().pickFile({
+      title: "Play back a recording",
+      extensions: ["csv"],
+      filterName: RECORDING_FILTER,
+    });
     if (path !== null) await connect({ kind: "replay", path });
   }
 
   async function record() {
-    const reply = await run<string>(recording ? "recording_stop" : "recording_start");
-    if (reply !== undefined) toast(reply, "ok", REPLY_MS);
+    setRecordBusy(true);
+    try {
+      const reply = await run<string>(recording ? "recording_stop" : "recording_start");
+      if (reply !== undefined) toast(reply, "ok", REPLY_MS);
+    } finally {
+      setRecordBusy(false);
+    }
   }
 
   return (
@@ -156,7 +169,7 @@ export function Connection() {
 
       <Card title="RECORDING">
         <Row caption="FRAMES">
-          <Button variant={recording ? "bad" : "normal"} onClick={() => void record()}>
+          <Button variant={recording ? "bad" : "normal"} disabled={recordBusy} onClick={() => void record()}>
             {recording ? "■  STOP RECORDING" : "●  RECORD"}
           </Button>
         </Row>

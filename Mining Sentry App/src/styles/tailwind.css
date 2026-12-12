@@ -53,7 +53,7 @@
   --color-s3: #e04e9a;
   --color-s4: #3b82f6;
   --color-s5: #f59e0b;
-  /* The serial console: light cyan on the viewer's ink, in both themes. */
+  /* The serial console: light cyan on the viewer's ink, in both themes; a line edges it. */
   --color-console: #0b1f33;
   --color-console-ink: #7fe3f0;
 

@@ -165,7 +165,7 @@ export function RawData() {
         className="grid min-h-0 flex-1 gap-2"
         style={{ gridTemplateColumns: `minmax(0, 1.2fr) repeat(${snap.n}, minmax(0, 1fr))` }}
       >
-        <section aria-label="serial console" className="flex min-h-0 min-w-0 flex-col rounded-md bg-console p-2 text-console-ink">
+        <section aria-label="serial console" className="flex min-h-0 min-w-0 flex-col rounded-md border border-line bg-console p-2 text-console-ink">
           <FitLines lines={consoleLines} cols={CONSOLE_COLS} className="flex items-end" />
         </section>
         {snap.sensors.map((sensor, s) => {

@@ -2,7 +2,7 @@ import { act, fireEvent, getDefaultNormalizer, render, screen, waitFor } from "@
 import { backend } from "../backend";
 import type { PortEntry } from "../backend/types";
 import { useApp } from "../state/store";
-import { Connection } from "./Connection";
+import { activePort, Connection } from "./Connection";
 import { fixtureSnapshot } from "./testing";
 
 const PORTS: PortEntry[] = [
@@ -103,7 +103,9 @@ test("REPLAY picks a frames file and plays it", async () => {
 
   fireEvent.click(screen.getByRole("button", { name: "OPEN RECORDING" }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("source_connect", { kind: "replay", path }));
-  expect(pick).toHaveBeenCalledWith(expect.objectContaining({ extensions: ["csv"] }));
+  expect(pick).toHaveBeenCalledWith(
+    expect.objectContaining({ extensions: ["csv"], filterName: "Frame recordings (*_frames.csv)" }),
+  );
 
   invoke.mockClear();
   fireEvent.click(screen.getByRole("button", { name: "OPEN RECORDING" }));
@@ -141,4 +143,36 @@ test("OPEN FOLDER opens the exports and the recordings", async () => {
   expect(invoke).toHaveBeenCalledWith("open_folder", { kind: "exports" });
   expect(invoke).toHaveBeenCalledWith("open_folder", { kind: "recordings" });
   expect(useApp.getState().toasts).toEqual([]);
+});
+
+test("the port in use is read from every form of the link", () => {
+  const serial = (text: string) => ({ text, ok: false, demo: false, replay: false });
+
+  expect(activePort(serial("COM3 · connecting"))).toBe("COM3");
+  expect(activePort(serial("COM3 · SerialException"))).toBe("COM3");
+  expect(activePort({ ...serial("COM3 · 921600"), ok: true })).toBe("COM3");
+  expect(activePort(serial("NO COM PORT FOUND"))).toBeNull();
+  expect(activePort(serial("NOT CONNECTED"))).toBeNull();
+  expect(activePort({ text: "DEMO · simulated belt", ok: true, demo: true, replay: false })).toBeNull();
+  expect(activePort({ text: "REPLAY · tof_rec", ok: true, demo: false, replay: true })).toBeNull();
+  expect(activePort(undefined)).toBeNull();
+});
+
+test("a second click on RECORD while the first call is pending sends nothing", async () => {
+  let finish: (reply: string) => void = () => {};
+  const invoke = vi.spyOn(backend(), "invoke").mockImplementation(async (cmd: string) => {
+    if (cmd === "ports_list") return PORTS;
+    if (cmd === "recording_start") return new Promise<string>((resolve) => (finish = resolve));
+    return null;
+  });
+  render(<Connection />);
+
+  const record = button("●  RECORD");
+  fireEvent.click(record);
+  fireEvent.click(record);
+
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "recording_start")).toHaveLength(1);
+  expect(record).toBeDisabled();
+  await act(async () => finish("C:\\MiningSentry\\exports\\recordings\\tof_rec.csv"));
+  expect(record).toBeEnabled();
 });

@@ -263,8 +263,11 @@ export interface Backend {
   invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   /** Calls `cb` with each payload of `event`; the returned function stops listening. */
   listen(event: string, cb: (payload: unknown) => void): () => void;
-  /** Asks for one file with one of `extensions`; null when the dialog is cancelled. */
-  pickFile(opts: { title: string; extensions: string[] }): Promise<string | null>;
+  /**
+   * Asks for one file with one of `extensions`, offered under `filterName` (else the title);
+   * null when the dialog is cancelled.
+   */
+  pickFile(opts: { title: string; extensions: string[]; filterName?: string }): Promise<string | null>;
 }
 
 /** The app and its folders (`app_info`). */

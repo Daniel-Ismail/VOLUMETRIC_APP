@@ -40,13 +40,13 @@ export function tauriBackend(): Backend {
         unlisten = null;
       };
     },
-    pickFile({ title, extensions }) {
+    pickFile({ title, extensions, filterName }) {
       // Dialog filters go by extension only; the name tells which files are meant.
       return open({
         title,
         multiple: false,
         directory: false,
-        filters: [{ name: "Frame recordings (*_frames.csv)", extensions }],
+        filters: [{ name: filterName ?? title, extensions }],
       });
     },
   };
