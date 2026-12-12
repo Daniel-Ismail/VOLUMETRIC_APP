@@ -6,9 +6,9 @@
 
 use chrono::{NaiveDateTime, TimeDelta, Timelike};
 
-use crate::filter::SpikeStats;
+use crate::filter::{FilterSettings, SpikeStats};
 use crate::flow::{Integrator, MinuteRow, fmt_hms};
-use crate::history::{Bucket, BucketSum, FIELDS, VolumeLog, bucket_start, record};
+use crate::history::{Bucket, FIELDS, VolumeLog, record};
 use crate::settings::{Settings, SpeedMode};
 use crate::units::{TimeBase, Unit, flow_text, fmt_plain, fmt_sig, length_text, mass_kg_text};
 
@@ -72,6 +72,17 @@ impl Period {
             Period::Today => "since midnight",
             Period::Day24 => "the last 24 hours",
             Period::All => "the whole volume log",
+        }
+    }
+
+    /// The period's part of export file names.
+    pub fn file_part(self) -> &'static str {
+        match self {
+            Period::Reset => "since_reset",
+            Period::Hour => "last_hour",
+            Period::Today => "today",
+            Period::Day24 => "last_24h",
+            Period::All => "all",
         }
     }
 }
@@ -275,43 +286,32 @@ fn flow_unit(unit: Unit, tb: TimeBase) -> String {
     format!("{}/{}", unit.spec().vol.0, tb.name())
 }
 
-/// The figure lines of the export window, label and value, in display order.
-pub fn period_texts(f: &PeriodFigures, unit: Unit, tb: TimeBase) -> Vec<(String, String)> {
+/// The two summary lines of the export window: the period and its length, then the totals,
+/// the mean flow and the tracking verdict.
+pub fn window_lines(f: &PeriodFigures, unit: Unit, tb: TimeBase) -> (String, String) {
     let spec = unit.spec();
-    let flow_u = flow_unit(unit, tb);
+    let t0 = f.t0.unwrap_or(f.t1);
+    let line1 = format!(
+        "{}  ·  {}  →  {}  ·  {} minutes with data",
+        f.title,
+        t0.format("%Y-%m-%d %H:%M"),
+        f.t1.format("%H:%M"),
+        thousands(f.minutes)
+    );
     let mass = match f.mass_kg {
         Some(kg) => format!("{} {}", mass_kg_text(kg, unit), spec.mass.0),
-        None => "no density set".to_string(),
+        None => "no density".to_string(),
     };
-    let lines = [
-        (
-            "Total volume",
-            format!("{} {}", fmt_sig(f.vol_mm3 / spec.vol.1, 4), spec.vol.0),
-        ),
-        ("Total mass", mass),
-        ("Live time", fmt_hms(f.live_s)),
-        (
-            "Mean flow",
-            format!("{} {flow_u}", flow_text(f.mean_flow_mm3s(), unit, tb)),
-        ),
-        (
-            "Peak flow (best minute)",
-            format!("{} {flow_u}", flow_text(f.peak_or_mean_mm3s(), unit, tb)),
-        ),
-        ("Minutes with data", thousands(f.minutes)),
-        ("Belt tracking", track_summary(f)),
-        (
-            "Wander / wobble",
-            format!(
-                "{} min wander  ·  {} min wobble",
-                f.wander_minutes, f.wobble_minutes
-            ),
-        ),
-    ];
-    lines
-        .into_iter()
-        .map(|(label, value)| (label.to_string(), value))
-        .collect()
+    let line2 = format!(
+        "{} {}  ·  {mass}  ·  {} live  ·  mean flow {} {}  ·  tracking {}",
+        fmt_sig(f.vol_mm3 / spec.vol.1, 4),
+        spec.vol.0,
+        fmt_hms(f.live_s),
+        flow_text(f.mean_flow_mm3s(), unit, tb),
+        flow_unit(unit, tb),
+        track_summary(f)
+    );
+    (line1, line2)
 }
 
 /// The tracking verdict of the period: wander first, then wobble, else "OK".
@@ -323,6 +323,14 @@ pub fn track_summary(f: &PeriodFigures) -> String {
     } else {
         "OK".to_string()
     }
+}
+
+/// The minutes off track in the period: "{a} min wander  ·  {b} min wobble".
+pub fn track_sub(f: &PeriodFigures) -> String {
+    format!(
+        "{} min wander  ·  {} min wobble",
+        f.wander_minutes, f.wobble_minutes
+    )
 }
 
 // ---------------------------------------------------------------- period sheets
@@ -340,6 +348,25 @@ pub struct LiveState {
     pub direction_sub: String,
     /// The load centre's offset from its reference (mm); NaN when nothing is on the belt.
     pub offset_mm: f64,
+}
+
+/// What the Settings sheet shows that the settings file does not hold.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SheetContext {
+    /// Number of sensors.
+    pub n: usize,
+    /// Zones per side of the sensor matrices now (8 or 4).
+    pub res: usize,
+    /// Mesh samples per zone of the 3D view.
+    pub mesh: usize,
+    /// The link text ("COM3 · 921600", "DEMO · simulated belt").
+    pub link: String,
+    /// Path of the settings file.
+    pub settings_file: String,
+    /// Path of the volume log (the database).
+    pub volume_log: String,
+    /// The export folder.
+    pub export_dir: String,
 }
 
 /// A number cell: up to 15 significant digits, no exponent; empty when not finite.
@@ -363,16 +390,18 @@ fn cells<const N: usize>(items: [&str; N]) -> Vec<String> {
 }
 
 /// The workbook's sheets of the period `f`, one table each (header row first), values in the
-/// display unit `unit` per time base `tb`: Summary, Minutes, Hours, Days and Settings. `log`
-/// is the log `f` was taken from; `density` (kg/m³) is the one in force.
+/// display unit `unit` per time base `tb`: Summary, Minutes, Hours, Days and Settings.
+/// `filter` and `ctx` give the Settings sheet what the settings file does not hold;
+/// `density` (kg/m³) is the one in force.
 ///
-/// The Summary rows about the belt right now come from `live`; without it they are left
-/// without a value, except the speed in use when it is the typed one.
+/// The rows about the belt right now come from `live`; without it they are left without a
+/// value, except the Summary's speed in use when it is the typed one.
 #[allow(clippy::too_many_arguments)]
 pub fn sheets(
     f: &PeriodFigures,
-    log: &VolumeLog,
     settings: &Settings,
+    filter: &FilterSettings,
+    ctx: &SheetContext,
     unit: Unit,
     tb: TimeBase,
     density: Option<f64>,
@@ -519,13 +548,13 @@ pub fn sheets(
         ]);
     }
 
+    // The period's minutes, the running one included, bucketed as the volume log buckets.
+    let period_log = VolumeLog {
+        rows: f.rows.clone(),
+        version: 0,
+    };
     let bucket_sheet = |kind: Bucket, what: &str| {
-        let mut sums = log.bucket_rows(t0, f.t1, kind);
-        if f.running
-            && let Some(r) = f.rows.last()
-        {
-            add_to_bucket(&mut sums, kind, r);
-        }
+        let sums = period_log.bucket_rows(t0, f.t1, kind);
         let mut out = vec![vec![
             what.to_string(),
             format!("Volume ({vname})"),
@@ -549,12 +578,90 @@ pub fn sheets(
         out
     };
 
-    let mut settings_rows = vec![cells(["Setting", "Value"])];
-    if let serde_json::Value::Object(map) = settings.to_json() {
-        for (key, value) in map {
-            settings_rows.push(vec![key, value.to_string()]);
+    let len = |mm: f64| num(mm / spec.f);
+    let tare_set: Vec<String> = {
+        let mut res: Vec<usize> = settings
+            .tare
+            .as_object()
+            .map(|m| m.keys().filter_map(|k| k.parse().ok()).collect())
+            .unwrap_or_default();
+        res.sort_unstable();
+        res.iter().map(|r| format!("{r}x{r}")).collect()
+    };
+    let tare = format!(
+        "{}{}",
+        on_off(settings.tare_on),
+        if tare_set.is_empty() {
+            "  ·  not set".to_string()
+        } else {
+            format!("  ·  set for {}", tare_set.join(", "))
         }
-    }
+    );
+    let colour_range = if settings.range_auto {
+        "AUTO".to_string()
+    } else {
+        let hi = settings.range_hi_mm.unwrap_or(settings.belt_height_mm);
+        format!(
+            "{} .. {}",
+            length_text(settings.range_lo_mm, unit, None),
+            length_text(hi, unit, None)
+        )
+    };
+    let text_row = |a: &str, b: String, c: &str| vec![a.to_string(), b, c.to_string()];
+    let settings_rows = vec![
+        cells(["Setting", "Value", "Unit"]),
+        text_row("Belt height", len(settings.belt_height_mm), u),
+        text_row("Sensor spacing", len(settings.spacing_mm), u),
+        text_row("Sensors", ctx.n.to_string(), ""),
+        text_row("Resolution", format!("{0}x{0}", ctx.res), "zones"),
+        text_row("Mesh samples per zone", ctx.mesh.to_string(), ""),
+        text_row("Speed source", settings.speed_mode.name().into(), ""),
+        text_row(
+            "Belt speed (in use)",
+            live.map(|l| speed(l.speed_used_mms)).unwrap_or_default(),
+            &spd_u,
+        ),
+        text_row(
+            "Time base",
+            match tb {
+                TimeBase::Min => "per minute",
+                TimeBase::Hour => "per hour",
+            }
+            .into(),
+            "",
+        ),
+        text_row(
+            "Density",
+            opt_num(density.map(|d| d / spec.dens.1)),
+            spec.dens.0,
+        ),
+        text_row("Units", u.into(), ""),
+        text_row("Max wander", len(settings.track_max_mm), u),
+        text_row(
+            "Wobble limit (peak to peak)",
+            len(settings.track_wobble_mm),
+            u,
+        ),
+        text_row("Load centre reference", len(settings.track_ref_mm), u),
+        text_row("Outlier filter", on_off(filter.on).into(), ""),
+        text_row("Max height", len(filter.max_height_mm), u),
+        text_row("Spike", len(filter.spike_mm), u),
+        text_row("Confirm frames", filter.confirm.to_string(), ""),
+        text_row(
+            "Fill",
+            format!("{}  {}", filter.fill.name(), filter.around),
+            "",
+        ),
+        text_row("Tare", tare, ""),
+        text_row("Palette", settings.palette.name().into(), ""),
+        text_row("Colour range", colour_range, u),
+        text_row("Source", ctx.link.clone(), ""),
+        text_row("Settings file", ctx.settings_file.clone(), ""),
+        text_row("Volume log", ctx.volume_log.clone(), ""),
+        text_row("Export folder", ctx.export_dir.clone(), ""),
+        text_row("Theme", settings.theme.name().into(), ""),
+        text_row("Retention (days)", settings.retention_days.to_string(), ""),
+    ];
 
     vec![
         ("Summary".to_string(), summary),
@@ -565,22 +672,17 @@ pub fn sheets(
     ]
 }
 
-/// Adds the minute `r` to the bucket of `sums` holding it, if any.
-fn add_to_bucket(sums: &mut [BucketSum], kind: Bucket, r: &MinuteRow) {
-    let start = bucket_start(kind, r.minute);
-    if let Some(b) = sums.iter_mut().find(|b| b.start == start) {
-        b.vol_m3 += r.vol_m3;
-        b.live_s += r.live_s;
-        if let Some(m) = r.mass_t {
-            b.mass_t = Some(b.mass_t.unwrap_or(0.0) + m);
-        }
-    }
+/// "ON" or "OFF".
+fn on_off(on: bool) -> &'static str {
+    if on { "ON" } else { "OFF" }
 }
 
 // ---------------------------------------------------------------- spike statistics
 
-/// A setting as the spike statistics write it: whole values without a decimal point (as the
-/// default maximum height and spike, which are whole numbers), others in the shortest form.
+/// A setting as the spike statistics write it: whole values without a decimal point, others
+/// in the shortest form. This is the viewer's form for the default maximum height and spike
+/// ("680", "120"), which are whole numbers there; once their sliders have been moved the
+/// viewer holds them as floats and writes "680.0", which these arguments cannot tell apart.
 fn whole_or_float(x: f64) -> String {
     if x.fract() == 0.0 && x.abs() < 1e15 {
         format!("{}", x as i64)
@@ -591,7 +693,7 @@ fn whole_or_float(x: f64) -> String {
 
 /// The rows of the spike statistics file: the counting window, the filter settings (`h_mm`
 /// the belt height, `max_h` and `spike_mm` in mm, `confirm` frames), one counter row per
-/// sensor, each of the `n` sensors' outlier counts per zone with the far end of the belt on
+/// sensor, each of the first `n` sensors' outlier counts per zone with the far end of the belt on
 /// top (the last matrix row first), and the histogram of heights above the highest neighbour.
 #[allow(clippy::too_many_arguments)]
 pub fn spike_csv(
@@ -605,6 +707,8 @@ pub fn spike_csv(
     confirm: u32,
     n: usize,
 ) -> Vec<Vec<String>> {
+    // Only sensors the statistics hold can be written.
+    let n = n.min(stats.n);
     let mut rows = vec![
         cells(["Mining Sentry - spike statistics"]),
         vec!["counting since".into(), stamp(since)],
@@ -613,7 +717,7 @@ pub fn spike_csv(
             "belt height mm".into(),
             format!("{h_mm:?}"),
             "filter".into(),
-            if filter_on { "ON" } else { "OFF" }.into(),
+            on_off(filter_on).into(),
             "max height mm".into(),
             whole_or_float(max_h),
             "spike mm".into(),

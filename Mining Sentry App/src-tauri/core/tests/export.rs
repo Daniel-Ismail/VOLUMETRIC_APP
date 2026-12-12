@@ -1,20 +1,25 @@
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use serde_json::json;
 
 use mining_sentry_core::export::{
-    LiveState, Period, export_period, period_texts, sheets, spike_csv, stamp_name, track_summary,
-    volume_csv,
+    LiveState, Period, PeriodFigures, SheetContext, export_period, sheets, spike_csv, stamp_name,
+    track_sub, track_summary, volume_csv, window_lines,
 };
-use mining_sentry_core::filter::SpikeStats;
+use mining_sentry_core::filter::{FillMode, FilterSettings, SpikeStats};
 use mining_sentry_core::flow::{Integrator, MinuteRow};
 use mining_sentry_core::history::VolumeLog;
 use mining_sentry_core::settings::Settings;
 use mining_sentry_core::units::{TimeBase, Unit};
 
-fn at(h: u32, m: u32, s: u32) -> NaiveDateTime {
-    NaiveDate::from_ymd_opt(2026, 12, 10)
+fn on(day: u32, h: u32, m: u32, s: u32) -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 12, day)
         .unwrap()
         .and_hms_opt(h, m, s)
         .unwrap()
+}
+
+fn at(h: u32, m: u32, s: u32) -> NaiveDateTime {
+    on(10, h, m, s)
 }
 
 fn close(a: f64, b: f64) -> bool {
@@ -39,12 +44,56 @@ fn row(
     }
 }
 
-fn text<'a>(texts: &'a [(String, String)], label: &str) -> &'a str {
-    texts
+fn filter() -> FilterSettings {
+    FilterSettings {
+        on: true,
+        max_height_mm: 680.0,
+        spike_mm: 120.0,
+        confirm: 3,
+        fill: FillMode::Hold,
+        around: 1,
+    }
+}
+
+fn context() -> SheetContext {
+    SheetContext {
+        n: 3,
+        res: 8,
+        mesh: 4,
+        link: "COM3 · 921600".to_string(),
+        settings_file: r"C:\ms\data\settings.json".to_string(),
+        volume_log: r"C:\ms\data\mining_sentry.db".to_string(),
+        export_dir: r"C:\ms\exports".to_string(),
+    }
+}
+
+/// The sheets in m per hour without a density.
+fn sheets_m(
+    f: &PeriodFigures,
+    settings: &Settings,
+    live: Option<&LiveState>,
+    now: NaiveDateTime,
+) -> Vec<(String, Vec<Vec<String>>)> {
+    sheets(
+        f,
+        settings,
+        &filter(),
+        &context(),
+        Unit::M,
+        TimeBase::Hour,
+        None,
+        live,
+        now,
+    )
+}
+
+/// The row of `sheet` whose first cell is `item`.
+fn item(sheet: &[Vec<String>], item: &str) -> Vec<String> {
+    sheet
         .iter()
-        .find(|(l, _)| l == label)
-        .map(|(_, v)| v.as_str())
-        .unwrap_or_else(|| panic!("no line {label:?} in {texts:?}"))
+        .find(|r| r[0] == item)
+        .unwrap_or_else(|| panic!("no row {item:?}"))
+        .clone()
 }
 
 #[test]
@@ -80,6 +129,11 @@ fn period_titles() {
             "the whole volume log"
         ]
     );
+    let parts: Vec<&str> = all.iter().map(|p| p.file_part()).collect();
+    assert_eq!(
+        parts,
+        ["since_reset", "last_hour", "today", "last_24h", "all"]
+    );
 }
 
 #[test]
@@ -99,13 +153,17 @@ fn reset_period_uses_live_totals() {
     assert!(!f.running);
     assert!(f.rows.is_empty());
 
-    let texts = period_texts(&f, Unit::M, TimeBase::Hour);
-    assert!(texts.contains(&("Total volume".to_string(), "2.5 m³".to_string())));
-    assert_eq!(text(&texts, "Total mass"), "no density set");
-    assert_eq!(text(&texts, "Live time"), "1:00:00");
-    assert_eq!(text(&texts, "Mean flow"), "2.5 m³/h");
-    assert_eq!(text(&texts, "Peak flow (best minute)"), "2.5 m³/h");
+    let (line1, line2) = window_lines(&f, Unit::M, TimeBase::Hour);
+    assert_eq!(
+        line1,
+        "SINCE RESET  ·  2026-12-10 10:00  →  11:00  ·  0 minutes with data"
+    );
+    assert_eq!(
+        line2,
+        "2.5 m³  ·  no density  ·  1:00:00 live  ·  mean flow 2.5 m³/h  ·  tracking OK"
+    );
     assert_eq!(track_summary(&f), "OK");
+    assert_eq!(track_sub(&f), "0 min wander  ·  0 min wobble");
 
     let f = export_period(
         Period::Reset,
@@ -117,8 +175,11 @@ fn reset_period_uses_live_totals() {
         at(11, 0, 0),
     );
     assert!(close(f.mass_kg.unwrap(), 3750.0));
-    let texts = period_texts(&f, Unit::M, TimeBase::Hour);
-    assert_eq!(text(&texts, "Total mass"), "3.75 t");
+    let (_, line2) = window_lines(&f, Unit::M, TimeBase::Hour);
+    assert_eq!(
+        line2,
+        "2.5 m³  ·  3.75 t  ·  1:00:00 live  ·  mean flow 2.5 m³/h  ·  tracking OK"
+    );
 }
 
 #[test]
@@ -161,8 +222,12 @@ fn hour_period_sums_rows() {
     assert_eq!(f.wander_minutes, 1);
     assert_eq!(f.wobble_minutes, 1);
     assert_eq!(track_summary(&f), "1 min WANDER");
-    let texts = period_texts(&f, Unit::M, TimeBase::Hour);
-    assert_eq!(text(&texts, "Minutes with data"), "4");
+    assert_eq!(track_sub(&f), "1 min wander  ·  1 min wobble");
+    let (line1, _) = window_lines(&f, Unit::M, TimeBase::Hour);
+    assert_eq!(
+        line1,
+        "LAST HOUR  ·  2026-12-10 09:30  →  10:30  ·  4 minutes with data"
+    );
 
     // Nothing in the running minute: it is not added.
     let idle = Integrator::new(at(8, 0, 0));
@@ -179,6 +244,50 @@ fn hour_period_sums_rows() {
     let f = export_period(Period::Hour, &log, &late, None, 50.0, 30.0, now);
     assert!(f.running);
     assert_eq!(f.rows.last().unwrap().minute, at(10, 29, 0));
+}
+
+#[test]
+fn today_24h_and_all_periods() {
+    let now = at(10, 30, 20);
+    // 1500 minutes from 09:00 the day before to 09:59 today.
+    let start = on(9, 9, 0, 0);
+    let rows: Vec<MinuteRow> = (0..1500)
+        .map(|i| row(start + TimeDelta::minutes(i), 0.01, 60.0, None, None))
+        .collect();
+    let mut log = VolumeLog::new();
+    log.load(rows, now);
+    let idle = Integrator::new(on(9, 8, 0, 0));
+
+    let f = export_period(Period::Today, &log, &idle, None, 50.0, 30.0, now);
+    assert_eq!(f.label, "since midnight");
+    assert_eq!(f.t0, Some(at(0, 0, 0)));
+    assert_eq!(f.minutes, 600);
+
+    let f = export_period(Period::Day24, &log, &idle, None, 50.0, 30.0, now);
+    assert_eq!(f.label, "the last 24 hours");
+    assert_eq!(f.t0, Some(on(9, 10, 30, 20)));
+    assert_eq!(f.minutes, 1410);
+
+    let f = export_period(Period::All, &log, &idle, None, 50.0, 30.0, now);
+    assert_eq!(f.label, "all logged (2 days)");
+    assert_eq!(f.t0, Some(start));
+    assert_eq!(f.minutes, 1500);
+    assert!(close(f.vol_mm3, 15e9));
+    let (line1, _) = window_lines(&f, Unit::M, TimeBase::Hour);
+    assert_eq!(
+        line1,
+        "ALL LOGGED  ·  2026-12-09 09:00  →  10:30  ·  1,500 minutes with data"
+    );
+
+    let mut one_day = VolumeLog::new();
+    one_day.load(vec![row(at(10, 0, 0), 0.1, 60.0, None, None)], now);
+    let f = export_period(Period::All, &one_day, &idle, None, 50.0, 30.0, now);
+    assert_eq!(f.label, "all logged (1 day)");
+
+    let f = export_period(Period::All, &VolumeLog::new(), &idle, None, 50.0, 30.0, now);
+    assert_eq!(f.label, "all logged (nothing yet)");
+    assert_eq!(f.t0, Some(now));
+    assert_eq!(f.minutes, 0);
 }
 
 #[test]
@@ -255,26 +364,41 @@ fn spike_csv_layout() {
     assert_eq!(rows[41], ["0", "0"]);
     assert_eq!(rows[42], ["20", "4"]);
     assert_eq!(rows.len(), 41 + 60);
+
+    // More sensors asked for than counted: only the counted ones are written.
+    let rows = spike_csv(
+        &stats,
+        at(9, 0, 0),
+        at(10, 0, 5),
+        800.0,
+        true,
+        680.0,
+        120.0,
+        3,
+        4,
+    );
+    assert_eq!(rows.len(), 41 + 60);
+}
+
+/// A period of one logged minute off track and the running minute.
+fn period_with_running(now: NaiveDateTime) -> PeriodFigures {
+    let mut log = VolumeLog::new();
+    log.load(
+        vec![row(at(10, 15, 0), 0.2, 60.0, Some(60.0), Some(40.0))],
+        now,
+    );
+    let mut integ = Integrator::new(at(8, 0, 0));
+    integ.acc.vol = 1e8;
+    integ.acc.live = 12.0;
+    integ.acc.spd = 12000.0;
+    export_period(Period::Hour, &log, &integ, None, 50.0, 30.0, now)
 }
 
 #[test]
 fn sheets_have_the_viewer_titles() {
     let now = at(10, 30, 20);
-    let mut log = VolumeLog::new();
-    log.load(vec![row(at(10, 15, 0), 0.2, 60.0, None, None)], now);
-    let integ = Integrator::new(at(8, 0, 0));
-    let f = export_period(Period::Hour, &log, &integ, None, 50.0, 30.0, now);
-    let settings = Settings::default();
-    let out = sheets(
-        &f,
-        &log,
-        &settings,
-        Unit::M,
-        TimeBase::Hour,
-        None,
-        None,
-        now,
-    );
+    let f = period_with_running(now);
+    let out = sheets_m(&f, &Settings::default(), None, now);
     let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
     assert_eq!(names, ["Summary", "Minutes", "Hours", "Days", "Settings"]);
 
@@ -306,7 +430,30 @@ fn sheets_have_the_viewer_titles() {
         ]
     );
     assert_eq!(summary[0], ["Item", "Value", "Unit / note"]);
-    assert_eq!(summary[5], ["Total mass", "", "no density set"]);
+    assert_eq!(summary[1], ["Period", "LAST HOUR", "the last 60 minutes"]);
+    assert_eq!(item(summary, "Total volume"), ["Total volume", "0.3", "m³"]);
+    assert_eq!(
+        item(summary, "Total mass"),
+        ["Total mass", "", "no density set"]
+    );
+    assert_eq!(
+        item(summary, "Live time"),
+        ["Live time", "0:01:12", "h:mm:ss"]
+    );
+    assert_eq!(item(summary, "Live time (s)"), ["Live time (s)", "72", "s"]);
+    assert_eq!(item(summary, "Mean flow"), ["Mean flow", "15", "m³/h"]);
+    assert_eq!(
+        item(summary, "Peak flow (best minute)"),
+        ["Peak flow (best minute)", "12", "m³/h"]
+    );
+    assert_eq!(
+        item(summary, "Minutes with belt wander"),
+        ["Minutes with belt wander", "1", "beyond 0.050 m"]
+    );
+    assert_eq!(
+        item(summary, "Minutes with wobble"),
+        ["Minutes with wobble", "1", "over 0.030 m peak to peak"]
+    );
 
     let minutes = &out[1].1;
     assert_eq!(
@@ -325,9 +472,44 @@ fn sheets_have_the_viewer_titles() {
             "Note"
         ]
     );
-    assert_eq!(minutes.len(), 2);
     assert_eq!(
-        out[2].1[0],
+        minutes[1],
+        [
+            "2026-12-10 10:15:00",
+            "0.2",
+            "",
+            "60",
+            "3600",
+            "0.06",
+            "0.04",
+            "12",
+            "yes",
+            "yes",
+            ""
+        ]
+    );
+    assert_eq!(
+        minutes[2],
+        [
+            "2026-12-10 10:30:00",
+            "0.1",
+            "",
+            "12",
+            "3600",
+            "",
+            "",
+            "30",
+            "",
+            "",
+            "running"
+        ]
+    );
+    assert_eq!(minutes.len(), 3);
+
+    // The hour and day buckets count the running minute too.
+    let hours = &out[2].1;
+    assert_eq!(
+        hours[0],
         [
             "Hour",
             "Volume (m³)",
@@ -336,8 +518,12 @@ fn sheets_have_the_viewer_titles() {
             "Mean flow (m³/h)"
         ]
     );
+    assert_eq!(hours[1], ["2026-12-10 09:00:00", "0", "", "0", "0"]);
+    assert_eq!(hours[2], ["2026-12-10 10:00:00", "0.3", "", "72", "15"]);
+    assert_eq!(hours.len(), 3);
+    let days = &out[3].1;
     assert_eq!(
-        out[3].1[0],
+        days[0],
         [
             "Day",
             "Volume (m³)",
@@ -346,7 +532,71 @@ fn sheets_have_the_viewer_titles() {
             "Mean flow (m³/h)"
         ]
     );
-    assert_eq!(out[4].1[1][0], "units");
+    assert_eq!(days[1], ["2026-12-10 00:00:00", "0.3", "", "72", "15"]);
+    assert_eq!(days.len(), 2);
+}
+
+#[test]
+fn settings_sheet_has_the_viewer_rows() {
+    let now = at(10, 30, 20);
+    let f = period_with_running(now);
+    let mut settings = Settings {
+        units: Unit::M,
+        tare: json!({"8": {"dist": []}, "4": {"dist": []}}),
+        ..Settings::default()
+    };
+    let live = LiveState {
+        speed_used_mms: 1000.0,
+        measured_mms: None,
+        direction: String::new(),
+        direction_sub: String::new(),
+        offset_mm: f64::NAN,
+    };
+    let out = sheets_m(&f, &settings, Some(&live), now);
+    assert_eq!(out[4].0, "Settings");
+    let expected = [
+        ["Setting", "Value", "Unit"],
+        ["Belt height", "0.8", "m"],
+        ["Sensor spacing", "0.3", "m"],
+        ["Sensors", "3", ""],
+        ["Resolution", "8x8", "zones"],
+        ["Mesh samples per zone", "4", ""],
+        ["Speed source", "MANUAL", ""],
+        ["Belt speed (in use)", "3600", "m/h"],
+        ["Time base", "per hour", ""],
+        ["Density", "", "t/m³"],
+        ["Units", "m", ""],
+        ["Max wander", "0.05", "m"],
+        ["Wobble limit (peak to peak)", "0.03", "m"],
+        ["Load centre reference", "0", "m"],
+        ["Outlier filter", "ON", ""],
+        ["Max height", "0.68", "m"],
+        ["Spike", "0.12", "m"],
+        ["Confirm frames", "3", ""],
+        ["Fill", "HOLD  1", ""],
+        ["Tare", "ON  ·  set for 4x4, 8x8", ""],
+        ["Palette", "THERMAL", ""],
+        ["Colour range", "0.000 .. 0.800", "m"],
+        ["Source", "COM3 · 921600", ""],
+        ["Settings file", r"C:\ms\data\settings.json", ""],
+        ["Volume log", r"C:\ms\data\mining_sentry.db", ""],
+        ["Export folder", r"C:\ms\exports", ""],
+        ["Theme", "dark", ""],
+        ["Retention (days)", "30", ""],
+    ];
+    assert_eq!(out[4].1, expected);
+
+    settings.tare_on = false;
+    settings.tare = json!({});
+    settings.range_auto = true;
+    let out = sheets_m(&f, &settings, None, now);
+    let rows = &out[4].1;
+    assert_eq!(item(rows, "Tare"), ["Tare", "OFF  ·  not set", ""]);
+    assert_eq!(item(rows, "Colour range"), ["Colour range", "AUTO", "m"]);
+    assert_eq!(
+        item(rows, "Belt speed (in use)"),
+        ["Belt speed (in use)", "", "m/h"]
+    );
 }
 
 #[test]
@@ -372,9 +622,15 @@ fn volume_csv_and_names() {
 #[test]
 fn sheets_fill_the_live_rows() {
     let now = at(10, 30, 20);
-    let log = VolumeLog::new();
-    let integ = Integrator::new(at(8, 0, 0));
-    let f = export_period(Period::Hour, &log, &integ, None, 50.0, 30.0, now);
+    let f = export_period(
+        Period::Hour,
+        &VolumeLog::new(),
+        &Integrator::new(at(8, 0, 0)),
+        None,
+        50.0,
+        30.0,
+        now,
+    );
     let settings = Settings::default();
     let live = LiveState {
         speed_used_mms: 1000.0,
@@ -383,32 +639,22 @@ fn sheets_fill_the_live_rows() {
         direction_sub: "along the belt (▲ arrow)".to_string(),
         offset_mm: -12.5,
     };
-    let out = sheets(
-        &f,
-        &log,
-        &settings,
-        Unit::M,
-        TimeBase::Hour,
-        None,
-        Some(&live),
-        now,
-    );
+    let out = sheets_m(&f, &settings, Some(&live), now);
     let summary = &out[0].1;
-    let item = |name: &str| summary.iter().find(|r| r[0] == name).unwrap().clone();
     assert_eq!(
-        item("Belt speed (in use)"),
+        item(summary, "Belt speed (in use)"),
         ["Belt speed (in use)", "3600", "m/h"]
     );
     assert_eq!(
-        item("Measured speed (now)"),
+        item(summary, "Measured speed (now)"),
         ["Measured speed (now)", "3420", "m/h"]
     );
     assert_eq!(
-        item("Direction (now)"),
+        item(summary, "Direction (now)"),
         ["Direction (now)", "▲ FORWARD", "along the belt (▲ arrow)"]
     );
     assert_eq!(
-        item("Load centre (now)"),
+        item(summary, "Load centre (now)"),
         ["Load centre (now)", "-0.0125", "m"]
     );
 
@@ -419,38 +665,24 @@ fn sheets_fill_the_live_rows() {
         direction_sub: "no moving load seen".to_string(),
         offset_mm: f64::NAN,
     };
-    let out = sheets(
-        &f,
-        &log,
-        &settings,
-        Unit::M,
-        TimeBase::Hour,
-        None,
-        Some(&still),
-        now,
-    );
+    let out = sheets_m(&f, &settings, Some(&still), now);
     let summary = &out[0].1;
-    let item = |name: &str| summary.iter().find(|r| r[0] == name).unwrap().clone();
-    assert_eq!(item("Belt speed (in use)")[1], "");
-    assert_eq!(item("Measured speed (now)")[1], "");
-    assert_eq!(item("Load centre (now)")[1], "");
+    assert_eq!(item(summary, "Belt speed (in use)")[1], "");
+    assert_eq!(item(summary, "Measured speed (now)")[1], "");
+    assert_eq!(item(summary, "Load centre (now)")[1], "");
 
-    let out = sheets(
-        &f,
-        &log,
-        &settings,
-        Unit::M,
-        TimeBase::Hour,
-        None,
-        None,
-        now,
-    );
+    let out = sheets_m(&f, &settings, None, now);
     let summary = &out[0].1;
-    let item = |name: &str| summary.iter().find(|r| r[0] == name).unwrap().clone();
     assert_eq!(
-        item("Measured speed (now)"),
+        item(summary, "Measured speed (now)"),
         ["Measured speed (now)", "", "m/h"]
     );
-    assert_eq!(item("Direction (now)"), ["Direction (now)", "", ""]);
-    assert_eq!(item("Load centre (now)"), ["Load centre (now)", "", "m"]);
+    assert_eq!(
+        item(summary, "Direction (now)"),
+        ["Direction (now)", "", ""]
+    );
+    assert_eq!(
+        item(summary, "Load centre (now)"),
+        ["Load centre (now)", "", "m"]
+    );
 }
