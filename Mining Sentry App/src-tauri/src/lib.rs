@@ -4,6 +4,9 @@
 pub mod args;
 pub mod engine;
 mod engine_data;
+mod engine_rec;
+mod engine_source;
+mod engine_tare;
 pub mod exports;
 pub mod logging;
 pub mod paths;

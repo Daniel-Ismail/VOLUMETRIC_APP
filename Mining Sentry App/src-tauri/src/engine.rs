@@ -12,10 +12,13 @@
 //! drained whole each tick (at most [`DRAIN_FRAMES_MAX`] frames of a drain are processed, the
 //! older ones are dropped and counted), the store takes rows without waiting, and replies to
 //! commands go into channels of their own.
+//!
+//! The engine's methods are spread over a few files: the source and its drain in
+//! `engine_source.rs`, the tare in `engine_tare.rs`, recording in `engine_rec.rs`, the
+//! snapshot and the data of the dashboard and the spike monitor in `engine_data.rs`, and the
+//! export actions in [`crate::exports`].
 
 use std::collections::VecDeque;
-use std::fs::File;
-use std::io::BufWriter;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,31 +26,28 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
-use chrono::{Local, NaiveDate, NaiveDateTime, TimeDelta};
-use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
+use chrono::{Local, NaiveDate, NaiveDateTime};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use mining_sentry_core::filter::{FillMode, FilterSettings};
 use mining_sentry_core::flow::MinuteRow;
-use mining_sentry_core::history::{VOLUME_LOG_DAYS, VolumeLog};
-use mining_sentry_core::parser::{Event, Frame};
+use mining_sentry_core::history::VolumeLog;
 use mining_sentry_core::pipeline::{AVG_MAX, Pipeline, RENDER_FPS};
-use mining_sentry_core::recording::{KpiRowInput, Recorder, frames_header, kpi_header};
 use mining_sentry_core::settings::{Palette, RawView, Settings, SpeedMode};
 use mining_sentry_core::status::LinkState;
-use mining_sentry_core::tare::{TareTest, TestMode};
+use mining_sentry_core::tare::TestMode;
 use mining_sentry_core::track::TrackState;
 use mining_sentry_core::units::{TimeBase, Unit, length_text};
 use serde_json::Value;
 
 use crate::args::Args;
+use crate::engine_rec::Recording;
+use crate::engine_source::not_connected;
 use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::settings_file::save_settings;
 use crate::snapshot::empty;
-use crate::sources::{
-    Clock, DemoGeometry, DemoSource, Reader, ReaderMsg, ReplaySource, SerialSource, SourceKind,
-    list_ports, pick_default,
-};
-use crate::store::{RecordingRow, SecondRow, Store, StoreHandle, StoreMsg};
+use crate::sources::{Clock, DemoGeometry, Reader, SourceKind};
+use crate::store::{SecondRow, Store, StoreHandle, StoreMsg};
 
 /// Time between two ticks.
 const TICK: Duration = Duration::from_millis(30);
@@ -59,16 +59,12 @@ const STATUS_S: f64 = 0.33;
 const STATUS_RENDERED_S: f64 = 0.8;
 /// The once-a-second work, at least this far apart (s).
 const SLOW_S: f64 = 0.95;
-/// While no serial port is found, the ports are listed again this often (s).
-const PORT_RETRY_S: f64 = 2.0;
-/// A finished replay's thread is waited for this long (s) after its last frame.
-const FINISH_WAIT_S: f64 = 1.0;
 /// How long [`EngineHandle::request`] waits for a reply.
 const REPLY_LIMIT: Duration = Duration::from_secs(2);
 /// How long [`EngineHandle::stop`] waits for the thread.
 const STOP_LIMIT: Duration = Duration::from_secs(3);
 /// Lines kept in the tare terminal.
-const TARE_LOG_LINES: usize = 10;
+pub(crate) const TARE_LOG_LINES: usize = 10;
 /// Events waiting for the interface; beyond this new ones are dropped.
 const EVENTS_MAX: usize = 256;
 /// Footer messages stay this long (s).
@@ -287,13 +283,14 @@ pub(crate) fn local_now() -> NaiveDateTime {
     Local::now().naive_local()
 }
 
-/// A recording in progress: the counters and its two open files.
-pub(crate) struct Recording {
-    pub(crate) rec: Recorder,
-    frames: csv::Writer<BufWriter<File>>,
-    kpi: csv::Writer<BufWriter<File>>,
-    pub(crate) files: [PathBuf; 2],
-    id: i64,
+/// Figures that several outputs show alike.
+pub(crate) struct LiveFigures {
+    /// The measured belt speed while the motion is fresh.
+    pub(crate) measured_mms: Option<f64>,
+    /// The load centre's offset from the reference; None with nothing on the belt.
+    pub(crate) offset_mm: Option<f64>,
+    /// The flow while it is counted, else 0.
+    pub(crate) flow_mm3s: f64,
 }
 
 /// The RAW DATA panels' contents, kept while the picture is paused.
@@ -317,25 +314,24 @@ pub(crate) struct TareRun {
 pub struct Engine {
     pub(crate) settings: Settings,
     pub(crate) paths: AppPaths,
-    log: Logger,
+    pub(crate) log: Logger,
     pub(crate) mesh: usize,
     pub(crate) pipe: Pipeline,
     pub(crate) vlog: VolumeLog,
-    vlog_loaded: bool,
     pub(crate) link: LinkState,
     pub(crate) kind: Option<SourceKind>,
-    last_note: Option<String>,
-    reader: Option<Reader>,
-    demo_geo: Option<DemoGeometry>,
-    finishing: Option<f64>,
-    waiting_port: Option<(u32, f64)>,
-    store_serial: StoreHandle,
-    store: StoreHandle,
-    db: Option<Store>,
-    next_rec_id: i64,
-    bad_base: u32,
-    bad_last: u32,
-    dropped_frames: u64,
+    pub(crate) last_note: Option<String>,
+    pub(crate) reader: Option<Reader>,
+    pub(crate) demo_geo: Option<DemoGeometry>,
+    pub(crate) finishing: Option<f64>,
+    pub(crate) waiting_port: Option<(u32, f64)>,
+    pub(crate) store_serial: StoreHandle,
+    pub(crate) store: StoreHandle,
+    pub(crate) db: Option<Store>,
+    pub(crate) next_rec_id: i64,
+    pub(crate) bad_base: u32,
+    pub(crate) bad_last: u32,
+    pub(crate) dropped_frames: u64,
     dropped_logged: u64,
     last_render: f64,
     last_status: f64,
@@ -408,7 +404,6 @@ impl Engine {
             mesh,
             pipe,
             vlog: VolumeLog::new(),
-            vlog_loaded: false,
             link: not_connected("NOT CONNECTED"),
             kind: None,
             last_note: None,
@@ -449,9 +444,27 @@ impl Engine {
         &self.pipe
     }
 
+    /// The volume history the dashboard and the exports read.
+    pub fn volume_log(&self) -> &VolumeLog {
+        &self.vlog
+    }
+
     /// Frames dropped because a drain held more than [`DRAIN_FRAMES_MAX`].
     pub fn dropped_frames(&self) -> u64 {
         self.dropped_frames
+    }
+
+    /// The figures the second's row, the recording, the snapshot and the export share at
+    /// `now`, computed in one place.
+    pub(crate) fn live_figures(&self, now: f64) -> LiveFigures {
+        let p = &self.pipe;
+        let m = &p.motion;
+        let off = p.track.offset_mm();
+        LiveFigures {
+            measured_mms: (m.fresh(now) && m.speed_mms.is_finite()).then_some(m.speed_mms),
+            offset_mm: off.is_finite().then_some(off),
+            flow_mm3s: if p.running() { p.flow_mm3s } else { 0.0 },
+        }
     }
 
     /// The thread: connects `spec`, then ticks every 30 ms and applies the commands in
@@ -492,195 +505,6 @@ impl Engine {
             let _ = self.stop_recording(local_now());
         }
         self.log.info("engine stopped");
-    }
-
-    // ---- The reader ----
-
-    /// Takes every message waiting in `rx` and hands it to the pipeline; returns the frames
-    /// dropped because there were more than [`DRAIN_FRAMES_MAX`].
-    pub fn drain(&mut self, rx: &Receiver<ReaderMsg>) -> u64 {
-        let (msgs, _) = take_messages(rx);
-        self.apply_messages(msgs)
-    }
-
-    /// Drains the running source; a source whose thread has ended, or a finished replay
-    /// after [`FINISH_WAIT_S`], is stopped and dropped (its picture stays).
-    fn drain_reader(&mut self, now: f64) {
-        let Some(reader) = &self.reader else {
-            return;
-        };
-        let (msgs, gone) = take_messages(reader.rx());
-        self.apply_messages(msgs);
-        let expired = self.finishing.is_some_and(|t| now - t >= FINISH_WAIT_S);
-        if gone || expired {
-            self.end_reader();
-        }
-    }
-
-    /// Hands `msgs` to the pipeline in order; of the frames only the last
-    /// [`DRAIN_FRAMES_MAX`] (the dropped ones still count as received).
-    fn apply_messages(&mut self, msgs: Vec<ReaderMsg>) -> u64 {
-        let is_frame = |m: &ReaderMsg| matches!(m, ReaderMsg::Event(Event::Frame(_), _));
-        let frames = msgs.iter().filter(|m| is_frame(m)).count();
-        let mut skip = frames.saturating_sub(DRAIN_FRAMES_MAX);
-        let dropped = skip as u64;
-        let wall = local_now();
-        for m in msgs {
-            if skip > 0 && is_frame(&m) {
-                skip -= 1;
-                continue;
-            }
-            self.apply_message(m, wall);
-        }
-        self.dropped_frames += dropped;
-        self.pipe.frames_total += dropped;
-        dropped
-    }
-
-    fn apply_message(&mut self, m: ReaderMsg, wall: NaiveDateTime) {
-        match m {
-            ReaderMsg::Event(Event::Frame(frame), t) => {
-                self.record_frame(&frame, t, wall);
-                self.pipe.push_frame(frame, t);
-            }
-            ReaderMsg::Event(Event::Speed { mm_s, spread }, t) => {
-                self.pipe.push_speed(mm_s, spread, t)
-            }
-            ReaderMsg::Event(Event::Mode(mode), _) => self.pipe.push_mode(mode),
-            ReaderMsg::Raw(line) => self.pipe.push_raw_line(line),
-            ReaderMsg::Link(link) => self.set_link(link),
-            ReaderMsg::BadFrames(n) => {
-                self.bad_last = n;
-                self.pipe.note_bad_frames(self.bad_base.saturating_add(n));
-            }
-            ReaderMsg::Note(text) => {
-                self.log.warn(&text);
-                self.last_note = Some(text);
-            }
-            ReaderMsg::Finished => self.finishing = Some(Clock::now()),
-        }
-    }
-
-    fn set_link(&mut self, link: LinkState) {
-        if link != self.link {
-            self.log.info(&format!("link: {}", link.text));
-            self.emit(EngineEvent::Link(link.clone()));
-        }
-        self.link = link;
-    }
-
-    /// Stops and drops the running source.
-    fn end_reader(&mut self) {
-        if let Some(reader) = self.reader.take() {
-            reader.stop();
-        }
-        self.finishing = None;
-        self.demo_geo = None;
-    }
-
-    /// Connects a new source: the old one is stopped, a running tare test is cancelled, the
-    /// pipeline forgets what it received and the outlier statistics count from now; the
-    /// total, the running minute, the motion and the tracking are kept.
-    fn connect(&mut self, spec: SourceSpec, now: f64, wall: NaiveDateTime) {
-        self.end_reader();
-        if self.pipe.tare_test.is_some() {
-            self.tare_line("tare test cancelled · nothing changed", wall);
-        }
-        self.tare_run = None;
-        self.waiting_port = None;
-        self.pipe.connect_reset(now);
-        self.stats_since = wall;
-        self.bad_base = self.bad_base.saturating_add(self.bad_last);
-        self.bad_last = 0;
-        self.last_note = None;
-        self.set_link(not_connected("NOT CONNECTED"));
-        let (h, w) = (self.pipe.geo.h_mm, self.pipe.geo.spacing_mm);
-        match spec {
-            SourceSpec::Demo => {
-                let source = DemoSource::new(self.pipe.n, self.pipe.res, h, w);
-                self.demo_geo = Some(source.geometry());
-                self.begin(SourceKind::Demo, Reader::start(Box::new(source)), wall);
-            }
-            SourceSpec::Replay(path) => {
-                let source = ReplaySource::new(path);
-                self.begin(SourceKind::Replay, Reader::start(Box::new(source)), wall);
-            }
-            SourceSpec::Serial { port, baud } => self.begin_serial(port, baud, wall),
-            SourceSpec::Default { port, baud } => match port.filter(|p| !p.trim().is_empty()) {
-                Some(port) => self.begin_serial(port.trim().to_string(), baud, wall),
-                None => match pick_default(&list_ports()) {
-                    Some(p) => self.begin_serial(p.device.clone(), baud, wall),
-                    None => {
-                        self.set_link(not_connected("NO COM PORT FOUND"));
-                        self.waiting_port = Some((baud, now));
-                        self.kind = Some(SourceKind::Serial);
-                        self.store = self.store_serial.clone();
-                        self.load_history(wall);
-                        self.emit(EngineEvent::SourceChanged(SourceKind::Serial));
-                    }
-                },
-            },
-        }
-    }
-
-    fn begin_serial(&mut self, port: String, baud: u32, wall: NaiveDateTime) {
-        self.set_link(not_connected(&format!("{port} · connecting")));
-        let reader = Reader::start(Box::new(SerialSource::new(port, baud)));
-        self.begin(SourceKind::Serial, reader, wall);
-    }
-
-    /// The source `reader` runs: the store follows (only a serial port writes), and the
-    /// volume history is read the first time a serial port is used.
-    fn begin(&mut self, kind: SourceKind, reader: Reader, wall: NaiveDateTime) {
-        self.reader = Some(reader);
-        self.kind = Some(kind);
-        self.store = if kind == SourceKind::Serial {
-            self.store_serial.clone()
-        } else {
-            StoreHandle::disabled()
-        };
-        if kind == SourceKind::Serial {
-            self.load_history(wall);
-        }
-        self.emit(EngineEvent::SourceChanged(kind));
-    }
-
-    /// Reads the minutes of the last 31 days from the database once.
-    fn load_history(&mut self, wall: NaiveDateTime) {
-        if self.vlog_loaded {
-            return;
-        }
-        self.vlog_loaded = true;
-        let Some(db) = &self.db else {
-            return;
-        };
-        match db.load_minutes(wall - TimeDelta::days(VOLUME_LOG_DAYS)) {
-            Ok(rows) => {
-                self.log
-                    .info(&format!("volume history: {} minutes", rows.len()));
-                self.vlog.load(rows, wall);
-            }
-            Err(e) => self
-                .log
-                .warn(&format!("could not read the volume history: {e}")),
-        }
-    }
-
-    /// While no serial port is found: the list again every two seconds.
-    fn retry_port(&mut self, now: f64, wall: NaiveDateTime) {
-        let Some((baud, last)) = self.waiting_port else {
-            return;
-        };
-        if now - last < PORT_RETRY_S {
-            return;
-        }
-        match pick_default(&list_ports()) {
-            Some(p) => {
-                self.waiting_port = None;
-                self.begin_serial(p.device.clone(), baud, wall);
-            }
-            None => self.waiting_port = Some((baud, now)),
-        }
     }
 
     // ---- The tick ----
@@ -731,6 +555,7 @@ impl Engine {
     /// the recording's key figures and flush, the dropped-frame count, the daily trim.
     fn slow(&mut self, now: f64, wall: NaiveDateTime) {
         self.pipe.slow(now);
+        let live = self.live_figures(now);
         let p = &self.pipe;
         let running = p.running();
         let total = p.integrator.total_mm3;
@@ -740,14 +565,13 @@ impl Engine {
             total
         };
         self.last_total_mm3 = total;
-        let off = p.track.offset_mm();
         self.store.send(StoreMsg::Second(SecondRow {
             t_wall: wall,
-            flow_mm3s: if running { p.flow_mm3s } else { 0.0 },
+            flow_mm3s: live.flow_mm3s,
             speed_mms: p.speed.used(),
             vol_mm3: vol,
             live: running,
-            centre_mm: off.is_finite().then_some(off),
+            centre_mm: live.offset_mm,
             peak_mm: p.kpis.peak_mm,
             mean_mm: p.kpis.mean_mm,
             occ_pct: p.kpis.occ_pct,
@@ -781,242 +605,11 @@ impl Engine {
         self.shared.seq.store(self.seq, Ordering::Release);
     }
 
-    // ---- Tare ----
-
-    /// A line for the tare terminal, stamped with the time.
-    pub(crate) fn tare_line(&mut self, msg: &str, wall: NaiveDateTime) {
-        if self.tare_log.len() == TARE_LOG_LINES {
-            self.tare_log.pop_front();
-        }
-        self.tare_log
-            .push_back(format!("{}  {msg}", wall.format("%H:%M:%S")));
-    }
-
-    /// Ends a tare test that is due: the lines per sensor and the result go to the terminal.
-    fn tare_check(&mut self, now: f64, wall: NaiveDateTime) {
-        let Some(test) = &self.pipe.tare_test else {
-            return;
-        };
-        if !test.done(now) {
-            return;
-        }
-        let lines = self.tare_summary_lines(test);
-        let before = self.pipe.tare.clone();
-        let Some(result) = self.pipe.tare_check(now) else {
-            return;
-        };
-        self.tare_run = None;
-        self.set_empty(false);
-        let changed = self.pipe.tare != before;
-        if changed {
-            for line in &lines {
-                self.tare_line(line, wall);
-            }
-            self.tare_saved();
-        }
-        self.tare_line(&result, wall);
-        let tone = if changed { "ok" } else { "warn" };
-        self.toast(&result, tone);
-    }
-
-    /// The viewer's tare log line per sensor of a finished test.
-    fn tare_summary_lines(&self, test: &TareTest) -> Vec<String> {
-        let unit = self.settings.units;
-        let u = unit.name();
-        let dec = unit.spec().dec + 1;
-        test.summary()
-            .iter()
-            .map(|s| {
-                let res = s.res;
-                if s.frames < mining_sentry_core::tare::MIN_FRAMES {
-                    let old = self
-                        .pipe
-                        .tare
-                        .for_resolution(res)
-                        .zones
-                        .iter()
-                        .any(Option::is_some);
-                    let what = if old { "kept the old tare" } else { "not set" };
-                    return format!("{res}x{res} S{}: no frames · {what}", s.sensor + 1);
-                }
-                let avg = s
-                    .mean_mm
-                    .map_or("—".to_string(), |m| length_text(m, unit, None));
-                let sd = s
-                    .sigma_mm
-                    .map_or("—".to_string(), |m| length_text(m, unit, Some(dec)));
-                let unset = if s.unset > 0 {
-                    format!(" · {} zones unset", s.unset)
-                } else {
-                    String::new()
-                };
-                format!(
-                    "{res}x{res} S{} avg {avg} {u} · σ {sd} · {} frames · {} dropped{unset}",
-                    s.sensor + 1,
-                    s.frames,
-                    s.dropped
-                )
-            })
-            .collect()
-    }
-
-    /// The tare changed: into the settings file.
-    fn tare_saved(&mut self) {
-        self.settings.tare = self.pipe.tare.to_json();
-        self.settings.tare_on = self.pipe.tare_on;
-        self.save_settings();
-    }
-
-    /// The simulated belt runs empty during a tare test.
-    fn set_empty(&self, on: bool) {
-        if let (Some(reader), Some(SourceKind::Demo)) = (&self.reader, self.kind) {
-            reader.set_empty(on);
-        }
-    }
-
-    // ---- Recording ----
-
-    fn record_frame(&mut self, frame: &Frame, t: f64, wall: NaiveDateTime) {
-        let Some(r) = &mut self.rec else {
-            return;
-        };
-        let row = r.rec.frame_row(frame, t, wall);
-        let mut result = r.frames.write_record(&row).map_err(|e| e.to_string());
-        if result.is_ok() && r.rec.flush_due(t) {
-            result = flush(r).map_err(|e| e.to_string());
-        }
-        if let Err(e) = result {
-            self.recording_failed(&e, wall);
-        }
-    }
-
-    fn record_kpis(&mut self, now: f64, wall: NaiveDateTime) {
-        if self.rec.is_none() {
-            return;
-        }
-        let p = &self.pipe;
-        let m = &p.motion;
-        let fresh_m = m.fresh(now);
-        let off = p.track.offset_mm();
-        let input = KpiRowInput {
-            peak_mm: p.kpis.peak_mm,
-            mean_mm: p.kpis.mean_mm,
-            occ_pct: p.kpis.occ_pct,
-            vol_mm3: p.kpis.vol_mm3,
-            flow_mm3s: if p.running() { p.flow_mm3s } else { 0.0 },
-            total_mm3: p.integrator.total_mm3,
-            speed_used: p.speed.used(),
-            speed_meas: (fresh_m && m.speed_mms.is_finite()).then_some(m.speed_mms),
-            direction: if fresh_m {
-                m.label().to_string()
-            } else {
-                String::new()
-            },
-            centre_mm: off.is_finite().then_some(off),
-            track_state: p.track.state.name().to_string(),
-            paused: p.paused,
-            fresh: p.fresh,
-        };
-        let Some(r) = self.rec.as_mut() else {
-            return;
-        };
-        let row = r.rec.kpi_row(&input, now, wall);
-        let result = r.kpi.write_record(&row).map_err(|e| e.to_string());
-        let result = result.and_then(|_| flush(r).map_err(|e| e.to_string()));
-        if let Err(e) = result {
-            self.recording_failed(&e, wall);
-        }
-    }
-
-    /// A write failed: the recording ends itself.
-    fn recording_failed(&mut self, error: &str, wall: NaiveDateTime) {
-        self.log.error(&format!("recording stopped: {error}"));
-        let _ = self.stop_recording(wall);
-        self.toast(&format!("recording stopped: {error}"), "bad");
-    }
-
-    /// Starts a recording in the recordings folder; with one running, its frames file.
-    fn start_recording(&mut self, now: f64, wall: NaiveDateTime) -> Result<String, String> {
-        if let Some(r) = &self.rec {
-            return Ok(r.files[0].display().to_string());
-        }
-        let fail = |e: &dyn std::fmt::Display| format!("could not start the recording: {e}");
-        let dir = self.paths.recordings_dir();
-        std::fs::create_dir_all(&dir).map_err(|e| fail(&e))?;
-        let rec = Recorder::new(wall, now);
-        let names = rec.file_names();
-        let files = [dir.join(&names[0]), dir.join(&names[1])];
-        let open = |path: &PathBuf, header: Vec<String>| -> Result<_, String> {
-            let file = File::create(path).map_err(|e| fail(&e))?;
-            let mut w = csv::WriterBuilder::new()
-                .terminator(csv::Terminator::CRLF)
-                .from_writer(BufWriter::new(file));
-            w.write_record(&header).map_err(|e| fail(&e))?;
-            w.flush().map_err(|e| fail(&e))?;
-            Ok(w)
-        };
-        let frames = open(&files[0], frames_header())?;
-        let kpi = open(&files[1], kpi_header())?;
-        let id = self.recording_id();
-        self.store.send(StoreMsg::RecordingStart(RecordingRow {
-            id,
-            started: wall,
-            stopped: None,
-            title: rec.name.clone(),
-            path: files[0].display().to_string(),
-            frames: 0,
-        }));
-        self.log
-            .info(&format!("recording started: {}", files[0].display()));
-        let path = files[0].display().to_string();
-        self.rec = Some(Recording {
-            rec,
-            frames,
-            kpi,
-            files,
-            id,
-        });
-        Ok(path)
-    }
-
-    /// The id of a new recording: past those in the database and those of this run.
-    fn recording_id(&mut self) -> i64 {
-        let db_next = self
-            .db
-            .as_ref()
-            .and_then(|db| db.next_recording_id().ok())
-            .unwrap_or(1);
-        let id = db_next.max(self.next_rec_id);
-        self.next_rec_id = id + 1;
-        id
-    }
-
-    /// Stops the recording: both files flushed and closed; the reply names them.
-    fn stop_recording(&mut self, wall: NaiveDateTime) -> Result<String, String> {
-        let Some(mut r) = self.rec.take() else {
-            return Err("no recording is running".into());
-        };
-        let flushed = flush(&mut r);
-        self.store.send(StoreMsg::RecordingStop {
-            id: r.id,
-            stopped: wall,
-            frames: r.rec.frames,
-        });
-        let names = r.rec.file_names();
-        self.log.info(&format!(
-            "recording stopped: {} frames, {}",
-            r.rec.frames,
-            r.files[0].display()
-        ));
-        flushed.map_err(|e| format!("could not save the recording: {e}"))?;
-        Ok(format!("recording saved  ·  {}  +  {}", names[0], names[1]))
-    }
-
     // ---- Output ----
 
     /// A footer message for `secs` seconds.
-    pub(crate) fn flash(&mut self, text: &str, secs: f64) {
-        self.flash = Some((text.to_string(), Clock::now() + secs));
+    pub(crate) fn flash(&mut self, text: &str, secs: f64, now: f64) {
+        self.flash = Some((text.to_string(), now + secs));
     }
 
     pub(crate) fn toast(&self, text: &str, tone: &str) {
@@ -1027,9 +620,13 @@ impl Engine {
         });
     }
 
-    /// Hands `event` to the interface; dropped when it does not keep up.
-    fn emit(&self, event: EngineEvent) {
-        let _ = self.events_tx.try_send(event);
+    /// Hands `event` to the interface; when it does not keep up, the oldest waiting event
+    /// gives way, so the newest link and source are never lost.
+    pub(crate) fn emit(&self, event: EngineEvent) {
+        if let Err(TrySendError::Full(event)) = self.events_tx.try_send(event) {
+            let _ = self.events_rx.try_recv();
+            let _ = self.events_tx.try_send(event);
+        }
     }
 
     /// Writes the settings file and tells the handles and the interface.
@@ -1051,7 +648,7 @@ impl Engine {
             EngineCmd::ResetTotal => {
                 self.pipe.reset_total(wall);
                 self.last_total_mm3 = 0.0;
-                self.flash("total reset", FLASH_S);
+                self.flash("total reset", FLASH_S, now);
                 self.dash_note = "total reset".into();
             }
             EngineCmd::SetCentre(reply) => {
@@ -1068,7 +665,7 @@ impl Engine {
                         unit.name()
                     )
                 };
-                self.flash(&text, FLASH_S);
+                self.flash(&text, FLASH_S, now);
                 self.dash_note = text.clone();
                 let _ = reply.send(text);
             }
@@ -1081,7 +678,7 @@ impl Engine {
                 let text = self.pipe.set_speed_mode(mode, now);
                 self.settings.speed_mode = mode;
                 self.save_settings();
-                self.flash(text, FLASH_MODE_S);
+                self.flash(text, FLASH_MODE_S, now);
                 let _ = reply.send(text.to_string());
             }
             EngineCmd::SetDensity(kgm3) => {
@@ -1147,7 +744,7 @@ impl Engine {
                 self.settings.raw_view = v;
                 self.save_settings();
             }
-            EngineCmd::Flash(text, secs) => self.flash(&text, secs),
+            EngineCmd::Flash(text, secs) => self.flash(&text, secs, now),
             EngineCmd::TareStart(mode, reply) => {
                 let _ = reply.send(self.tare_start(mode, now, wall));
             }
@@ -1235,7 +832,7 @@ impl Engine {
                 let _ = reply.send(self.stop_recording(wall));
             }
             EngineCmd::SavePng(bytes, reply) => {
-                let _ = reply.send(self.save_png(&bytes, wall));
+                let _ = reply.send(self.save_png(&bytes, now, wall));
             }
             EngineCmd::Stop => self.shutdown(),
         }
@@ -1257,98 +854,5 @@ impl Engine {
         self.settings.belt_height_mm = h_mm;
         self.settings.spacing_mm = spacing_mm;
         self.save_settings();
-    }
-
-    /// Starts a tare test; frames still waiting belong to the time before it.
-    fn tare_start(&mut self, mode: TestMode, now: f64, wall: NaiveDateTime) -> String {
-        self.drain_reader(now);
-        self.pipe.tare_start(mode, now);
-        self.tare_run = Some(TareRun { mode, t0: now });
-        self.set_empty(true);
-        let what = match mode {
-            TestMode::Seconds(s) => {
-                self.settings.tare_duration = s;
-                self.settings.tare_duration_mode =
-                    mining_sentry_core::settings::DurationMode::Seconds;
-                format!("{s} s")
-            }
-            TestMode::Frames(k) => {
-                self.settings.tare_duration = f64::from(k);
-                self.settings.tare_duration_mode =
-                    mining_sentry_core::settings::DurationMode::Frames;
-                format!("{k} frames per sensor")
-            }
-        };
-        self.save_settings();
-        let text = format!("> TARE TEST {what} · keep the belt EMPTY");
-        self.tare_line(&text, wall);
-        text
-    }
-
-    /// Sets one zone's tare; the reply is the terminal line.
-    fn tare_edit(&mut self, sensor: usize, zone: usize, mm: Option<f32>) -> String {
-        let res = self.pipe.res;
-        if sensor >= self.pipe.n || zone >= res * res {
-            return "! no such zone".into();
-        }
-        let unit = self.settings.units;
-        let u = unit.name();
-        let (r, c) = (zone / res + 1, zone % res + 1);
-        if let Some(v) = mm
-            && !(10.0..=10000.0).contains(&v)
-        {
-            let fmt = |mm: f64| mining_sentry_core::status::fmt_in(mm, unit);
-            return format!(
-                "! '{}' is not a distance ({}..{} {u})",
-                fmt(f64::from(v)),
-                fmt(10.0),
-                fmt(10000.0)
-            );
-        }
-        self.pipe.tare_edit(sensor, zone, mm);
-        self.tare_saved();
-        let val = match mm {
-            None => "not set (belt height)".to_string(),
-            Some(v) => format!("{} {u}", length_text(f64::from(v), unit, None)),
-        };
-        format!("S{} R{r} C{c} = {val}", sensor + 1)
-    }
-}
-
-/// Every message waiting in `rx` (those there when the drain starts, and one more), and
-/// whether the source has ended (its sender is gone and nothing is left).
-fn take_messages(rx: &Receiver<ReaderMsg>) -> (Vec<ReaderMsg>, bool) {
-    let waiting = rx.len();
-    let mut msgs = Vec::with_capacity(waiting + 1);
-    for _ in 0..waiting {
-        match rx.try_recv() {
-            Ok(m) => msgs.push(m),
-            Err(_) => break,
-        }
-    }
-    let gone = match rx.try_recv() {
-        Ok(m) => {
-            msgs.push(m);
-            false
-        }
-        Err(TryRecvError::Empty) => false,
-        Err(TryRecvError::Disconnected) => true,
-    };
-    (msgs, gone)
-}
-
-/// Writes both files of a recording through to the disk cache.
-fn flush(r: &mut Recording) -> std::io::Result<()> {
-    r.frames.flush()?;
-    r.kpi.flush()
-}
-
-/// A link that is not connected.
-fn not_connected(text: &str) -> LinkState {
-    LinkState {
-        text: text.to_string(),
-        ok: false,
-        demo: false,
-        replay: false,
     }
 }

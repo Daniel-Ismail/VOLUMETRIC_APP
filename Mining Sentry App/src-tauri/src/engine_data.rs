@@ -1,14 +1,8 @@
 //! What the engine composes for the interface from its state: the snapshot head and arrays,
-//! the data of the dashboard, the spike monitor and the export window, and the files the
-//! export actions write. The texts and formulas are the viewer's.
-
-use std::path::Path;
+//! and the data of the dashboard and the spike monitor. The texts and formulas are the
+//! viewer's.
 
 use chrono::{Local, NaiveDateTime, TimeZone, Timelike};
-use mining_sentry_core::export::{
-    LiveState, Period, SheetContext, export_period, sheets, spike_csv, stamp_name, volume_csv,
-    window_lines,
-};
 use mining_sentry_core::filter::{FillMode, STALE_S, SpikeStats};
 use mining_sentry_core::flow::fmt_hms;
 use mining_sentry_core::history::{Bucket, bucket_start};
@@ -25,8 +19,7 @@ use mining_sentry_core::units::{
 };
 use serde_json::{Value, json};
 
-use crate::engine::{Engine, TareRun, local_now};
-use crate::exports::{export_dir_ready, write_csv, write_lines};
+use crate::engine::{Engine, TareRun};
 use crate::snapshot::{
     Array, FilterHead, FilterLabels, KpiHead, KpiTexts, RangeHead, SensorHead, SnapshotHead,
     SpeedHead, TareHead, TareTestHead, TotalsHead, TrackHead, WarningsHead, encode, tone, toned,
@@ -38,9 +31,6 @@ const RAW_LINE_CHARS: usize = 60;
 const TARE_BAR: usize = 24;
 /// The dashboard's trends cover this many minutes.
 const TREND_MIN: u32 = 10;
-/// The sheets of a CSV export, in order.
-const SHEETS: [&str; 5] = ["Summary", "Minutes", "Hours", "Days", "Settings"];
-
 /// Unix ms of a local wall time (the earlier one of a doubled hour; a time in a skipped hour
 /// is read as UTC).
 pub(crate) fn local_ms(t: NaiveDateTime) -> i64 {
@@ -51,7 +41,7 @@ pub(crate) fn local_ms(t: NaiveDateTime) -> i64 {
 }
 
 /// `n` with thousands separators.
-fn commas(n: u64) -> String {
+pub(crate) fn commas(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, ch) in digits.chars().enumerate() {
@@ -265,6 +255,7 @@ impl Engine {
                 .collect(),
         };
 
+        let live = self.live_figures(now);
         let m = &p.motion;
         let fresh_m = m.fresh(now);
         let speed = SpeedHead {
@@ -272,7 +263,7 @@ impl Engine {
             used_mms: used,
             manual_mms: p.speed.manual_mms,
             live: p.speed.live,
-            meas_mms: (fresh_m && m.speed_mms.is_finite()).then_some(m.speed_mms),
+            meas_mms: live.measured_mms,
             label: speed_label(unit, tb),
             axis: m.axis.name().into(),
             direction: if fresh_m { m.label() } else { "—" }.into(),
@@ -284,7 +275,7 @@ impl Engine {
         let fmt_u = |mm: f64| format!("{} {u}", len(mm));
         let track = TrackHead {
             state: tr.state.name().into(),
-            offset_mm: finite(tr.offset_mm()),
+            offset_mm: live.offset_mm,
             pp_mm: finite(tr.pp_mm),
             ref_mm: tr.ref_mm,
             max_mm: tr.max_mm,
@@ -1024,212 +1015,6 @@ impl Engine {
             ),
         ]
     }
-
-    // ---- The export window ----
-
-    /// The export window's figures for `period`: its two lines, title, label, whether the
-    /// running minute is in it, and the recording line.
-    pub(crate) fn export_data(&self, period: &str, wall: NaiveDateTime) -> Value {
-        let period = parse_period(period).unwrap_or(Period::Reset);
-        let f = self.period_figures(period, wall);
-        let (line1, line2) = window_lines(&f, self.settings.units, self.settings.time_base);
-        let recording = match &self.rec {
-            Some(r) => {
-                let bytes: u64 = r
-                    .files
-                    .iter()
-                    .map(|p| std::fs::metadata(p).map_or(0, |m| m.len()))
-                    .sum();
-                format!(
-                    "●  {}  ·  {} frames  ·  {}  ·  {:.1} MB",
-                    r.rec.name,
-                    commas(r.rec.frames),
-                    fmt_hms(r.rec.duration_s(wall)),
-                    bytes as f64 / 1e6
-                )
-            }
-            None => "off".to_string(),
-        };
-        json!({
-            "period": period.key(),
-            "title": f.title,
-            "label": f.label,
-            "line1": line1,
-            "line2": line2,
-            "running": f.running,
-            "recording": recording,
-            "recording_on": self.rec.is_some(),
-            "export_dir": self.paths.exports_dir.display().to_string(),
-        })
-    }
-
-    fn period_figures(
-        &self,
-        period: Period,
-        wall: NaiveDateTime,
-    ) -> mining_sentry_core::export::PeriodFigures {
-        let p = &self.pipe;
-        export_period(
-            period,
-            &self.vlog,
-            &p.integrator,
-            p.density_kgm3,
-            p.track.max_mm,
-            p.track.wobble_mm,
-            wall,
-        )
-    }
-
-    /// Writes the five sheets of `period` as CSV files to the export folder.
-    pub(crate) fn export_csv(
-        &self,
-        period: &str,
-        now: f64,
-        wall: NaiveDateTime,
-    ) -> Result<Vec<String>, String> {
-        let period = parse_period(period).ok_or_else(|| format!("no such period: {period}"))?;
-        let dir = export_dir_ready(&self.paths).map_err(|e| format!("could not save: {e}"))?;
-        let p = &self.pipe;
-        let s = &self.settings;
-        let f = self.period_figures(period, wall);
-        let st = belt_state(p, now, s.units, s.time_base, wall);
-        let m = &p.motion;
-        let live = LiveState {
-            speed_used_mms: p.speed.used(),
-            measured_mms: (m.fresh(now) && m.speed_mms.is_finite()).then_some(m.speed_mms),
-            direction: st.direction.value.clone(),
-            direction_sub: st.direction.sub.clone(),
-            offset_mm: p.track.offset_mm(),
-        };
-        let ctx = SheetContext {
-            n: p.n,
-            res: p.res,
-            mesh: self.mesh,
-            link: self.link.text.clone(),
-            settings_file: self.paths.settings_path().display().to_string(),
-            volume_log: self.paths.db_path().display().to_string(),
-            export_dir: dir.display().to_string(),
-        };
-        let tables = sheets(
-            &f,
-            s,
-            &p.filter_settings,
-            &ctx,
-            s.units,
-            s.time_base,
-            p.density_kgm3,
-            Some(&live),
-            wall,
-        );
-        let base = stamp_name(
-            &format!("mining_sentry_{}", period.file_part()),
-            wall,
-            "csv",
-        );
-        let base = base.trim_end_matches(".csv");
-        let mut files = Vec::new();
-        for ((name, rows), sheet) in tables.iter().zip(SHEETS) {
-            debug_assert_eq!(name, sheet);
-            let path = dir.join(format!("{base}_{sheet}.csv"));
-            write_csv(&path, rows).map_err(|e| format!("could not save: {e}"))?;
-            files.push(path.display().to_string());
-        }
-        Ok(files)
-    }
-
-    /// Writes the spike statistics to the export folder.
-    pub(crate) fn export_spike_csv(&mut self, wall: NaiveDateTime) -> Result<String, String> {
-        let p = &self.pipe;
-        let fs = &p.filter_settings;
-        let rows = spike_csv(
-            p.filter.stats(),
-            self.stats_since,
-            wall,
-            p.geo.h_mm,
-            fs.on,
-            fs.max_height_mm,
-            fs.spike_mm,
-            fs.confirm,
-            p.n,
-        );
-        let name = local_now()
-            .format("spike_stats_%Y%m%d_%H%M%S.csv")
-            .to_string();
-        let result = self.save_in_exports(&name, |path| write_csv(path, &rows));
-        self.spike_note = match &result {
-            Ok(_) => format!("saved {}", self.folder_and(&name)),
-            Err(e) => e.clone(),
-        };
-        result
-    }
-
-    /// Writes the minutes of the volume history to the export folder.
-    pub(crate) fn export_volume_csv(&mut self, wall: NaiveDateTime) -> Result<String, String> {
-        let lines = volume_csv(&self.vlog);
-        let name = wall.format("volume_log_%Y%m%d_%H%M%S.csv").to_string();
-        let result = self.save_in_exports(&name, |path| write_lines(path, &lines));
-        self.dash_note = match &result {
-            Ok(_) => format!("saved {name}"),
-            Err(e) => e.clone(),
-        };
-        result
-    }
-
-    /// Saves a PNG picture of the window in the export folder.
-    pub(crate) fn save_png(&mut self, bytes: &[u8], wall: NaiveDateTime) -> Result<String, String> {
-        let name = wall.format("tof_snapshot_%Y%m%d_%H%M%S.png").to_string();
-        let result = self.save_in_exports(&name, |path| std::fs::write(path, bytes));
-        match &result {
-            Ok(_) => {
-                let text = format!("saved {}", self.folder_and(&name));
-                self.flash(&text, 4.0);
-            }
-            Err(e) => {
-                let text: String = format!("could not save the snapshot: {e}")
-                    .chars()
-                    .take(80)
-                    .collect();
-                self.flash(&text, 6.0);
-            }
-        }
-        result
-    }
-
-    /// `exports/name` with the platform's separator.
-    fn folder_and(&self, name: &str) -> String {
-        let folder = self
-            .paths
-            .exports_dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        Path::new(&folder).join(name).display().to_string()
-    }
-
-    /// Runs `write` on `name` in the export folder; the reply is the path or the error.
-    fn save_in_exports(
-        &self,
-        name: &str,
-        write: impl FnOnce(&Path) -> std::io::Result<()>,
-    ) -> Result<String, String> {
-        let dir = export_dir_ready(&self.paths).map_err(|e| format!("could not save: {e}"))?;
-        let path = dir.join(name);
-        write(&path).map_err(|e| format!("could not save: {e}"))?;
-        Ok(path.display().to_string())
-    }
-}
-
-/// The period of its key.
-fn parse_period(key: &str) -> Option<Period> {
-    [
-        Period::Reset,
-        Period::Hour,
-        Period::Today,
-        Period::Day24,
-        Period::All,
-    ]
-    .into_iter()
-    .find(|p| p.key() == key)
 }
 
 /// The warning while no belt speed is in force.

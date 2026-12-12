@@ -5,18 +5,19 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use chrono::{NaiveDateTime, TimeDelta, Timelike};
 use clap::Parser;
-use mining_sentry_core::flow::mode_change_text;
+use mining_sentry_core::flow::{MinuteRow, mode_change_text};
 use mining_sentry_core::parser::{Event, Frame};
 use mining_sentry_core::settings::{Settings, SpeedMode};
 use mining_sentry_core::tare::TestMode;
 use mining_sentry_lib::args::Args;
-use mining_sentry_lib::engine::{Engine, EngineCmd, EngineHandle};
+use mining_sentry_lib::engine::{Engine, EngineCmd, EngineHandle, SourceSpec};
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
 use mining_sentry_lib::snapshot::MAGIC;
 use mining_sentry_lib::sources::{Clock, ReaderMsg};
-use mining_sentry_lib::store::StoreHandle;
+use mining_sentry_lib::store::{Store, StoreHandle, StoreMsg};
 use serde_json::Value;
 
 /// A scratch folder, removed when the guard is dropped.
@@ -278,36 +279,58 @@ fn a_finished_replay_keeps_its_picture() {
         zone_h[..8].iter().all(|&h| h > 100.0),
         "the load stays on the picture"
     );
+    // The reader is stopped a second after the end; the picture stays.
     std::thread::sleep(Duration::from_millis(1200));
-    let (head, _) = decode(&engine.snapshot()).unwrap();
+    let (head, arrays) = decode(&engine.snapshot()).unwrap();
     assert_eq!(head["link"]["text"], "REPLAY · finished · 30 frames");
     assert_eq!(head["frames_total"], 30);
+    let zone_h = f32s(array(&arrays, "zone_h"));
+    assert!(
+        zone_h[..8].iter().all(|&h| h > 100.0),
+        "the load stays on the picture after the reader stopped"
+    );
     engine.stop();
+}
+
+/// An engine without a source, its folders in `dir`.
+fn bare_engine(dir: &Path) -> Engine {
+    let args = Args::try_parse_from(["MiningSentry"]).unwrap();
+    let log = Logger::open(&dir.join("test.log"));
+    Engine::new(
+        Settings::default(),
+        &args,
+        paths_in(dir),
+        StoreHandle::disabled(),
+        log,
+    )
+}
+
+/// A frame of `res` x `res` zones, all at `mm`.
+fn frame(sensor: u8, res: u8, mm: f32) -> Frame {
+    Frame {
+        sensor,
+        res,
+        values: vec![mm; usize::from(res) * usize::from(res)],
+    }
 }
 
 #[test]
 fn a_silent_sensor_shows_no_data() {
     let dir = scratch("silent");
-    let args = Args::try_parse_from(["MiningSentry"]).unwrap();
-    let log = Logger::open(&dir.0.join("test.log"));
-    let mut engine = Engine::new(
-        Settings::default(),
-        &args,
-        paths_in(&dir.0),
-        StoreHandle::disabled(),
-        log,
-    );
+    let mut engine = bare_engine(&dir.0);
     let (tx, rx) = crossbeam_channel::unbounded();
     let wall = chrono::Local::now().naive_local();
+    engine.command(EngineCmd::SetSpeed(500.0), 10.0, wall);
+    // S2's first zone reads closer than the highest load can be: an outlier in every frame.
     let send = |sensor: u8, t: f64| {
-        let frame = Frame {
-            sensor,
-            res: 8,
-            values: vec![700.0; 64],
-        };
+        let mut frame = frame(sensor, 8, 700.0);
+        if sensor == 2 {
+            frame.values[0] = 50.0;
+        }
         tx.send(ReaderMsg::Event(Event::Frame(frame), t)).unwrap();
     };
-    for k in 0..10 {
+    let blocked = |arrays: &Arrays| array(arrays, "blocked").iter().filter(|&&b| b == 1).count();
+    for k in 0..120 {
         let t = 10.0 + k as f64 * 0.1;
         for s in 1..=3 {
             send(s, t);
@@ -315,15 +338,24 @@ fn a_silent_sensor_shows_no_data() {
         engine.drain(&rx);
         engine.tick(t, wall);
     }
-    // S2 falls silent for two seconds.
-    for k in 10..30 {
+    let (head, arrays) = decode(&engine.encode(21.95, wall)).unwrap();
+    assert_eq!(head["running"], true);
+    assert!(head["totals"]["total_mm3"].as_f64().unwrap() > 0.0);
+    assert_eq!(
+        array(&arrays, "blocked")[64],
+        1,
+        "S2's first zone is blocked"
+    );
+    assert_eq!(blocked(&arrays), 1);
+    // S2 falls silent for two seconds: its blocked zone goes away.
+    for k in 120..140 {
         let t = 10.0 + k as f64 * 0.1;
         send(1, t);
         send(3, t);
         engine.drain(&rx);
         engine.tick(t, wall);
     }
-    let (head, _) = decode(&engine.encode(12.95, wall)).unwrap();
+    let (head, arrays) = decode(&engine.encode(23.95, wall)).unwrap();
     assert_eq!(head["sensors"][1]["health"][0], "● NO DATA 2s");
     assert_eq!(head["sensors"][1]["health"][1], "bad");
     assert!(
@@ -333,20 +365,138 @@ fn a_silent_sensor_shows_no_data() {
             .contains(&Value::from("S2 NO DATA"))
     );
     assert_eq!(head["fresh"], true);
+    assert_eq!(blocked(&arrays), 0, "a silent sensor shows nothing blocked");
     // All silent: nothing is fresh, nothing is counted.
-    engine.tick(15.0, wall);
-    let (head, _) = decode(&engine.encode(15.0, wall)).unwrap();
+    engine.tick(26.0, wall);
+    let (head, _) = decode(&engine.encode(26.0, wall)).unwrap();
     assert_eq!(head["fresh"], false);
     assert_eq!(head["running"], false);
+    let total = head["totals"]["total_mm3"].as_f64().unwrap();
+    for t in [27.0, 28.0, 29.0] {
+        engine.tick(t, wall);
+    }
+    let (head, _) = decode(&engine.encode(29.0, wall)).unwrap();
+    assert_eq!(head["totals"]["total_mm3"].as_f64().unwrap(), total);
     // Frames again: everything resumes.
     for s in 1..=3 {
-        send(s, 15.1);
+        send(s, 29.1);
     }
     engine.drain(&rx);
-    engine.tick(15.1, wall);
-    let (head, _) = decode(&engine.encode(15.1, wall)).unwrap();
+    engine.tick(29.1, wall);
+    let (head, _) = decode(&engine.encode(29.1, wall)).unwrap();
     assert_eq!(head["fresh"], true);
     assert_eq!(head["sensors"][1]["health"][1], "ok");
+}
+
+/// Every array of a snapshot sized for the resolution and geometry its head names.
+fn assert_one_shape(head: &Value) {
+    let n = head["n"].as_u64().unwrap();
+    let res = head["res"].as_u64().unwrap();
+    let (nx, ny) = (head["nx"].as_u64().unwrap(), head["ny"].as_u64().unwrap());
+    for desc in head["arrays"].as_array().unwrap() {
+        let want = match desc["name"].as_str().unwrap() {
+            "surface" => nx * ny,
+            "profile" | "xs" => nx,
+            "ys" => ny,
+            _ => n * res * res,
+        };
+        assert_eq!(desc["count"].as_u64().unwrap(), want, "{desc} at res {res}");
+    }
+}
+
+#[test]
+fn a_resolution_switch_never_mixes_shapes() {
+    let dir = scratch("resolution");
+    let mut engine = bare_engine(&dir.0);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let wall = chrono::Local::now().naive_local();
+    let mut t = 10.0;
+    let mut step = |engine: &mut Engine, frames: Vec<Frame>| {
+        for f in frames {
+            tx.send(ReaderMsg::Event(Event::Frame(f), t)).unwrap();
+        }
+        engine.drain(&rx);
+        engine.tick(t, wall);
+        let (head, _) = decode(&engine.encode(t, wall)).unwrap();
+        assert_one_shape(&head);
+        t += 0.1;
+        head
+    };
+    for _ in 0..5 {
+        let head = step(&mut engine, (1..=3).map(|s| frame(s, 8, 700.0)).collect());
+        assert_eq!(head["res"], 8);
+    }
+    let head8 = step(&mut engine, Vec::new());
+    // Three 4x4 frames in a row switch the resolution; every snapshot on the way has one shape.
+    for s in 1..=3 {
+        let head = step(&mut engine, vec![frame(s, 4, 700.0)]);
+        assert_eq!(head["res"], if s < 3 { 8 } else { 4 });
+    }
+    for _ in 0..3 {
+        step(&mut engine, (1..=3).map(|s| frame(s, 4, 700.0)).collect());
+    }
+    let (head, arrays) = decode(&engine.encode(t, wall)).unwrap();
+    assert_eq!(head["res"], 4);
+    assert_one_shape(&head);
+    assert_eq!(array(&arrays, "zone_h").len(), 3 * 16 * 4);
+    let surface = head["nx"].as_u64().unwrap() * head["ny"].as_u64().unwrap();
+    assert_eq!(array(&arrays, "surface").len() as u64, surface * 4);
+    assert_ne!(
+        (head["nx"].clone(), head["ny"].clone()),
+        (head8["nx"].clone(), head8["ny"].clone()),
+        "the geometry follows the resolution"
+    );
+}
+
+/// A finished minute at the start of `minute`'s minute.
+fn minute_row(minute: NaiveDateTime, vol_m3: f64) -> MinuteRow {
+    MinuteRow {
+        minute: minute.with_second(0).unwrap().with_nanosecond(0).unwrap(),
+        vol_m3,
+        live_s: 60.0,
+        mass_t: None,
+        speed_mms: 500.0,
+        centre_mm: None,
+        wander_mm: None,
+    }
+}
+
+#[test]
+fn the_history_never_mixes_sources() {
+    let dir = scratch("history");
+    let wall = chrono::Local::now().naive_local();
+    let real = minute_row(wall - TimeDelta::hours(2), 1.5);
+    {
+        let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+        db.apply(&[StoreMsg::Minute(real.clone())]).unwrap();
+    }
+    let mut engine = bare_engine(&dir.0);
+    let serial = || {
+        EngineCmd::Connect(SourceSpec::Serial {
+            port: "no-such-port".into(),
+            baud: 115_200,
+        })
+    };
+    // The simulated belt starts from nothing and finishes a minute of its own.
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 1.0, wall);
+    assert!(engine.volume_log().rows.is_empty());
+    engine.tick(1.0, wall);
+    engine.tick(2.0, wall + TimeDelta::seconds(61));
+    assert_eq!(engine.volume_log().rows.len(), 1);
+    assert_ne!(engine.volume_log().rows[0], real);
+    // A serial port: the database's minutes only, the simulated one is gone.
+    engine.command(serial(), 3.0, wall);
+    assert_eq!(engine.volume_log().rows, vec![real.clone()]);
+    // A replay starts from nothing again; the next serial port reads the database afresh.
+    engine.command(
+        EngineCmd::Connect(SourceSpec::Replay(dir.0.join("none.csv"))),
+        4.0,
+        wall,
+    );
+    assert!(engine.volume_log().rows.is_empty());
+    engine.command(serial(), 5.0, wall);
+    assert_eq!(engine.volume_log().rows, vec![real]);
+    engine.command(EngineCmd::Stop, 6.0, wall);
 }
 
 #[test]
