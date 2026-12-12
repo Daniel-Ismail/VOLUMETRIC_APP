@@ -45,3 +45,30 @@ export function watchSystemTheme(cb: (dark: boolean) => void): () => void {
     for (const stop of stops.splice(0)) stop();
   };
 }
+
+/** The colours that are the same in both themes, as styles/tailwind.css defines them. */
+export const SIGNAL_COLOURS = {
+  accent: "#0091d5",
+  bad: "#d6363c",
+} as const;
+
+/** The theme colours of styles/tailwind.css, as the dark theme sets them. */
+const DARK_TOKENS = {
+  bg: "#0b1622",
+  panel: "#122233",
+  raised: "#1a2d41",
+  ink: "#e6edf5",
+  muted: "#8a9bb0",
+  line: "#26384a",
+} as const;
+
+export type ThemeToken = keyof typeof DARK_TOKENS;
+
+/**
+ * A colour of the theme in force, for drawings that cannot take a class (canvas, WebGL):
+ * the value of its custom property on the document, the dark one when none is set.
+ */
+export function themeColour(token: ThemeToken): string {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(`--ms-${token}`).trim();
+  return v || DARK_TOKENS[token];
+}

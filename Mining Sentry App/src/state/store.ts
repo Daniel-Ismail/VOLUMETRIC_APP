@@ -33,14 +33,14 @@ export interface AppState {
   coverage: boolean;
   /** The 3D view draws the surface as a wire mesh. */
   mesh: boolean;
-  /** The colour range applied to the height views (mm). */
+  /** The colour range applied to every height colour (mm), written by state/appliedRange.ts. */
   range: [number, number];
   /** Counts the requests to reset the 3D camera. */
   resetViewRequested: number;
   setRange(lo: number, hi: number): void;
   /**
    * Takes a whole settings record (from `settings_get`, a `settings_set` reply or a
-   * settings-changed event); the range and the theme follow it.
+   * settings-changed event); the theme follows it.
    */
   setSettings(record: Settings): void;
   /** Merges `patch` into the settings held; nothing while no record has arrived yet. */
@@ -55,10 +55,12 @@ export interface AppState {
 
 let nextToastId = 1;
 
-/** The settings and what follows them: the colour range (hi null is the belt height), the theme. */
+/**
+ * The settings and what follows them: the theme. The applied colour range is not among them:
+ * it comes from the snapshots (state/appliedRange.ts), as AUTO takes its top from the data.
+ */
 function followSettings(settings: Settings): Partial<AppState> {
-  const [lo, hi] = settings.range;
-  return { settings, range: [lo, hi ?? settings.belt_height], theme: settings.theme };
+  return { settings, theme: settings.theme };
 }
 
 export const useApp = create<AppState>()((set, get) => ({

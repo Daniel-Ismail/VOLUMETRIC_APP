@@ -7,6 +7,7 @@ import { backend } from "../backend";
 import type { AppInfo, Settings, ToastEvent } from "../backend/types";
 import { bindKeys } from "../lib/keys";
 import { applyTheme, systemIsDark, watchSystemTheme } from "../lib/theme";
+import { followAppliedRange } from "../state/appliedRange";
 import { startPolling, useApp } from "../state/store";
 import { TOAST_MS, togglePause } from "./actions";
 import { Footer } from "./Footer";
@@ -45,10 +46,12 @@ export default function App() {
     b.invoke<Settings>("settings_get")
       .then((record) => live && app.setSettings(record))
       .catch(() => {});
+    const stopRange = followAppliedRange();
     const stop = startPolling(b);
     return () => {
       live = false;
       stop();
+      stopRange();
       for (const off of unlisten) off();
     };
   }, []);

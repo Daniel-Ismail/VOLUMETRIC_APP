@@ -1,4 +1,7 @@
-// The height palettes, as the viewer defines them: colour stops joined linearly in RGB.
+// The height palettes, as the viewer defines them: colour stops joined linearly in RGB; and
+// the AUTO top of the colour range.
+
+import { UNITS, type Unit } from "./units";
 
 export type PaletteName = "THERMAL" | "CLASSIC";
 export type Rgb = [r: number, g: number, b: number];
@@ -51,4 +54,62 @@ export function readable([r, g, b]: Rgb): Rgb {
   const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   const k = lum > 0 ? Math.min(1, 0.55 / lum) : 1;
   return [r * k, g * k, b * k];
+}
+
+/** The round mantissas of the colour range's AUTO top. */
+const NICE = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+
+/** The smallest of 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10 × 10^k at or above `v`. */
+export function niceUp(v: number): number {
+  const x = Math.max(v, 1e-9);
+  const k = 10 ** Math.floor(Math.log10(x));
+  const m = NICE.find((n) => n * k >= x * 0.9999) ?? 10;
+  // 3 × 0.1 is 0.30000000000000004 in floating point; twelve significant digits give the
+  // round number itself.
+  return Number((m * k).toPrecision(12));
+}
+
+/** How long a peak is remembered (s). */
+const PEAK_MEMORY_S = 3;
+/** The top shrinks only this long after its last change (s). */
+const SHRINK_AFTER_S = 2;
+/** It shrinks only when the wanted top is below this share of the current one. */
+const SHRINK_BELOW = 0.6;
+/** The lowest AUTO top above FROM (mm). */
+const MIN_SPAN_MM = 30;
+
+/**
+ * The AUTO top of the colour range: it follows the tallest object of the last 3 s in round
+ * numbers of the display unit, grows at once and shrinks only after 2 s.
+ */
+export class AutoRange {
+  private peaks: [t: number, mm: number][] = [];
+  private top = Number.NaN;
+  private changed = -Infinity;
+
+  /** The top (mm) for the peak `peakMm` seen at `now` (s), FROM `loMm` and the display unit. */
+  update(peakMm: number, now: number, loMm: number, unit: Unit): number {
+    this.peaks.push([now, Number.isFinite(peakMm) ? peakMm : 0]);
+    while (this.peaks.length > 0 && now - this.peaks[0][0] > PEAK_MEMORY_S) this.peaks.shift();
+    const peak = Math.max(...this.peaks.map(([, mm]) => mm));
+    const f = UNITS[unit].f;
+    const want = niceUp(Math.max(peak * 1.1, loMm + MIN_SPAN_MM) / f) * f;
+    const cur = this.top;
+    if (
+      Number.isNaN(cur) ||
+      want > cur ||
+      (want < SHRINK_BELOW * cur && now - this.changed > SHRINK_AFTER_S)
+    ) {
+      this.changed = now;
+      this.top = Math.max(want, loMm + 1);
+    }
+    return this.top;
+  }
+
+  /** Forgets the peaks; the next update starts from `top` (mm), or from nothing. */
+  reset(top = Number.NaN) {
+    this.peaks = [];
+    this.top = top;
+    this.changed = -Infinity;
+  }
 }

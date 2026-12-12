@@ -1,0 +1,128 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { backend } from "../backend";
+import type { Settings, SettingsReply, Snapshot } from "../backend/types";
+import { useApp } from "../state/store";
+import { drawTopView, TopView } from "./TopView";
+import { fixtureSnapshot, mockSettings } from "./testing";
+
+/** A 2D context that records the calls made on it. */
+function recordingContext() {
+  const calls: { name: string; args: unknown[] }[] = [];
+  const target: Record<string | symbol, unknown> = {
+    canvas: { width: 600, height: 400 },
+    measureText: (text: string) => ({ width: 6 * text.length }),
+  };
+  const ctx = new Proxy(target, {
+    get(t, key) {
+      if (key in t) return t[key];
+      return (...args: unknown[]) => {
+        calls.push({ name: String(key), args });
+      };
+    },
+    set(t, key, value) {
+      t[key] = value;
+      return true;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+  const named = (name: string) => calls.filter((c) => c.name === name);
+  return { ctx, named };
+}
+
+function covered(snap: Snapshot): number {
+  return Array.from(snap.arrays.surface).filter((v) => !Number.isNaN(v)).length;
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+test("drawTopView paints without throwing", () => {
+  const snap = fixtureSnapshot();
+  const { ctx, named } = recordingContext();
+
+  expect(() => drawTopView(ctx, snap, "THERMAL", 0, 800)).not.toThrow();
+
+  // One rectangle per covered cell, and the load-centre marker.
+  const marker = snap.track.offset_mm === null ? 0 : 1;
+  expect(covered(snap)).toBeGreaterThan(0);
+  expect(named("fillRect")).toHaveLength(covered(snap) + marker);
+  // A dashed footprint per sensor.
+  expect(named("strokeRect")).toHaveLength(snap.n);
+  expect(named("fillText").map((c) => c.args[0])).toEqual(
+    expect.arrayContaining(["S1", "S2", "S3"]),
+  );
+});
+
+test("drawTopView outlines the blocked zones", () => {
+  const snap = fixtureSnapshot();
+  const blocked = new Uint8Array(snap.arrays.blocked.length);
+  blocked[0] = 1;
+  blocked[blocked.length - 1] = 1;
+  snap.arrays.blocked = blocked;
+  snap.track = { ...snap.track, offset_mm: null };
+  const { ctx, named } = recordingContext();
+
+  drawTopView(ctx, snap, "CLASSIC", 0, 800);
+
+  expect(named("fillRect")).toHaveLength(covered(snap));
+  expect(named("strokeRect")).toHaveLength(snap.n + 2);
+});
+
+/** Types `text` into the field labelled `label` and presses Enter. */
+function typeInto(label: RegExp, text: string) {
+  const box = screen.getByLabelText(label);
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  return box as HTMLInputElement;
+}
+
+/** Renders TOP VIEW with the mock's settings and `patch`; `top` is the applied top (mm). */
+async function renderWith(patch: Partial<Settings>, top?: number) {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const settings = await mockSettings(patch);
+  useApp.setState({ snapshot: fixtureSnapshot(), toasts: [] });
+  useApp.getState().setSettings(settings);
+  useApp.getState().setRange(settings.range[0], top ?? settings.range[1] ?? settings.belt_height);
+  render(<TopView />);
+  return settings;
+}
+
+test("a TO not above FROM is refused with a message", async () => {
+  await renderWith({ units: "mm", range: [100, 600], range_auto: false });
+  const invoke = vi.spyOn(backend(), "invoke");
+
+  const box = typeInto(/^TO$/, "101");
+
+  expect(invoke).not.toHaveBeenCalled();
+  expect(useApp.getState().toasts.map((t) => [t.text, t.tone])).toEqual([
+    ["colour range: TO must be above FROM", "warn"],
+  ]);
+  expect(box.value).toBe("600");
+});
+
+test("a typed TO turns AUTO off; a typed FROM keeps it", async () => {
+  const settings = await renderWith({ units: "cm", range: [0, null], range_auto: true }, 500);
+  const reply = (patch: Partial<Settings>): SettingsReply => ({
+    settings: { ...settings, ...patch },
+    rejected: [],
+  });
+  const invoke = vi
+    .spyOn(backend(), "invoke")
+    .mockImplementation(async (_cmd, args) => reply((args as { patch: Partial<Settings> }).patch) as never);
+
+  typeInto(/^TO$/, "40");
+  expect(invoke).toHaveBeenLastCalledWith("settings_set", {
+    patch: { range: [0, 400], range_auto: false },
+  });
+
+  useApp.getState().setSettings({ ...settings, range_auto: true });
+  typeInto(/^FROM$/, "5");
+  expect(invoke).toHaveBeenLastCalledWith("settings_set", { patch: { range: [50, null] } });
+});
+
+test("the palette button cycles the palettes", async () => {
+  await renderWith({ palette: "THERMAL" });
+  const invoke = vi.spyOn(backend(), "invoke");
+
+  fireEvent.click(screen.getByRole("button", { name: "THERMAL" }));
+
+  expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { palette: "CLASSIC" } });
+});

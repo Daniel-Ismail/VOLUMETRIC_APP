@@ -2,7 +2,7 @@
 // sideways tracking of the load, with the engine's five belt figures.
 
 import { backend } from "../backend";
-import type { Settings, SettingsReply, Tone } from "../backend/types";
+import type { Settings, Tone } from "../backend/types";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { NumberField } from "../components/NumberField";
@@ -11,6 +11,7 @@ import { fmtPlain } from "../lib/format";
 import { fmtIn, fromDisplayLength, fromDisplaySpeed, speedText, UNITS } from "../lib/units";
 import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
+import { sendSettings } from "./sendSettings";
 import { warningOf } from "./sensors";
 
 const SUBTITLE =
@@ -32,17 +33,6 @@ const NEXT_MODE: Record<SpeedMode, SpeedMode> = { manual: "board", board: "senso
 
 function toast(text: string, tone: Tone, ms: number) {
   useApp.getState().pushToast(text, tone, ms);
-}
-
-/**
- * Sends a settings change; the engine's record comes back and becomes the store's. A failure
- * is toasted. Settles when the record is in (or the failure shown).
- */
-function sendSettings(patch: Partial<Settings>): Promise<void> {
-  return backend()
-    .invoke<SettingsReply>("settings_set", { patch })
-    .then((reply) => useApp.getState().setSettings(reply.settings))
-    .catch((err: unknown) => toast(String(err), "bad", ERROR_MS));
 }
 
 /** Runs a command whose message the engine shows in the footer itself. */

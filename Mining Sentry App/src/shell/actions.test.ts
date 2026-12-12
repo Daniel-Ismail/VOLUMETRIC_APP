@@ -35,3 +35,13 @@ test("a snapshot the app could not write leaves its message to the footer", asyn
   await saveSnapshot();
   expect(toastTexts()).toEqual([]);
 });
+
+test("the 3D view's canvas is the one captured", async () => {
+  const marked = document.createElement("canvas");
+  marked.dataset.snapshot = "";
+  marked.toDataURL = () => "data:image/png;base64,3D";
+  document.body.append(document.createElement("canvas"), marked);
+  invoke.mockResolvedValue("saved");
+  await saveSnapshot();
+  expect(invoke).toHaveBeenCalledWith("save_snapshot_png", { base64: "data:image/png;base64,3D" });
+});

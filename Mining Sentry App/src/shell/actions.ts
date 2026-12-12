@@ -1,6 +1,7 @@
 // What the toolbar and the keys do through the backend.
 
 import { backend } from "../backend";
+import { captureView3D } from "../panels/capture";
 import { useApp } from "../state/store";
 
 /** How long a toast stays unless it says otherwise (ms). */
@@ -17,21 +18,20 @@ export function togglePause() {
 }
 
 /**
- * Saves the picture of the 3D view (the marked canvas, else the first one) as a PNG. The app
- * reports the outcome in the footer, saved or not; only a window with no picture to capture
- * is reported here, as the app never hears of it.
+ * Saves the picture of the 3D view (else of the first canvas, while the 3D view is closed) as
+ * a PNG. The app reports the outcome in the footer, saved or not; only a window with no
+ * picture to capture is reported here, as the app never hears of it.
  */
 export async function saveSnapshot() {
-  const canvas =
-    document.querySelector<HTMLCanvasElement>("canvas[data-snapshot]") ??
-    document.querySelector<HTMLCanvasElement>("canvas");
-  if (!canvas) {
+  const base64 =
+    (await captureView3D()) ?? document.querySelector("canvas")?.toDataURL("image/png") ?? null;
+  if (base64 === null) {
     useApp
       .getState()
       .pushToast("could not save the snapshot: nothing to capture", "warn", NOTHING_TO_CAPTURE_MS);
     return;
   }
   await backend()
-    .invoke("save_snapshot_png", { base64: canvas.toDataURL("image/png") })
+    .invoke("save_snapshot_png", { base64 })
     .catch(() => {});
 }

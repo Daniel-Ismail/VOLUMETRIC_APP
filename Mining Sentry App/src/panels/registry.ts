@@ -6,11 +6,14 @@ import type { PanelId } from "./ids";
 import { Belt } from "./Belt";
 import { KeyFigures } from "./KeyFigures";
 import { Placeholder } from "./Placeholder";
+import { Profile } from "./Profile";
+import { TopView } from "./TopView";
+import { View3DPanel } from "./View3DPanel";
 
 export const PANEL_COMPONENTS: Record<PanelId, FunctionComponent<IDockviewPanelProps>> = {
-  view3d: Placeholder,
-  topview: Placeholder,
-  profile: Placeholder,
+  view3d: View3DPanel,
+  topview: TopView,
+  profile: Profile,
   kpis: KeyFigures,
   raw: Placeholder,
   tare: Placeholder,

@@ -116,24 +116,22 @@ function record(range: [number, number | null], belt_height: number): Settings {
   };
 }
 
-test("the range follows every settings record that arrives", () => {
+test("settings records leave the applied range alone", () => {
   useApp.setState({ settings: null, range: [0, 800] });
   useApp.getState().patchSettings({ speed: 100 });
   expect(useApp.getState().settings).toBeNull();
 
   useApp.getState().setSettings(record([10, null], 900));
-  expect(useApp.getState().range).toEqual([10, 900]);
+  expect(useApp.getState().settings?.range).toEqual([10, null]);
+  expect(useApp.getState().range).toEqual([0, 800]);
   expect(useApp.getState().theme).toBe("light");
 
   useApp.getState().setSettings(record([20, 400], 900));
-  expect(useApp.getState().range).toEqual([20, 400]);
-
-  useApp.getState().setSettings(record([0, null], 1200));
-  expect(useApp.getState().range).toEqual([0, 1200]);
+  expect(useApp.getState().range).toEqual([0, 800]);
 
   useApp.getState().patchSettings({ range: [5, null] });
   expect(useApp.getState().settings?.range).toEqual([5, null]);
-  expect(useApp.getState().range).toEqual([5, 1200]);
+  expect(useApp.getState().range).toEqual([0, 800]);
   useApp.getState().patchSettings({ speed: 100 });
   expect(useApp.getState().settings?.speed).toBe(100);
 });
