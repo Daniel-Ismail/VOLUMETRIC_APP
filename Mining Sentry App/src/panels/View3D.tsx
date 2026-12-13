@@ -93,7 +93,10 @@ function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
   return [
     ...niceTicks(lim.x0 / u, lim.x1 / u, 5).map((v) => tick(v, [v * u, -lim.y - 0.1 * f.half, 0])),
     ...niceTicks(-lim.y / u, lim.y / u, 5).map((v) => tick(v, [lim.x1 + 0.05 * span, v * u, 0])),
-    ...niceTicks(0, lim.z / u, 5).map((v) => tick(v, [lim.x1 + 0.04 * span, lim.y, v * u])),
+    // The height ticks start above 0: the corner's 0 is the along-belt axis's last tick.
+    ...niceTicks(0, lim.z / u, 5)
+      .filter((v) => v > 0)
+      .map((v) => tick(v, [lim.x1 + 0.04 * span, lim.y, v * u])),
     { text: "▲ BELT TRAVEL", at: [arrowX(f), 0.75 * f.yl, 0], colour: SIGNAL_COLOURS.accent, font: `700 ${small}` },
     ...f.sx.map((x, s): SceneLabel => ({
       text: `S${s + 1}`,
@@ -103,7 +106,9 @@ function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
     })),
     { text: `ACROSS BELT  X  (${unit})`, at: [(f.x0 + f.x1) / 2, -f.yl * 1.25, 0], colour: muted, font: small },
     { text: `ALONG BELT  Y  (${unit})`, at: [lim.x1 + 0.17 * span, 0, 0], colour: muted, font: small },
-    { text: `HEIGHT  Z  (${unit})`, at: [lim.x1 + 0.15 * span, lim.y, 0.55 * f.h], colour: muted, font: small },
+    // Beside the top of the height axis, above its highest tick, clear of the ticks whatever
+    // the panel's shape.
+    { text: `HEIGHT  Z  (${unit})`, at: [lim.x1 + 0.11 * span, lim.y, lim.z], colour: muted, font: small },
   ];
 }
 

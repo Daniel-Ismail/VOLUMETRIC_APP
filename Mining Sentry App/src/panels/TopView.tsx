@@ -180,7 +180,7 @@ function ColourBar({ palette, lo, hi, unit }: { palette: PaletteName; lo: number
   const stops = PALETTES[palette].map(([t, c]) => `${c} ${t * 100}%`).join(", ");
   const ticks = niceTicks(lo / f, hi / f, 4);
   return (
-    <div className="flex w-40 flex-col gap-1 px-2">
+    <div className="flex w-32 max-w-40 grow flex-col gap-1 px-2">
       <span className="text-xs text-muted">{`object height (${unit})`}</span>
       <div className="h-2 rounded-sm" style={{ background: `linear-gradient(to right, ${stops})` }} />
       <div className="relative h-4 text-xs text-muted">
@@ -270,9 +270,8 @@ export function TopView() {
           <Button onClick={() => void sendSettings({ palette: next })}>{palette}</Button>
         </div>
         <ColourBar palette={palette} lo={lo} hi={hi} unit={unit} />
-        <div className="flex-1" />
         {settings && (
-          <div className="flex flex-col gap-1">
+          <div className="ml-auto flex flex-col gap-1">
             <span className="whitespace-pre text-xs font-semibold tracking-wide text-muted">
               {`COLOUR RANGE  (${unit})`}
             </span>
@@ -284,7 +283,7 @@ export function TopView() {
                 min={0}
                 max={maxMm / f}
                 onCommit={commitFrom}
-                className="w-16"
+                className="w-14"
               />
               <NumberField
                 label="TO"
@@ -293,7 +292,7 @@ export function TopView() {
                 min={1 / f}
                 max={maxMm / f}
                 onCommit={commitTo}
-                className="w-16"
+                className="w-14"
               />
               <Toggle label="AUTO" on={settings.range_auto} onChange={toggleAuto} />
             </div>

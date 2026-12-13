@@ -94,13 +94,33 @@ test("renders the tiles and heat maps from the data", async () => {
 });
 
 test("spikeColor runs from the panel colour to dark red", () => {
-  expect(spikeColor(0)).toBe("#F5F8FB");
-  expect(spikeColor(1)).toBe("#9E1B32");
-  expect(spikeColor(0.45)).toBe("#F7A23B");
-  expect(spikeColor(-1)).toBe("#F5F8FB");
-  expect(spikeColor(2)).toBe("#9E1B32");
-  expect(spikeColor(Number.POSITIVE_INFINITY)).toBe("#9E1B32");
-  expect(spikeColor(Number.NaN)).toBe("#F5F8FB");
+  const panel = "#F5F8FB";
+  expect(spikeColor(0, panel)).toBe("#F5F8FB");
+  expect(spikeColor(1, panel)).toBe("#9E1B32");
+  expect(spikeColor(0.45, panel)).toBe("#F7A23B");
+  expect(spikeColor(-1, panel)).toBe("#F5F8FB");
+  expect(spikeColor(2, panel)).toBe("#9E1B32");
+  expect(spikeColor(Number.POSITIVE_INFINITY, panel)).toBe("#9E1B32");
+  expect(spikeColor(Number.NaN, panel)).toBe("#F5F8FB");
+});
+
+test("spikeColor starts from the panel colour of the theme in force", () => {
+  const root = document.documentElement;
+  const before = root.dataset.theme;
+  try {
+    root.dataset.theme = "dark";
+    expect(spikeColor(0)).toBe("#122233");
+    expect(spikeColor(Number.NaN)).toBe("#122233");
+    expect(spikeColor(0.15)).toBe("#FFE9A8");
+    expect(spikeColor(1)).toBe("#9E1B32");
+    root.dataset.theme = "light";
+    expect(spikeColor(0)).toBe("#F5F8FB");
+    expect(spikeColor(1)).toBe("#9E1B32");
+    expect(spikeColor(0, "#0b1622")).toBe("#0B1622");
+  } finally {
+    if (before === undefined) delete root.dataset.theme;
+    else root.dataset.theme = before;
+  }
 });
 
 test("RESET COUNTERS calls spike_reset", async () => {
@@ -176,7 +196,17 @@ test("the mock zeroes the counters on reset", async () => {
   }
 });
 
-test("a heat map draws row 0 at the bottom", () => {
+test.each([
+  ["light", "#F5F8FB"],
+  ["dark", "#122233"],
+])("a heat map draws row 0 at the bottom, empty zones in the %s panel colour", (theme, panel) => {
+  const root = document.documentElement;
+  const before = root.dataset.theme;
+  root.dataset.theme = theme;
+  onTestFinished(() => {
+    if (before === undefined) delete root.dataset.theme;
+    else root.dataset.theme = before;
+  });
   const cells: [x: number, y: number, colour: string][] = [];
   const ctx = {
     fillStyle: "",
@@ -190,5 +220,5 @@ test("a heat map draws row 0 at the bottom", () => {
 
   expect(cells).toHaveLength(4);
   expect(cells.filter(([, , c]) => c === "#9E1B32")).toEqual([[1, 1, "#9E1B32"]]);
-  expect(cells.filter(([, , c]) => c === "#F5F8FB").map(([x, y]) => [x, y])).toEqual([[0, 1], [0, 0], [1, 0]]);
+  expect(cells.filter(([, , c]) => c === panel).map(([x, y]) => [x, y])).toEqual([[0, 1], [0, 0], [1, 0]]);
 });

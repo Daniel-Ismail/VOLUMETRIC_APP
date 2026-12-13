@@ -16,11 +16,18 @@ export const DEFAULT_PANELS: readonly PanelId[] = [
 /** Share of the width the 3D view takes and of the height the bottom tabs take. */
 const VIEW3D_WIDTH = 0.6;
 const TABS_HEIGHT = 0.32;
+/**
+ * Height of the KEY FIGURES group with its tab (px): the figures, the volume row and the
+ * sensor cards, whose warnings must be in sight. The top view and the profile above it keep
+ * at least their own minimum each.
+ */
+const KPIS_HEIGHT = 344;
+const RIGHT_MIN_HEIGHT = 200;
 
 /** Panels that open as a floating group, with their size (px). */
 const FLOATING: Partial<Record<PanelId, { width: number; height: number }>> = {
   dashboard: { width: 1280, height: 592 },
-  spike: { width: 1200, height: 570 },
+  spike: { width: 1200, height: 576 },
   export: { width: 720, height: 416 },
   settings: { width: 560, height: 520 },
   connection: { width: 560, height: 480 },
@@ -80,6 +87,11 @@ export function buildDefault(api: DockviewApi) {
   api.getPanel("raw")?.api.setActive();
   api.getPanel("view3d")?.group.api.setSize({ width: Math.round(api.width * VIEW3D_WIDTH) });
   api.getPanel("raw")?.group.api.setSize({ height: Math.round(api.height * TABS_HEIGHT) });
+  const kpis = Math.max(RIGHT_MIN_HEIGHT, Math.min(KPIS_HEIGHT, api.height - 2 * RIGHT_MIN_HEIGHT));
+  const share = Math.round((api.height - kpis) / 2);
+  api.getPanel("topview")?.group.api.setSize({ height: share });
+  api.getPanel("profile")?.group.api.setSize({ height: share });
+  api.getPanel("kpis")?.group.api.setSize({ height: kpis });
 }
 
 /** Opens `id`, or brings it to the front when it is open already. */

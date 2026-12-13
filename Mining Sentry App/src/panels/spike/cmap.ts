@@ -1,9 +1,11 @@
 // The spike monitor's colour map: from the panel colour through yellow and orange to dark red,
-// as the viewer's SPIKE_CMAP.
+// as the viewer's SPIKE_CMAP. The viewer's panel is light; here the map starts from the panel
+// colour of the theme in force, so an empty zone reads as the panel it sits on.
 
-/** The colour stops, in order: position 0..1 and colour. */
+import { themeColour } from "../../lib/theme";
+
+/** The colour stops after the first, in order: position 0..1 and colour. */
 export const SPIKE_CMAP: readonly (readonly [number, string])[] = [
-  [0.0, "#F5F8FB"],
   [0.15, "#FFE9A8"],
   [0.45, "#F7A23B"],
   [0.75, "#E4572E"],
@@ -15,13 +17,17 @@ function channels(hex: string): number[] {
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
 
-/** The colour at `t` (clamped to 0..1, NaN as 0) as "#RRGGBB", linear in RGB between stops. */
-export function spikeColor(t: number): string {
+/**
+ * The colour at `t` (clamped to 0..1, NaN as 0) as "#RRGGBB", linear in RGB between stops; 0
+ * is `panel` ("#rrggbb"), by default the theme's panel colour read when called.
+ */
+export function spikeColor(t: number, panel: string = themeColour("panel")): string {
+  const stops: (readonly [number, string])[] = [[0, panel], ...SPIKE_CMAP];
   const x = Number.isNaN(t) ? 0 : Math.min(1, Math.max(0, t));
   let i = 1;
-  while (i < SPIKE_CMAP.length - 1 && SPIKE_CMAP[i][0] < x) i++;
-  const [t0, c0] = SPIKE_CMAP[i - 1];
-  const [t1, c1] = SPIKE_CMAP[i];
+  while (i < stops.length - 1 && stops[i][0] < x) i++;
+  const [t0, c0] = stops[i - 1];
+  const [t1, c1] = stops[i];
   const a = channels(c0);
   const b = channels(c1);
   const k = (x - t0) / (t1 - t0);

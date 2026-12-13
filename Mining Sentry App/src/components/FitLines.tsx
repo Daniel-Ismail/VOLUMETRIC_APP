@@ -24,7 +24,9 @@ export function FitLines({ lines, cols, className = "" }: FitLinesProps) {
   const { w, h } = useSize(box);
   const across = cols ?? Math.max(1, ...lines.map((l) => l.length));
   const fit = Math.min(w / (across * GLYPH_W), h / (Math.max(lines.length, 1) * LINE_H));
-  const size = w > 0 && h > 0 ? Math.min(Math.max(fit, FONT_MIN), FONT_MAX) : FONT_UNSIZED;
+  // Whole pixels, rounded down: an engine that renders text at whole pixel sizes (WebKitGTK)
+  // would otherwise round 11.7 px up and cut the lines.
+  const size = w > 0 && h > 0 ? Math.floor(Math.min(Math.max(fit, FONT_MIN), FONT_MAX)) : FONT_UNSIZED;
   return (
     <div ref={box} className={`min-h-0 flex-1 overflow-hidden ${className}`}>
       <pre className="num m-0" style={{ fontSize: `${size}px`, lineHeight: LINE_H }}>

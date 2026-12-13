@@ -49,7 +49,8 @@ function options(snap: Snapshot, unit: Unit, w: number, h: number): uPlot.Option
       x: { time: false, range: () => [(x0 - pad) / f, (x1 + pad) / f] },
       y: { range: () => [0, (1.02 * snap.h_mm) / f] },
     },
-    axes: [{ ...axis, label: `X across (${unit})`, labelSize: 20 }, { ...axis, size: 48 }],
+    // The x axis keeps only the room its ticks and title need, so a short panel keeps a plot.
+    axes: [{ ...axis, label: `X across (${unit})`, size: 32, labelSize: 20 }, { ...axis, size: 48 }],
     series: [
       {},
       { stroke: SIGNAL_COLOURS.accent, width: 1.6, fill: FILL, points: { show: false }, spanGaps: false },

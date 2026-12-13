@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import type { SpikeHeatmap } from "../../backend/types";
+import { themeColour } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
 import { sensorColor } from "../sensors";
@@ -20,8 +21,8 @@ export function Heatmap({ map, vmax }: { map: SpikeHeatmap; vmax: number }) {
   const colour = sensorColor(map.sensor - 1);
   const name = `S${map.sensor}`;
 
-  // One canvas pixel per zone; the browser scales it up without smoothing. A theme switch
-  // repaints it with the other canvases.
+  // One canvas pixel per zone; the browser scales it up without smoothing. Empty zones take
+  // the panel colour, so a theme switch repaints it with the other canvases.
   useEffect(() => {
     const el = canvas.current;
     const { res, hits } = map;
@@ -32,9 +33,10 @@ export function Heatmap({ map, vmax }: { map: SpikeHeatmap; vmax: number }) {
     }
     const ctx = el.getContext("2d");
     if (!ctx) return;
+    const panel = themeColour("panel");
     for (let r = 0; r < res; r++) {
       for (let c = 0; c < res; c++) {
-        ctx.fillStyle = spikeColor((hits[r * res + c] ?? 0) / vmax);
+        ctx.fillStyle = spikeColor((hits[r * res + c] ?? 0) / vmax, panel);
         ctx.fillRect(c, res - 1 - r, 1, 1);
       }
     }
