@@ -32,7 +32,7 @@ scroll to Artifacts and download one of the two:
 | Artifact | What it holds |
 | --- | --- |
 | `MiningSentry-exe` | `MiningSentry.exe` alone; uses the WebView2 runtime installed in Windows. |
-| `MiningSentry-folder` | The folder `MiningSentry`: the exe, the engine in `WebView2\`, an empty `data\` folder and a `README.txt`. |
+| `MiningSentry-folder` | The folder `MiningSentry`: the exe, the engine in `WebView2\`, a `data\` folder holding only a short note, and a `README.txt`. |
 
 Artifacts are kept for 14 days. GitHub delivers each one as a zip: unzip it, then
 double-click `MiningSentry.exe`. Keep the files of the folder build together; the folder can
