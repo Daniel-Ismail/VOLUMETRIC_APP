@@ -30,6 +30,17 @@ test("the default layout gives KEY FIGURES the height of its figures, cards incl
   expect(sizes.profile?.height).toBe(218);
 });
 
+test("the bottom tabs take 42 % of the dock, the 3D view keeps the larger share", () => {
+  // The dock of a 1440 × 900 window is 780 px high, that of 1280 × 720 is 599 px.
+  const big = fakeDock(780);
+  buildDefault(big.api);
+  expect(big.sizes.raw?.height).toBe(328);
+  expect(780 - big.sizes.raw!.height!).toBeGreaterThan(big.sizes.raw!.height!);
+  const small = fakeDock(599, 1280);
+  buildDefault(small.api);
+  expect(small.sizes.raw?.height).toBe(252);
+});
+
 test("in a short window KEY FIGURES leaves the top view and the profile their share", () => {
   const { api, sizes } = fakeDock(600);
   buildDefault(api);

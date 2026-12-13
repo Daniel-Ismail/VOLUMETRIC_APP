@@ -19,3 +19,13 @@ export const TONE_FILL: Readonly<Record<Tone, string>> = {
   bad: "bg-bad text-white",
   accent: "bg-accent text-white",
 };
+
+/** The border of a card that shows a warning of the tone; other tones keep the line colour. */
+export const TONE_BORDER: Readonly<Record<Tone, string>> = {
+  ink: "border-line",
+  muted: "border-line",
+  ok: "border-line",
+  warn: "border-warn/60",
+  bad: "border-bad/60",
+  accent: "border-line",
+};

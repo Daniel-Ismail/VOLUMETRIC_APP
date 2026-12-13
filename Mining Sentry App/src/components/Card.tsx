@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from "react";
 import type { Tone } from "../backend/types";
-import { TONE_TEXT } from "./tone";
+import { TONE_BORDER, TONE_TEXT } from "./tone";
 
 export interface CardProps {
   title: string;
@@ -19,7 +19,7 @@ export function Card({ title, aside, warning, children, className = "" }: CardPr
     <section
       aria-labelledby={titleId}
       className={`flex flex-col gap-2 rounded-md border p-3 ${
-        warning ? "border-bad/60" : "border-line"
+        warning ? TONE_BORDER[warning.tone] : "border-line"
       } bg-raised ${className}`}
     >
       <header className="flex items-baseline justify-between gap-2">

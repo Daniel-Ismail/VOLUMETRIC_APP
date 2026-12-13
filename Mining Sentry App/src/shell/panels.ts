@@ -15,7 +15,7 @@ export const DEFAULT_PANELS: readonly PanelId[] = [
 
 /** Share of the width the 3D view takes and of the height the bottom tabs take. */
 const VIEW3D_WIDTH = 0.6;
-const TABS_HEIGHT = 0.32;
+const TABS_HEIGHT = 0.42;
 /**
  * Height of the KEY FIGURES group with its tab (px): the figures, the volume row and the
  * sensor cards, whose warnings must be in sight. The top view and the profile above it keep
