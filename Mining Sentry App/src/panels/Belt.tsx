@@ -1,6 +1,7 @@
 // BELT: the belt speed and where it comes from, the material density, the total, and the
 // sideways tracking of the load, with the engine's five belt figures.
 
+import { useRef } from "react";
 import { backend } from "../backend";
 import type { Settings, Tone } from "../backend/types";
 import { Button } from "../components/Button";
@@ -9,6 +10,7 @@ import { NumberField } from "../components/NumberField";
 import { Tile } from "../components/Tile";
 import { fmtPlain } from "../lib/format";
 import { fmtIn, fromDisplayLength, fromDisplaySpeed, speedText, UNITS } from "../lib/units";
+import { useSize } from "../lib/useSize";
 import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
@@ -25,6 +27,8 @@ const TRACK_MIN_MM = 1;
 const TRACK_MAX_MM = 5000;
 /** How long a message about this panel's controls stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;
+/** From this panel width (px) SPEED AND FLOW and TRACKING stand side by side. */
+const TWO_COLUMNS_PX = 1000;
 const ERROR_MS = 6000;
 
 type SpeedMode = Settings["speed_mode"];
@@ -69,9 +73,11 @@ function SpeedReading({ label, text, mode }: { label: string; text: string; mode
 export function Belt() {
   const settings = useApp((s) => s.settings);
   const snap = useApp((s) => s.snapshot);
+  const root = useRef<HTMLDivElement>(null);
+  const { w } = useSize(root);
   if (!settings) {
     return (
-      <div className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
+      <div ref={root} className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
         WAITING FOR DATA
       </div>
     );
@@ -83,6 +89,7 @@ export function Belt() {
   const mode = settings.speed_mode;
   const speedLabel = `BELT SPEED  (${u}/${tb})`;
   const active = snap?.warnings.active ?? [];
+  const wide = w >= TWO_COLUMNS_PX;
 
   function commitSpeed(v: number | null) {
     const mms = v === null ? 0 : fromDisplaySpeed(v, u, tb);
@@ -107,71 +114,76 @@ export function Belt() {
   }
 
   return (
-    <div className="flex min-h-full flex-col gap-2 p-2">
+    <div ref={root} className="flex min-h-full flex-col gap-2 p-2">
       <p className="whitespace-pre-wrap text-xs text-muted">{SUBTITLE}</p>
 
-      <Card title="SPEED AND FLOW" warning={warningOf(active, ["no-speed", "differs"])}>
-        <div className="flex flex-wrap items-end gap-2">
-          {mode === "manual" ? (
+      <div
+        data-columns={wide ? "2" : "1"}
+        className={`grid items-start gap-2 ${wide ? "grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" : "grid-cols-1"}`}
+      >
+        <Card title="SPEED AND FLOW" warning={warningOf(active, ["no-speed", "differs"])}>
+          <div className="flex flex-wrap items-end gap-2">
+            {mode === "manual" ? (
+              <NumberField
+                label={speedLabel}
+                value={settings.speed > 0 ? settings.speed : null}
+                format={(mms) => speedText(mms, u, tb)}
+                allowEmpty
+                onCommit={commitSpeed}
+                className="w-28"
+              />
+            ) : (
+              <SpeedReading label={speedLabel} text={speedText(snap?.speed.used_mms ?? 0, u, tb)} mode={mode} />
+            )}
+            <Button onClick={() => sendSettings({ speed_mode: NEXT_MODE[mode] })}>{MODE_NAMES[mode]}</Button>
+            <Button onClick={() => sendSettings({ time_base: tb === "min" ? "h" : "min" })}>
+              {tb === "min" ? "PER MIN" : "PER HOUR"}
+            </Button>
             <NumberField
-              label={speedLabel}
-              value={settings.speed > 0 ? settings.speed : null}
-              format={(mms) => speedText(mms, u, tb)}
+              label={`DENSITY  (${spec.dens[0]})`}
+              value={settings.density}
+              format={(kgm3) => fmtPlain(kgm3 / spec.dens[1])}
               allowEmpty
-              onCommit={commitSpeed}
+              onCommit={commitDensity}
               className="w-28"
             />
-          ) : (
-            <SpeedReading label={speedLabel} text={speedText(snap?.speed.used_mms ?? 0, u, tb)} mode={mode} />
+            <Button onClick={() => command("reset_total")}>RESET TOTAL</Button>
+          </div>
+          {snap && (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2">
+              <Tile {...snap.belt.flow} />
+              <Tile {...snap.belt.total} />
+              <Tile {...snap.belt.direction} />
+              <Tile {...snap.belt.speed} />
+            </div>
           )}
-          <Button onClick={() => sendSettings({ speed_mode: NEXT_MODE[mode] })}>{MODE_NAMES[mode]}</Button>
-          <Button onClick={() => sendSettings({ time_base: tb === "min" ? "h" : "min" })}>
-            {tb === "min" ? "PER MIN" : "PER HOUR"}
-          </Button>
-          <NumberField
-            label={`DENSITY  (${spec.dens[0]})`}
-            value={settings.density}
-            format={(kgm3) => fmtPlain(kgm3 / spec.dens[1])}
-            allowEmpty
-            onCommit={commitDensity}
-            className="w-28"
-          />
-          <Button onClick={() => command("reset_total")}>RESET TOTAL</Button>
-        </div>
-        {snap && (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2">
-            <Tile {...snap.belt.flow} />
-            <Tile {...snap.belt.total} />
-            <Tile {...snap.belt.direction} />
-            <Tile {...snap.belt.speed} />
-          </div>
-        )}
-      </Card>
+        </Card>
 
-      <Card title="TRACKING" warning={warningOf(active, ["wander", "wobble"])}>
-        <div className="flex flex-wrap items-end gap-2">
-          <NumberField
-            label={`MAX WANDER  (${u})`}
-            value={settings.track_max}
-            format={(mm) => fmtIn(mm, u)}
-            onCommit={(v) => commitTrack("track_max", v)}
-            className="w-28"
-          />
-          <NumberField
-            label={`WOBBLE  (${u})`}
-            value={settings.track_wobble}
-            format={(mm) => fmtIn(mm, u)}
-            onCommit={(v) => commitTrack("track_wobble", v)}
-            className="w-28"
-          />
-          <Button onClick={() => command("set_centre")}>SET CENTRE</Button>
-        </div>
-        {snap && (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2">
-            <Tile {...snap.belt.centre} />
+        <Card title="TRACKING" warning={warningOf(active, ["wander", "wobble"])}>
+          <div className="flex flex-wrap items-end gap-2">
+            <NumberField
+              label={`MAX WANDER  (${u})`}
+              value={settings.track_max}
+              format={(mm) => fmtIn(mm, u)}
+              onCommit={(v) => commitTrack("track_max", v)}
+              className="w-28"
+            />
+            <NumberField
+              label={`WOBBLE  (${u})`}
+              value={settings.track_wobble}
+              format={(mm) => fmtIn(mm, u)}
+              onCommit={(v) => commitTrack("track_wobble", v)}
+              className="w-28"
+            />
+            <Button onClick={() => command("set_centre")}>SET CENTRE</Button>
           </div>
-        )}
-      </Card>
+          {snap && (
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2">
+              <Tile {...snap.belt.centre} />
+            </div>
+          )}
+        </Card>
+      </div>
 
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" onClick={() => openPanel("dashboard")}>DASHBOARD</Button>

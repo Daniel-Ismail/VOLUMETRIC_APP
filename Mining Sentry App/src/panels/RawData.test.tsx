@@ -105,3 +105,13 @@ test("SAMPLES and VIEW are sent as settings", async () => {
   expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { raw_view: "avg" } });
   expect(useApp.getState().toasts).toEqual([]);
 });
+
+test("the console and the matrices keep the room their lines need at the smallest size", () => {
+  render(<RawData />);
+  const grid = screen.getByRole("region", { name: "serial console" }).parentElement!;
+  // Console: 50 columns at 7 px (210) plus padding and border; a matrix: 31 columns (131) the
+  // same; rows: the band, 8 lines at 7 px (73), padding and border. A narrower or lower panel
+  // scrolls instead of cutting them.
+  expect(grid.style.gridTemplateColumns).toBe("minmax(228px, 1.2fr) repeat(3, minmax(149px, 1fr))");
+  expect(grid.style.gridTemplateRows).toBe("minmax(115px, 1fr)");
+});

@@ -4,8 +4,9 @@
 //
 // The page is served beforehand (`npm run build`, then `npm run preview -- --port 4173`); this
 // script starts nothing. For the dark theme and then the light one it saves the default layout,
-// every panel of the window brought to the front once, and the default layout at the smallest
-// window size. It fails when a request leaves the page's origin or the console reports an error.
+// every panel of the window brought to the front once, the no-speed warning as it begins, and
+// the default layout at the smallest window size. It fails when a request leaves the page's
+// origin or the console reports an error.
 
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -45,6 +46,8 @@ const VIEWPORT = { width: 1440, height: 900 };
 const SMALLEST = { width: 1280, height: 720 };
 /** Long enough for the panels that poll once a second to show their data. */
 const SETTLE_MS = 2000;
+/** Long enough for the next snapshot, short enough that the warning's toast is still up. */
+const WARNING_MS = 700;
 
 const [, , url, outArg] = process.argv;
 if (!url || !outArg) {
@@ -114,6 +117,18 @@ try {
       await shot(`${theme}-${id}`);
       if (button) await tab(title).locator(".dv-default-tab-action").click();
     }
+    // A warning as it begins: no belt speed. The speed is typed as 0 in the BELT panel (MANUAL
+    // at start), which sends settings_set({ speed: 0 }); the warning shows on the SPEED AND FLOW
+    // card, in the status line and as a toast, taken while the toast is up.
+    await tab("BELT").click();
+    const speed = page.getByLabel(/^BELT SPEED/);
+    await speed.fill("0");
+    await speed.press("Enter");
+    await page.getByRole("status").filter({ hasText: "BELT SPEED NOT SET" }).first().waitFor();
+    await page.waitForTimeout(WARNING_MS);
+    await page.screenshot({ path: join(out, `${theme}-no-speed.png`) });
+    console.log(`${theme}-no-speed.png`);
+
     await freshStart(SMALLEST, theme);
     await shot(`${theme}-1280x720`);
   }

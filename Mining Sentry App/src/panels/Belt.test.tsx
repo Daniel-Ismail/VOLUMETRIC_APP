@@ -106,3 +106,35 @@ test("the stored value written differently is shown as stored, with no call", as
   expect(speed.value).toBe("120");
   expect(invoke).not.toHaveBeenCalled();
 });
+
+/** Every observed box reports `width` × 400. */
+function panelWidth(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private cb: ResizeObserverCallback) {}
+      observe() {
+        this.cb([{ contentRect: { width, height: 400 } } as ResizeObserverEntry], this as never);
+      }
+      disconnect() {}
+    },
+  );
+}
+
+test.each([
+  [1200, "2"],
+  [900, "1"],
+])("at %i px SPEED AND FLOW and TRACKING stand in %s column(s), the actions below", async (width, columns) => {
+  panelWidth(width);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  useApp.getState().setSettings(await mockSettings());
+  render(<Belt />);
+  const speed = screen.getByRole("region", { name: "SPEED AND FLOW" });
+  const tracking = screen.getByRole("region", { name: "TRACKING" });
+  const both = speed.parentElement!;
+  expect(tracking.parentElement).toBe(both);
+  expect(both).toHaveAttribute("data-columns", columns);
+  expect(both.contains(screen.getByRole("button", { name: "DASHBOARD" }))).toBe(false);
+});

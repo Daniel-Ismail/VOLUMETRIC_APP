@@ -3,7 +3,7 @@
 
 import { useId } from "react";
 import type { Settings } from "../backend/types";
-import { FitLines } from "../components/FitLines";
+import { FitLines, fitMinimum } from "../components/FitLines";
 import { NumberField } from "../components/NumberField";
 import { ulen, type Unit } from "../lib/units";
 import { useApp } from "../state/store";
@@ -22,6 +22,11 @@ const SAMPLES_FLASH = `samples: a whole number 1 .. ${AVG_MAX}`;
 const FLASH_MS = 5000;
 /** The console fits this many characters across, as the viewer's. */
 const CONSOLE_COLS = 50;
+/** Around the lines of a card: padding 8 + border 1 on each side (px). */
+const CARD_CHROME = 18;
+/** A matrix card's band (px) and the average line under its matrix with its gap (px). */
+const BAND_PX = 24;
+const AVG_LINE_PX = 20;
 
 function subtitle(view: RawView, unit: string): string {
   return view === "avg"
@@ -105,6 +110,14 @@ export function RawData() {
   const values = avg ? snap.arrays.avg : snap.arrays.raw;
   const consoleLines = snap.raw_lines.length ? snap.raw_lines : [WAITING];
 
+  // The console and the matrices never get less room than their lines need at the smallest
+  // size: a narrow or low panel scrolls instead of cutting them.
+  const sample = matrixLines((values as Float32Array | undefined) ?? new Float32Array(rr), snap.res, unit, view);
+  const cols = Math.max(...sample.map((l) => l.length));
+  const lines = fitMinimum(cols, snap.res);
+  const consoleW = fitMinimum(CONSOLE_COLS, 1).w + CARD_CHROME;
+  const matrix = { w: lines.w + CARD_CHROME, h: BAND_PX + lines.h + CARD_CHROME + (avg ? AVG_LINE_PX : 0) };
+
   function commitSamples(v: number | null) {
     const n = v === null ? Number.NaN : Math.trunc(v);
     if (!(n >= 1 && n <= AVG_MAX)) return false;
@@ -141,7 +154,10 @@ export function RawData() {
 
       <div
         className="grid min-h-0 flex-1 gap-2"
-        style={{ gridTemplateColumns: `minmax(0, 1.2fr) repeat(${snap.n}, minmax(0, 1fr))` }}
+        style={{
+          gridTemplateColumns: `minmax(${consoleW}px, 1.2fr) repeat(${snap.n}, minmax(${matrix.w}px, 1fr))`,
+          gridTemplateRows: `minmax(${matrix.h}px, 1fr)`,
+        }}
       >
         <section aria-label="serial console" className="flex min-h-0 min-w-0 flex-col rounded-md border border-line bg-console p-2 text-console-ink">
           <FitLines lines={consoleLines} cols={CONSOLE_COLS} className="flex items-end" />

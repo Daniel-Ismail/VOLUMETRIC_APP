@@ -14,8 +14,9 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 /**
  * The keys one value has and the other lacks, as dotted paths ("kpis.texts.peak",
- * "sensors[0].health"). Objects are compared key by key, arrays by their first elements; a
- * value that is null or not an object on either side has no keys to compare.
+ * "sensors[0].health"). Objects are compared key by key, arrays by their first elements; an
+ * array that is empty on one side only is named by its first element ("warnings.active[0]").
+ * A value that is null or not an object on either side has no keys to compare.
  */
 function keyDiff(a: unknown, b: unknown, path = ""): { missing: string[]; extra: string[] } {
   const missing: string[] = [];
@@ -25,7 +26,8 @@ function keyDiff(a: unknown, b: unknown, path = ""): { missing: string[]; extra:
       const d = keyDiff(a[0], b[0], `${path}[0]`);
       missing.push(...d.missing);
       extra.push(...d.extra);
-    }
+    } else if (a.length) missing.push(`${path}[0]`);
+    else if (b.length) extra.push(`${path}[0]`);
   } else if (isRecord(a) && isRecord(b)) {
     for (const key of Object.keys(a)) {
       const at = path ? `${path}.${key}` : key;
@@ -43,9 +45,14 @@ function keyDiff(a: unknown, b: unknown, path = ""): { missing: string[]; extra:
 
 test("the mock's snapshot head has exactly the keys of the engine's", () => {
   const rust = decodeSnapshot(fixture);
-  const mock = decodeSnapshot(publish(newMockState(), 1, 0, 0));
+  // No belt speed: the mock raises the no-speed warning, so the shape of a warning is compared
+  // with the fixture's (a BELT WANDER).
+  const st = newMockState();
+  st.settings.speed = 0;
+  const mock = decodeSnapshot(publish(st, 1, 0, 0));
   expect(rust).not.toBeNull();
   expect(mock).not.toBeNull();
+  expect(mock!.warnings.active.map((w) => w.key)).toContain("no-speed");
   const { missing, extra } = keyDiff(rust, mock);
   expect({ "missing in the mock": missing, "only in the mock": extra }).toEqual({
     "missing in the mock": [],
@@ -60,4 +67,7 @@ test("the comparison names a key missing at any depth, in both directions", () =
     missing: ["kpis.texts.peak", "sensors[0].rate_hz"],
     extra: ["sensors[0].age", "b"],
   });
+  expect(keyDiff({ active: [{ key: "x" }] }, { active: [] })).toEqual({ missing: ["active[0]"], extra: [] });
+  expect(keyDiff({ active: [] }, { active: [{ key: "x" }] })).toEqual({ missing: [], extra: ["active[0]"] });
+  expect(keyDiff({ active: [] }, { active: [] })).toEqual({ missing: [], extra: [] });
 });

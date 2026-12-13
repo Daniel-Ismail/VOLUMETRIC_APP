@@ -81,7 +81,8 @@ test("a new warning raises a toast", async () => {
   await screen.findByText("●  LIVE", exact);
   const wander: Warning = { key: "wander", text: "BELT WANDER 62 mm right", tone: "bad" };
   vi.spyOn(backend(), "snapshot").mockResolvedValue(frame(1_000_000, [wander]));
-  expect(await screen.findByText("BELT WANDER 62 mm right")).toBeInTheDocument();
+  // The toast (a button that dismisses it); the status line shows the same text.
+  expect(await screen.findByRole("button", { name: "BELT WANDER 62 mm right" })).toBeInTheDocument();
   expect(useApp.getState().toasts.map((t) => [t.text, t.tone])).toContainEqual([
     "BELT WANDER 62 mm right",
     "bad",

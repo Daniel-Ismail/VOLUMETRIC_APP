@@ -11,6 +11,14 @@ const FONT_MIN = 7;
 const FONT_MAX = 13;
 const FONT_UNSIZED = 11;
 
+/**
+ * The box `cols` characters by `rows` lines need at the smallest size (px, whole pixels): a
+ * box kept at least this large never cuts its lines.
+ */
+export function fitMinimum(cols: number, rows: number): { w: number; h: number } {
+  return { w: Math.ceil(cols * GLYPH_W * FONT_MIN), h: Math.ceil(rows * LINE_H * FONT_MIN) };
+}
+
 export interface FitLinesProps {
   lines: string[];
   /** Characters that must fit across; the longest line when not given. */
