@@ -38,6 +38,18 @@ function stamp(): string {
   return new Date(localMs()).toISOString().substring(0, 19).replace(/[-:]/g, "").replace("T", "_");
 }
 
+/** The file name part of each export period, as the engine's. */
+const EXPORT_FILE_PARTS: Record<string, string> = {
+  reset: "since_reset",
+  hour: "last_hour",
+  today: "today",
+  "24h": "last_24h",
+  all: "all",
+};
+
+/** The sheets an export writes, one CSV file each, in the engine's order. */
+const EXPORT_SHEETS = ["Summary", "Minutes", "Hours", "Days", "Settings"];
+
 /** How many lines the tare terminal keeps, as the engine's. */
 const TARE_LOG_LINES = 10;
 
@@ -199,10 +211,10 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
     dashboard_data: ({ range }) => dashboardData(st, String(range)),
     export_data: ({ period }) => exportData(st, String(period)),
     export_csv: ({ period }) => {
-      const p = typeof period === "string" ? period : "reset";
-      return ["volume", "minutes", "seconds", "tracking", "summary"].map(
-        (sheet) => `C:\\MiningSentry\\exports\\tof_${sheet}_${p}.csv`,
-      );
+      const part = EXPORT_FILE_PARTS[String(period)];
+      if (part === undefined) throw `no such period: ${String(period)}`;
+      const base = `mining_sentry_${part}_${stamp()}`;
+      return EXPORT_SHEETS.map((sheet) => `C:\\MiningSentry\\exports\\${base}_${sheet}.csv`);
     },
     export_spike_csv: () => {
       const name = `spike_stats_${stamp()}.csv`;

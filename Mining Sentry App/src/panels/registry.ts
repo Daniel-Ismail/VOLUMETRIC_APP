@@ -6,9 +6,9 @@ import type { PanelId } from "./ids";
 import { Belt } from "./Belt";
 import { Connection } from "./Connection";
 import { Dashboard } from "./Dashboard";
+import { Export } from "./Export";
 import { Filter } from "./Filter";
 import { KeyFigures } from "./KeyFigures";
-import { Placeholder } from "./Placeholder";
 import { Profile } from "./Profile";
 import { RawData } from "./RawData";
 import { Settings } from "./Settings";
@@ -30,5 +30,5 @@ export const PANEL_COMPONENTS: Record<PanelId, FunctionComponent<IDockviewPanelP
   settings: Settings,
   dashboard: Dashboard,
   spike: SpikeMonitor,
-  export: Placeholder,
+  export: Export,
 };

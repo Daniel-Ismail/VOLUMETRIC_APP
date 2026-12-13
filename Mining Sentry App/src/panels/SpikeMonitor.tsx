@@ -9,6 +9,7 @@ import type { SpikeBins, SpikeData, SpikeTile, Tone } from "../backend/types";
 import { Button } from "../components/Button";
 import { Section } from "../components/Section";
 import { Tile } from "../components/Tile";
+import { baseName } from "../lib/files";
 import { SIGNAL_COLOURS } from "../lib/theme";
 import { useApp } from "../state/store";
 import { Heatmap } from "./spike/Heatmap";
@@ -38,11 +39,6 @@ type Command = "spike_reset" | "export_spike_csv";
 
 function toast(text: string, tone: Tone, ms: number) {
   useApp.getState().pushToast(text, tone, ms);
-}
-
-/** The name of a written file without its folders. */
-function baseName(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
 }
 
 /** The x axis of a histogram: from the first bin's start to the last bin's end. */

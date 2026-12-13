@@ -21,7 +21,7 @@ const TABS_HEIGHT = 0.32;
 const FLOATING: Partial<Record<PanelId, { width: number; height: number }>> = {
   dashboard: { width: 1280, height: 592 },
   spike: { width: 1200, height: 570 },
-  export: { width: 720, height: 380 },
+  export: { width: 720, height: 416 },
   settings: { width: 560, height: 520 },
   connection: { width: 560, height: 480 },
   filter: { width: 560, height: 440 },
