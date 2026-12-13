@@ -228,7 +228,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
     },
     recording_start: () => {
       st.recording = true;
-      return "C:\\MiningSentry\\exports\\recordings\\tof_rec.csv";
+      return "C:\\MiningSentry\\data\\recordings\\tof_rec.csv";
     },
     recording_stop: () => {
       if (!st.recording) throw "no recording is running";
@@ -240,7 +240,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       const paths: Record<string, string> = {
         data: "C:\\MiningSentry\\data",
         exports: "C:\\MiningSentry\\exports",
-        recordings: "C:\\MiningSentry\\exports\\recordings",
+        recordings: "C:\\MiningSentry\\data\\recordings",
         log: "C:\\MiningSentry\\data\\mining_sentry.log",
       };
       if (!(String(kind) in paths)) throw `unknown folder '${String(kind)}'`;
@@ -256,6 +256,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       webview2_version: null,
       engine_bundled: false,
       build: "0.1.0 mock",
+      store_ok: true,
     }),
     log_line: ({ level }) => {
       if (level !== "info" && level !== "warn" && level !== "error") {

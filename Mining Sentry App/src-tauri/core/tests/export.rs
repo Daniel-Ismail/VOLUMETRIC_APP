@@ -8,7 +8,7 @@ use mining_sentry_core::export::{
 use mining_sentry_core::filter::{FillMode, FilterSettings, SpikeStats};
 use mining_sentry_core::flow::{Integrator, MinuteRow};
 use mining_sentry_core::history::VolumeLog;
-use mining_sentry_core::settings::Settings;
+use mining_sentry_core::settings::{Settings, SpeedMode};
 use mining_sentry_core::units::{TimeBase, Unit};
 
 fn on(day: u32, h: u32, m: u32, s: u32) -> NaiveDateTime {
@@ -597,6 +597,25 @@ fn settings_sheet_has_the_viewer_rows() {
         item(rows, "Belt speed (in use)"),
         ["Belt speed (in use)", "", "m/h"]
     );
+
+    // No live state: both sheets take the MANUAL speed (the viewer writes `speed_used()` in
+    // both), and nothing in another mode.
+    settings.speed_mms = 500.0;
+    let out = sheets_m(&f, &settings, None, now);
+    for sheet in [&out[0].1, &out[4].1] {
+        assert_eq!(
+            item(sheet, "Belt speed (in use)"),
+            ["Belt speed (in use)", "1800", "m/h"]
+        );
+    }
+    settings.speed_mode = SpeedMode::Board;
+    let out = sheets_m(&f, &settings, None, now);
+    for sheet in [&out[0].1, &out[4].1] {
+        assert_eq!(
+            item(sheet, "Belt speed (in use)"),
+            ["Belt speed (in use)", "", "m/h"]
+        );
+    }
 }
 
 #[test]

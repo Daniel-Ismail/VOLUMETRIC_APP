@@ -177,7 +177,7 @@ fn write_fixture() {
         speed_mms: 260.0,
         ..Settings::default()
     };
-    let mut engine = Engine::new(settings, &args, paths, StoreHandle::disabled(), log);
+    let mut engine = Engine::new(settings, &args, paths, StoreHandle::disabled(), log, None);
 
     let (tx, rx) = crossbeam_channel::unbounded();
     tx.send(ReaderMsg::Link(LinkState {

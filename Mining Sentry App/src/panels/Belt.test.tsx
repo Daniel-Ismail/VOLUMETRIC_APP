@@ -138,3 +138,23 @@ test.each([
   expect(both).toHaveAttribute("data-columns", columns);
   expect(both.contains(screen.getByRole("button", { name: "DASHBOARD" }))).toBe(false);
 });
+
+test("the buttons take no second click until the app has answered", async () => {
+  useApp.getState().setSettings(await mockSettings({ speed_mode: "manual", time_base: "h" }));
+  const invoke = vi.spyOn(backend(), "invoke").mockReturnValue(new Promise(() => {}));
+  render(<Belt />);
+
+  for (const name of ["MANUAL", "PER HOUR", "RESET TOTAL", "SET CENTRE"]) {
+    const button = screen.getByRole("button", { name });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+  }
+
+  expect(invoke.mock.calls).toEqual([
+    ["settings_set", { patch: { speed_mode: "board" } }],
+    ["settings_set", { patch: { time_base: "min" } }],
+    ["reset_total"],
+    ["set_centre"],
+  ]);
+});

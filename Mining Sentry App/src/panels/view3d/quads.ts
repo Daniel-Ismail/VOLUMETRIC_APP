@@ -57,6 +57,17 @@ export function coveredRuns(surface: Float32Array, nx: number): [number, number]
   return runs;
 }
 
+/** `x` rounded to a whole number, a tie to the even one, as Python's `round()`. */
+function roundHalfEven(x: number): number {
+  const r = Math.round(x);
+  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+}
+
+/** The mesh rows through the zone centres (viewer `wire_rows`, `int(round(...))`). */
+export function wireRows(res: number, mesh: number): number[] {
+  return Array.from({ length: res }, (_, k) => roundHalfEven((k + 0.5) * mesh));
+}
+
 type WireShape = Pick<Snapshot, "nx" | "ny" | "n" | "res" | "half_mm" | "spacing_mm"> & {
   xs: Float32Array;
   /** The fused heights, row-major; a NaN column is not covered. */
@@ -72,7 +83,7 @@ export function wirePairs(g: WireShape, runs: readonly [number, number][]): [num
   const { nx, ny, n, res, half_mm: half, spacing_mm: spacing, xs, surface } = g;
   const mesh = (ny - 1) / res;
   const zone = (2 * half) / res;
-  const rows = Array.from({ length: res }, (_, k) => Math.round((k + 0.5) * mesh));
+  const rows = wireRows(res, mesh);
   const cols: number[] = [];
   for (let s = 0; s < n; s++) {
     const sx = (s - (n - 1) / 2) * spacing;

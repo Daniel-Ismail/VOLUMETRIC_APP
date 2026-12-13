@@ -139,7 +139,7 @@ test("RECORD and STOP follow the snapshot and wait for their replies", async () 
     expect(calls("recording_start")).toBe(1);
     await act(async () => held.get("recording_start")!());
     expect(record).toBeEnabled();
-    expect(toasts()).toEqual([["C:\\MiningSentry\\exports\\recordings\\tof_rec.csv", "ok"]]);
+    expect(toasts()).toEqual([["C:\\MiningSentry\\data\\recordings\\tof_rec.csv", "ok"]]);
     await waitFor(() =>
       expect(screen.getByTestId("export-recording").textContent).toMatch(/^● {2}\S+ {2}· {2}[\d,]+ frames {2}· /),
     );

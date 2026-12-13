@@ -9,7 +9,7 @@ import { bindKeys } from "../lib/keys";
 import { followTheme } from "../lib/theme";
 import { followAppliedRange } from "../state/appliedRange";
 import { startPolling, useApp } from "../state/store";
-import { TOAST_MS, togglePause } from "./actions";
+import { ERROR_MS, STORE_FAILED, TOAST_MS, togglePause } from "./actions";
 import { Footer } from "./Footer";
 import { Layout } from "./Layout";
 import { togglePanel } from "./panels";
@@ -38,7 +38,11 @@ export default function App() {
       }),
     ];
     b.invoke<AppInfo>("app_info")
-      .then((info) => live && useApp.setState({ appInfo: info }))
+      .then((info) => {
+        if (!live) return;
+        useApp.setState({ appInfo: info });
+        if (!info.store_ok) app.pushToast(STORE_FAILED, "bad", ERROR_MS);
+      })
       .catch(() => {});
     b.invoke<Settings>("settings_get")
       .then((record) => live && app.setSettings(record))

@@ -1,5 +1,5 @@
-// A histogram of the spike monitor: counts per 20 mm bin as bars on a log axis from 0.8, with
-// a dashed limit line and its label.
+// A histogram of the spike monitor: counts per 20 mm bin as a step line on a log axis from 0.8
+// (the viewer's `drawstyle="steps-mid"`), with a dashed limit line and its label.
 
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
@@ -29,6 +29,54 @@ export interface HistogramProps {
   /** The side of the line the text sits on. */
   side: "left" | "right";
 }
+
+/** Line width of the steps, as the viewer's (`lw=1.4`). */
+const STEP_WIDTH = 1.4;
+
+/**
+ * The runs of a step line drawn as matplotlib's `drawstyle="steps-mid"` draws it: each bin's
+ * level spans from halfway to the previous centre to halfway to the next one (the first bin
+ * starts and the last one ends at its centre), neighbouring levels are joined by a vertical
+ * step, and an empty bin (null or not a number) breaks the line. Points are [x, y] in the
+ * data's units.
+ */
+export function midSteps(xs: ArrayLike<number>, ys: ArrayLike<number | null | undefined>): [number, number][][] {
+  const n = Math.min(xs.length, ys.length);
+  const runs: [number, number][][] = [];
+  let run: [number, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const y = ys[i];
+    if (y === null || y === undefined || !Number.isFinite(y)) {
+      if (run.length > 0) runs.push(run);
+      run = [];
+      continue;
+    }
+    const left = i === 0 ? xs[0] : (xs[i - 1] + xs[i]) / 2;
+    const right = i === n - 1 ? xs[i] : (xs[i] + xs[i + 1]) / 2;
+    run.push([left, y], [right, y]);
+  }
+  if (run.length > 0) runs.push(run);
+  return runs;
+}
+
+/**
+ * uPlot's path for the steps of {@link midSteps}: its own `stepped` builder puts a step only
+ * at a point's left or right, not halfway between two.
+ */
+export const stepsMid: uPlot.Series.PathBuilder = (u, seriesIdx) => {
+  const stroke = new Path2D();
+  const xs = u.data[0] as ArrayLike<number>;
+  const ys = u.data[seriesIdx] as ArrayLike<number | null | undefined>;
+  for (const run of midSteps(xs, ys)) {
+    run.forEach(([x, y], k) => {
+      const px = u.valToPos(x, "x", true);
+      const py = u.valToPos(y, "y", true);
+      if (k === 0) stroke.moveTo(px, py);
+      else stroke.lineTo(px, py);
+    });
+  }
+  return { stroke, fill: null, clip: null, flags: 0 };
+};
 
 /** The powers of ten from 1 up to `top`: the ticks of the log axis. */
 function decades(top: number): number[] {
@@ -75,11 +123,9 @@ export function Histogram({ label, bins, range, xLabel, line, colour, side }: Hi
         {},
         {
           stroke: SIGNAL_COLOURS.accent,
-          fill: `${SIGNAL_COLOURS.accent}59`,
-          width: 1,
+          width: STEP_WIDTH,
           points: { show: false },
-          paths: uPlot.paths.bars!({ size: [1, Infinity], align: 0 }),
-          fillTo: FLOOR,
+          paths: stepsMid,
         },
       ],
       hooks: {

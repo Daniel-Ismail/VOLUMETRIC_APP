@@ -426,6 +426,11 @@ impl StoreHandle {
         }
     }
 
+    /// True when a store thread takes the messages; false for [`StoreHandle::disabled`].
+    pub fn is_enabled(&self) -> bool {
+        self.tx.is_some()
+    }
+
     /// A handle that drops every message and writes nothing.
     pub fn disabled() -> StoreHandle {
         StoreHandle {

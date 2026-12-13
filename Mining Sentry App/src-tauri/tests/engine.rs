@@ -9,7 +9,7 @@ use chrono::{NaiveDateTime, TimeDelta, Timelike};
 use clap::Parser;
 use mining_sentry_core::flow::{MinuteRow, mode_change_text};
 use mining_sentry_core::parser::{Event, Frame};
-use mining_sentry_core::settings::{Settings, SpeedMode};
+use mining_sentry_core::settings::{Palette, Settings, SpeedMode};
 use mining_sentry_core::tare::TestMode;
 use mining_sentry_lib::args::Args;
 use mining_sentry_lib::engine::{Engine, EngineCmd, EngineHandle, SourceSpec};
@@ -59,6 +59,7 @@ fn start(dir: &Path, argv: &[&str]) -> EngineHandle {
         paths_in(dir),
         StoreHandle::disabled(),
         log,
+        None,
     )
 }
 
@@ -221,6 +222,7 @@ fn flood_never_stalls_the_engine() {
         paths_in(&dir.0),
         StoreHandle::disabled(),
         log,
+        None,
     );
     let (tx, rx) = crossbeam_channel::unbounded();
     let t = Clock::now();
@@ -302,6 +304,7 @@ fn bare_engine(dir: &Path) -> Engine {
         paths_in(dir),
         StoreHandle::disabled(),
         log,
+        None,
     )
 }
 
@@ -569,4 +572,52 @@ fn a_tare_test_sets_the_tare() {
     let text = engine.request(EngineCmd::TareUndo).unwrap();
     assert_eq!(text, "undone · previous tare back");
     engine.stop();
+}
+
+/// The tare terminal's lines of a snapshot head.
+fn tare_log(head: &Value) -> Vec<String> {
+    head["tare"]["log"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_settings_file_that_could_not_be_read_opens_the_tare_log() {
+    let dir = scratch("settings-message");
+    let args = Args::try_parse_from(["MiningSentry", "--demo"]).unwrap();
+    let log = Logger::open(&dir.0.join("test.log"));
+    let message = "! could not read settings.json: expected value at line 1 column 1";
+    let engine = EngineHandle::start(
+        Settings::default(),
+        &args,
+        paths_in(&dir.0),
+        StoreHandle::disabled(),
+        log,
+        Some(message.to_string()),
+    );
+    let (head, _) = wait_for(&engine, Duration::from_secs(3), |_| true);
+    assert_eq!(tare_log(&head), vec![message.to_string()]);
+    engine.stop();
+}
+
+#[test]
+fn a_failed_settings_save_is_told_in_the_tare_log() {
+    let dir = scratch("settings-save");
+    let mut engine = bare_engine(&dir.0);
+    // A folder where the settings file belongs: the rename onto it fails.
+    fs::create_dir_all(dir.0.join("data").join("settings.json").join("x")).unwrap();
+    let wall = chrono::Local::now().naive_local();
+    engine.command(EngineCmd::SetPalette(Palette::Classic), 1.0, wall);
+    let (head, _) = decode(&engine.encode(1.0, wall)).unwrap();
+    let lines = tare_log(&head);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("! could not save settings: "),
+        "{lines:?}"
+    );
+    let text = fs::read_to_string(dir.0.join("test.log")).unwrap();
+    assert!(text.contains("could not save the settings: "), "{text}");
 }

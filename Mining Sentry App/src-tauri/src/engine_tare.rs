@@ -11,11 +11,16 @@ use crate::sources::SourceKind;
 impl Engine {
     /// A line for the tare terminal, stamped with the time.
     pub(crate) fn tare_line(&mut self, msg: &str, wall: NaiveDateTime) {
+        self.tare_text(format!("{}  {msg}", wall.format("%H:%M:%S")));
+    }
+
+    /// A line for the tare terminal as it is, without a time stamp (the settings file's
+    /// messages, as the viewer appends them).
+    pub(crate) fn tare_text(&mut self, line: String) {
         if self.tare_log.len() == TARE_LOG_LINES {
             self.tare_log.pop_front();
         }
-        self.tare_log
-            .push_back(format!("{}  {msg}", wall.format("%H:%M:%S")));
+        self.tare_log.push_back(line);
     }
 
     /// Ends a tare test that is due: the lines per sensor and the result go to the terminal.

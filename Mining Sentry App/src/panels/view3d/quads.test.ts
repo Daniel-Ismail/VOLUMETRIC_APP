@@ -1,5 +1,5 @@
 import { colorAt } from "../../lib/palette";
-import { coveredRuns, quadColour, wirePairs, type Quad } from "./quads";
+import { coveredRuns, quadColour, wirePairs, wireRows, type Quad } from "./quads";
 
 const corners = (zs: number[]): Quad => [
   [0, 0, zs[0]],
@@ -64,4 +64,12 @@ test("wirePairs runs through the zone centres: rows along x per run, covered col
     [1, 6], [6, 11], [11, 16], [16, 21],
     [3, 8], [8, 13], [13, 18], [18, 23],
   ]);
+});
+
+test("wireRows rounds the zone-centre rows half to even, as the viewer's round()", () => {
+  // Python: [int(round((k + 0.5) * mesh)) for k in range(8)].
+  expect(wireRows(8, 3)).toEqual([2, 4, 8, 10, 14, 16, 20, 22]);
+  expect(wireRows(8, 4)).toEqual([2, 6, 10, 14, 18, 22, 26, 30]);
+  expect(wireRows(8, 5)).toEqual([2, 8, 12, 18, 22, 28, 32, 38]);
+  expect(wireRows(4, 3)).toEqual([2, 4, 8, 10]);
 });

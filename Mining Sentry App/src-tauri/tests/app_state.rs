@@ -14,7 +14,7 @@ use mining_sentry_lib::event_payload;
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
 use mining_sentry_lib::snapshot::{MAGIC, empty};
-use mining_sentry_lib::store::StoreHandle;
+use mining_sentry_lib::store::{Store, StoreHandle};
 use serde_json::{Value, json};
 
 /// A scratch folder, removed when the guard is dropped.
@@ -47,6 +47,11 @@ fn paths_in(dir: &Path) -> AppPaths {
 
 /// The commands over the simulated belt, the folders in `dir`.
 fn state(dir: &Path) -> AppState {
+    state_with(dir, StoreHandle::disabled())
+}
+
+/// The commands over the simulated belt with `store` as the database's handle.
+fn state_with(dir: &Path, store: StoreHandle) -> AppState {
     let args = Args::try_parse_from(["MiningSentry", "--demo"]).unwrap();
     let paths = paths_in(dir);
     let log = Logger::open(&paths.log_path());
@@ -54,10 +59,11 @@ fn state(dir: &Path) -> AppState {
         Settings::default(),
         &args,
         paths.clone(),
-        StoreHandle::disabled(),
+        store.clone(),
         log.clone(),
+        None,
     );
-    AppState::new(engine, paths, log, args.baud, false)
+    AppState::new(engine, paths, log, args.baud, false, store.is_enabled())
 }
 
 /// The head of a snapshot; None for the empty frame.
@@ -205,7 +211,20 @@ fn app_info_names_the_folders() {
     assert!(!info.engine_bundled);
     assert_eq!(info.webview2_version, None);
     assert!(info.build.starts_with(env!("CARGO_PKG_VERSION")));
+    assert!(!info.store_ok, "a disabled store: nothing is stored");
     app.engine.stop();
+}
+
+#[test]
+fn app_info_tells_whether_the_database_is_open() {
+    let dir = scratch("info-store");
+    let paths = paths_in(&dir.0);
+    let log = Logger::open(&paths.log_path());
+    let store = StoreHandle::spawn(Store::open(&paths.db_path()).unwrap(), log);
+    let app = state_with(&dir.0, store.clone());
+    assert!(app.app_info().store_ok);
+    app.engine.stop();
+    store.flush_and_stop();
 }
 
 #[test]

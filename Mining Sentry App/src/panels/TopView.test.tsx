@@ -178,3 +178,22 @@ test("with the theme set to system, a system flip redraws the map in the new col
     vi.unstubAllGlobals();
   }
 });
+
+test("the palette button and AUTO take no second click until the settings are back", async () => {
+  await renderWith({ palette: "THERMAL", range_auto: false });
+  const invoke = vi.spyOn(backend(), "invoke").mockReturnValue(new Promise(() => {}));
+
+  const palette = screen.getByRole("button", { name: "THERMAL" });
+  fireEvent.click(palette);
+  fireEvent.click(palette);
+  const auto = screen.getByRole("button", { name: "AUTO OFF" });
+  fireEvent.click(auto);
+  fireEvent.click(auto);
+
+  expect(palette).toBeDisabled();
+  expect(auto).toBeDisabled();
+  expect(invoke.mock.calls).toEqual([
+    ["settings_set", { patch: { palette: "CLASSIC" } }],
+    ["settings_set", { patch: { range_auto: true } }],
+  ]);
+});

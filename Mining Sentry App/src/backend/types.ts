@@ -283,6 +283,8 @@ export interface AppInfo {
   engine_bundled: boolean;
   /** "0.1.0 release". */
   build: string;
+  /** The database is open; false when it could not be opened and nothing is stored. */
+  store_ok: boolean;
 }
 
 /** The settings file's record: the viewer's keys, then `theme` and `retention_days`. */

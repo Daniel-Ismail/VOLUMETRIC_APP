@@ -39,7 +39,10 @@ fn track_matches_the_viewer() {
             }
             let at = format!("{name} step {i}");
             assert_eq!(track.state.name(), want["state"].as_str().unwrap(), "{at}");
-            assert!(close(track.offset_mm(), num(&want["offset_mm"])), "{at} offset");
+            assert!(
+                close(track.offset_mm(), num(&want["offset_mm"])),
+                "{at} offset"
+            );
             assert!(close(track.pp_mm, num(&want["pp_mm"])), "{at} pp");
             assert_eq!(track.text(&mm_text), want["text"].as_str().unwrap(), "{at}");
         }

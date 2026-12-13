@@ -257,3 +257,28 @@ fn args_errors_repeats_and_abbreviations() {
     let args = Args::try_parse_from(["MiningSentry", "--hei", "900"]).unwrap();
     assert_eq!(args.height, Some(900.0));
 }
+
+#[test]
+fn height_and_width_stay_in_the_settings_ranges() {
+    for bad in ["1e-310", "nan", "-5", "20", "10001", "inf", "tall"] {
+        let err = Args::try_parse_from(["MiningSentry", "--height", bad]).unwrap_err();
+        let line = mining_sentry_lib::argument_error_text(&err);
+        assert!(
+            line.contains("belt height: 50 .. 10000 mm"),
+            "{bad}: {line}"
+        );
+    }
+    for good in ["800", "10000", "50"] {
+        let args = Args::try_parse_from(["MiningSentry", "--height", good]).unwrap();
+        assert_eq!(args.height, Some(good.parse().unwrap()));
+    }
+    for bad in ["-1", "nan", "10001", "1e-310x"] {
+        let err = Args::try_parse_from(["MiningSentry", "--width", bad]).unwrap_err();
+        let line = mining_sentry_lib::argument_error_text(&err);
+        assert!(line.contains("spacing: 0 .. 10000 mm"), "{bad}: {line}");
+    }
+    for good in ["0", "300", "10000"] {
+        let args = Args::try_parse_from(["MiningSentry", "--width", good]).unwrap();
+        assert_eq!(args.width, Some(good.parse().unwrap()));
+    }
+}

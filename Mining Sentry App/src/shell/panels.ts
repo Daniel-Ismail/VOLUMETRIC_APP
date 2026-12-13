@@ -15,7 +15,7 @@ export const DEFAULT_PANELS: readonly PanelId[] = [
 
 /** Share of the width the 3D view takes and of the height the bottom tabs take. */
 const VIEW3D_WIDTH = 0.6;
-const TABS_HEIGHT = 0.42;
+const TABS_HEIGHT = 0.44;
 /**
  * Height of the KEY FIGURES group with its tab (px): the figures, the volume row and the
  * sensor cards, whose warnings must be in sight. The top view and the profile above it keep
@@ -29,7 +29,7 @@ const FLOATING: Partial<Record<PanelId, { width: number; height: number }>> = {
   dashboard: { width: 1280, height: 592 },
   spike: { width: 1200, height: 576 },
   export: { width: 720, height: 416 },
-  settings: { width: 560, height: 520 },
+  settings: { width: 560, height: 592 },
   connection: { width: 560, height: 480 },
   filter: { width: 560, height: 440 },
 };

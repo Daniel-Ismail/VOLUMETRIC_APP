@@ -107,7 +107,7 @@ export function mockBackend(): Backend & { dispose(): void } {
     },
     async pickFile() {
       await new Promise((resolve) => setTimeout(resolve, PICK_DELAY_MS));
-      return "C:\\MiningSentry\\exports\\recordings\\tof_rec_frames.csv";
+      return "C:\\MiningSentry\\data\\recordings\\tof_rec_frames.csv";
     },
   };
 }

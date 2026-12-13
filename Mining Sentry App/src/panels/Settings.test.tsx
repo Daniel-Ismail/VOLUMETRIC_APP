@@ -18,6 +18,7 @@ const INFO: AppInfo = {
   webview2_version: null,
   engine_bundled: false,
   build: "0.1.0 release",
+  store_ok: true,
 };
 
 beforeEach(() => {
@@ -195,6 +196,17 @@ test("no note, the WebView2 version and the bundled engine when the facts say so
   expect(screen.queryByText(/not writable/)).toBeNull();
   expect(screen.getByText("WebView2 131.0.2903.70")).toBeInTheDocument();
   expect(screen.getByText("engine bundled")).toBeInTheDocument();
+});
+
+test("the DATA card tells when the database could not be opened", async () => {
+  useApp.getState().setSettings(await mockSettings());
+  useApp.setState({ appInfo: { ...INFO, store_ok: false } });
+  const { unmount } = render(<Settings />);
+  expect(screen.getByText("database could not be opened · nothing is stored")).toBeInTheDocument();
+  unmount();
+  useApp.setState({ appInfo: INFO });
+  render(<Settings />);
+  expect(screen.queryByText(/database could not be opened/)).toBeNull();
 });
 
 test("the folders show a dash until the app's facts arrive", async () => {

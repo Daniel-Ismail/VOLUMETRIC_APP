@@ -28,6 +28,31 @@ fn parse_mesh(text: &str) -> Result<usize, String> {
     Ok(n.clamp(MESH_MIN, MESH_MAX) as usize)
 }
 
+/// The settings' ranges of the belt height and the spacing (mm), as the SETTINGS panel takes
+/// them (tof_belt_viewer.py 2214-2215).
+const HEIGHT_MM: (f64, f64) = (50.0, 10000.0);
+const SPACING_MM: (f64, f64) = (0.0, 10000.0);
+
+/// A length in mm that is a finite number within `lo..=hi`; anything else is refused with the
+/// range, named `what`.
+fn parse_mm(text: &str, what: &str, (lo, hi): (f64, f64)) -> Result<f64, String> {
+    match text.trim().parse::<f64>() {
+        Ok(v) if v.is_finite() && (lo..=hi).contains(&v) => Ok(v),
+        _ => Err(format!("{what}: {lo} .. {hi} mm")),
+    }
+}
+
+/// `--height`: a belt height the SETTINGS panel could show (the viewer takes any value; the
+/// app refuses one outside the settings' range).
+fn parse_height(text: &str) -> Result<f64, String> {
+    parse_mm(text, "belt height", HEIGHT_MM)
+}
+
+/// `--width`: a spacing the SETTINGS panel could show.
+fn parse_width(text: &str) -> Result<f64, String> {
+    parse_mm(text, "spacing", SPACING_MM)
+}
+
 /// `--speed` checked with the viewer's rules; the text is kept and read again by
 /// [`Args::apply_to`].
 fn check_speed(text: &str) -> Result<String, String> {
@@ -53,11 +78,11 @@ pub struct Args {
     /// simulated belt, no hardware
     #[arg(long)]
     pub demo: bool,
-    /// sensor to belt (mm; default: the saved value, else 800)
-    #[arg(long, allow_negative_numbers = true)]
+    /// sensor to belt (mm, 50 .. 10000; default: the saved value, else 800)
+    #[arg(long, value_parser = parse_height, allow_negative_numbers = true)]
     pub height: Option<f64>,
-    /// adjacent sensor spacing (mm; default: the saved value, else 300)
-    #[arg(long, allow_negative_numbers = true)]
+    /// adjacent sensor spacing (mm, 0 .. 10000; default: the saved value, else 300)
+    #[arg(long, value_parser = parse_width, allow_negative_numbers = true)]
     pub width: Option<f64>,
     #[arg(long, default_value_t = NUM_SENSORS)]
     pub sensors: usize,
@@ -67,14 +92,14 @@ pub struct Args {
     /// belt speed, e.g. "120 m/min" or "400 ft/min" (MANUAL), or "board" / "sensors" (default: the saved value)
     #[arg(long, value_parser = check_speed)]
     pub speed: Option<String>,
-    /// play back the frames file of a recording (exports/recording_*_frames.csv) instead of a port
+    /// play back the frames file of a recording (data\recordings\recording_YYYYmmdd_HHMMSS_frames.csv) instead of a port
     #[arg(long, value_name = "FILE")]
     pub replay: Option<PathBuf>,
 }
 
 impl Args {
-    /// Applies the arguments that override the settings file: `--height` and `--width` win over
-    /// the saved values without a range check, `--speed` sets the speed mode, and a typed speed
+    /// Applies the arguments that override the settings file: `--height` and `--width` (checked
+    /// against the settings' ranges when parsed) win over the saved values, `--speed` sets the speed mode, and a typed speed
     /// also sets the speed with the mode MANUAL (not checked against the largest speed, as in
     /// the viewer).
     pub fn apply_to(&self, s: &mut Settings) -> Result<(), String> {

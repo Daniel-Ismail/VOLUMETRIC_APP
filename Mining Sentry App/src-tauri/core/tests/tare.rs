@@ -36,7 +36,12 @@ fn check_matrices(got: &[Option<Vec<f32>>], want: &Value, at: &str) -> f64 {
     let mut worst = 0.0f64;
     let want: Vec<Option<Vec<f64>>> = match want {
         Value::Null => vec![None; got.len()],
-        _ => want.as_array().unwrap().iter().map(|m| Some(grid(m))).collect(),
+        _ => want
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| Some(grid(m)))
+            .collect(),
     };
     assert_eq!(got.len(), want.len(), "{at}: sensors");
     for (s, (g, w)) in got.iter().zip(&want).enumerate() {
@@ -148,8 +153,10 @@ fn tare_matches_the_viewer() {
                     tare.zones = matrices(&input["tare"], n);
                 }
                 let sensor = input["sensor"].as_u64().unwrap() as usize;
-                let distances: Vec<f32> =
-                    grid(&input["distances"]).iter().map(|&x| x as f32).collect();
+                let distances: Vec<f32> = grid(&input["distances"])
+                    .iter()
+                    .map(|&x| x as f32)
+                    .collect();
                 let f = &input["filter"];
                 let settings = FilterSettings {
                     on: true,
@@ -301,7 +308,10 @@ fn test_summary_and_running_means() {
     let summary = test.summary();
     assert_eq!(summary.len(), 2);
     let s0 = &summary[0];
-    assert_eq!((s0.res, s0.sensor, s0.frames, s0.dropped, s0.unset), (2, 0, 4, 1, 1));
+    assert_eq!(
+        (s0.res, s0.sensor, s0.frames, s0.dropped, s0.unset),
+        (2, 0, 4, 1, 1)
+    );
     // Zone means 500, 600, 700 (the 900 mm reading dropped); every kept zone is steady.
     assert!((s0.mean_mm.unwrap() - 600.0).abs() < 1e-9);
     assert!(s0.sigma_mm.unwrap().abs() < 1e-9);

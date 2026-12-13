@@ -95,7 +95,10 @@ impl Mode {
 pub enum Event {
     Frame(Frame),
     /// Belt speed measured by the board, with its spread when the board gives one.
-    Speed { mm_s: f64, spread: Option<f64> },
+    Speed {
+        mm_s: f64,
+        spread: Option<f64>,
+    },
     Mode(Mode),
 }
 
@@ -134,7 +137,13 @@ fn is_space(c: char) -> bool {
 fn decode(head: &[u8], tail: &[u8]) -> String {
     head.iter()
         .chain(tail)
-        .map(|&b| if b.is_ascii() { char::from(b) } else { '\u{FFFD}' })
+        .map(|&b| {
+            if b.is_ascii() {
+                char::from(b)
+            } else {
+                '\u{FFFD}'
+            }
+        })
         .collect()
 }
 

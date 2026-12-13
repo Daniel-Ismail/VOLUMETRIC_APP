@@ -30,15 +30,22 @@ test("the default layout gives KEY FIGURES the height of its figures, cards incl
   expect(sizes.profile?.height).toBe(218);
 });
 
-test("the bottom tabs take 42 % of the dock, the 3D view keeps the larger share", () => {
-  // The dock of a 1440 × 900 window is 780 px high, that of 1280 × 720 is 599 px.
+test("the bottom tabs take 44 % of the dock, the 3D view keeps the larger share", () => {
+  // The dock of a 1440 × 900 window is 780 px high, that of 1280 × 720 is 599 px; 264 px
+  // shows the four BELT tiles whole at the smallest window.
   const big = fakeDock(780);
   buildDefault(big.api);
-  expect(big.sizes.raw?.height).toBe(328);
+  expect(big.sizes.raw?.height).toBe(343);
   expect(780 - big.sizes.raw!.height!).toBeGreaterThan(big.sizes.raw!.height!);
   const small = fakeDock(599, 1280);
   buildDefault(small.api);
-  expect(small.sizes.raw?.height).toBe(252);
+  expect(small.sizes.raw?.height).toBe(264);
+  expect(599 - small.sizes.raw!.height!).toBe(335);
+});
+
+test("SETTINGS floats at 560 × 592, the most the smallest dock takes", () => {
+  const { api } = fakeDock(599, 1280);
+  expect(placement(api, "settings").floating).toMatchObject({ width: 560, height: 592 });
 });
 
 test("in a short window KEY FIGURES leaves the top view and the profile their share", () => {

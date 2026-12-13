@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fmtCompact, fmtFixed, fmtPlain, fmtSig } from "./format";
+import { fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, withSeparators } from "./format";
 import {
   fromDisplayLength,
   fromDisplaySpeed,
@@ -73,4 +73,16 @@ test("fixed rounding is Python's", () => {
 test("display conversions", () => {
   expect(fromDisplaySpeed(120, "m", "min")).toBe(2000);
   expect(fromDisplayLength(2.5, "in")).toBe(63.5);
+});
+
+test("exact cases checked against Python's own output", () => {
+  // format(x, ".6g")
+  expect(g6(1234565)).toBe("1.23456e+06");
+  expect(fmtGeneral(1234565, 6)).toBe("1.23456e+06");
+  expect(g6(999999.5)).toBe("1e+06");
+  expect(g6(0.00001)).toBe("1e-05");
+  // format(1e21, ".0f"): the exact digits, through the BigInt path from 1e21 on.
+  expect(fmtFixed(1e21, 0)).toBe("1000000000000000000000");
+  // format(-1234567.891, ",.3f")
+  expect(withSeparators("-1234567.891")).toBe("-1,234,567.891");
 });

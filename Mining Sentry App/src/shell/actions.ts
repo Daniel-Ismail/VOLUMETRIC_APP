@@ -6,15 +6,25 @@ import { useApp } from "../state/store";
 
 /** How long a toast stays unless it says otherwise (ms). */
 export const TOAST_MS = 5000;
+/** How long a toast about an error stays (ms). */
+export const ERROR_MS = 6000;
+/** Told at start, and in SETTINGS, when the database could not be opened. */
+export const STORE_FAILED = "database could not be opened · nothing is stored";
 /** How long the toast for a snapshot with nothing to capture stays (ms), as the viewer's. */
 const NOTHING_TO_CAPTURE_MS = 6000;
 
-/** Pauses when running, resumes when paused (as the latest snapshot tells). */
-export function togglePause() {
+/**
+ * Pauses when running, resumes when paused (as the latest snapshot tells); settles when the
+ * app has answered.
+ */
+export function togglePause(): Promise<void> {
   const paused = useApp.getState().snapshot?.paused ?? false;
-  backend()
+  return backend()
     .invoke("pause", { on: !paused })
-    .catch((err: unknown) => useApp.getState().pushToast(String(err), "bad", TOAST_MS));
+    .then(() => {})
+    .catch((err: unknown) => {
+      useApp.getState().pushToast(String(err), "bad", TOAST_MS);
+    });
 }
 
 /**

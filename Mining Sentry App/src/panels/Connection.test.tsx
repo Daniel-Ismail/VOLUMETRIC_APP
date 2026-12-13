@@ -97,7 +97,7 @@ test("a refused connection is toasted", async () => {
 
 test("REPLAY picks a frames file and plays it", async () => {
   const invoke = fakeInvoke();
-  const path = "C:\\MiningSentry\\exports\\recordings\\tof_rec_frames.csv";
+  const path = "C:\\MiningSentry\\data\\recordings\\tof_rec_frames.csv";
   const pick = vi.spyOn(backend(), "pickFile").mockResolvedValueOnce(path).mockResolvedValueOnce(null);
   render(<Connection />);
 
@@ -114,7 +114,7 @@ test("REPLAY picks a frames file and plays it", async () => {
 });
 
 test("RECORD toggles and toasts the reply", async () => {
-  const started = "C:\\MiningSentry\\exports\\recordings\\tof_rec.csv";
+  const started = "C:\\MiningSentry\\data\\recordings\\tof_rec.csv";
   const saved = "recording saved  ·  tof_rec.csv  +  tof_rec_kpi.csv";
   const invoke = fakeInvoke({ recording_start: started, recording_stop: saved });
   render(<Connection />);
@@ -173,6 +173,45 @@ test("a second click on RECORD while the first call is pending sends nothing", a
 
   expect(invoke.mock.calls.filter(([cmd]) => cmd === "recording_start")).toHaveLength(1);
   expect(record).toBeDisabled();
-  await act(async () => finish("C:\\MiningSentry\\exports\\recordings\\tof_rec.csv"));
+  await act(async () => finish("C:\\MiningSentry\\data\\recordings\\tof_rec.csv"));
   expect(record).toBeEnabled();
+});
+
+test("the buttons take no second click until the app has answered", async () => {
+  // The list is read once when the panel opens; every later command waits for good.
+  let listed = false;
+  const invoke = vi.spyOn(backend(), "invoke").mockImplementation((cmd: string) => {
+    if (cmd === "ports_list" && !listed) {
+      listed = true;
+      return Promise.resolve(PORTS as never);
+    }
+    return new Promise(() => {});
+  });
+  const pick = vi.spyOn(backend(), "pickFile").mockReturnValue(new Promise(() => {}));
+  render(<Connection />);
+  await screen.findByText("COM3  ·  USB Serial Device", exact);
+  invoke.mockClear();
+
+  const buttons = [
+    screen.getByRole("button", { name: "SCAN" }),
+    screen.getByRole("button", { name: "CONNECT" }),
+    button("DEMO  ·  simulated belt"),
+    screen.getByRole("button", { name: "OPEN RECORDING" }),
+    screen.getByRole("button", { name: "OPEN FOLDER exports" }),
+    screen.getByRole("button", { name: "OPEN FOLDER recordings" }),
+  ];
+  for (const b of buttons) {
+    fireEvent.click(b);
+    fireEvent.click(b);
+    expect(b).toBeDisabled();
+  }
+
+  expect(invoke.mock.calls).toEqual([
+    ["ports_list"],
+    ["source_connect", { kind: "serial", port: "COM3" }],
+    ["source_connect", { kind: "demo" }],
+    ["open_folder", { kind: "exports" }],
+    ["open_folder", { kind: "recordings" }],
+  ]);
+  expect(pick).toHaveBeenCalledTimes(1);
 });

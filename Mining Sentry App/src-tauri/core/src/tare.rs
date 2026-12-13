@@ -212,7 +212,10 @@ impl Tare {
         let m = self.zones[sensor].get_or_insert_with(Vec::new);
         m.resize(rr, f32::NAN);
         m[zone] = v;
-        self.meta.entry(self.res).or_default().insert("edited".into(), when);
+        self.meta
+            .entry(self.res)
+            .or_default()
+            .insert("edited".into(), when);
     }
 
     /// Brings back the tare (every resolution) as it was before the last change.
@@ -412,7 +415,10 @@ impl TareTest {
             return;
         }
         let n = self.n;
-        let lists = self.samples.entry(res).or_insert_with(|| vec![Vec::new(); n]);
+        let lists = self
+            .samples
+            .entry(res)
+            .or_insert_with(|| vec![Vec::new(); n]);
         lists[sensor].push(frame.iter().map(|&v| v as f64).collect());
         self.last_res = Some(res);
     }
@@ -475,8 +481,8 @@ impl TareTest {
                     let set: Vec<f64> = t.mean.iter().copied().filter(|v| v.is_finite()).collect();
                     row.dropped = t.dropped;
                     row.unset = t.mean.len() - set.len();
-                    row.mean_mm = (!set.is_empty())
-                        .then(|| set.iter().sum::<f64>() / set.len() as f64);
+                    row.mean_mm =
+                        (!set.is_empty()).then(|| set.iter().sum::<f64>() / set.len() as f64);
                     row.sigma_mm = t.sd;
                 }
                 out.push(row);

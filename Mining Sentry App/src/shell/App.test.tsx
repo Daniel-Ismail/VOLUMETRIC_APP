@@ -131,3 +131,40 @@ test("the shortcuts sheet takes the focus and gives it back", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(opener);
 });
+
+/** Starts the window with `app_info` answering `store_ok`; the other commands go through. */
+function renderWithStore(storeOk: boolean) {
+  useApp.setState({ appInfo: null });
+  const b = backend();
+  const invoke = b.invoke.bind(b);
+  vi.spyOn(b, "invoke").mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+    const answer = await invoke(cmd, args);
+    return (cmd === "app_info" ? { ...(answer as object), store_ok: storeOk } : answer) as never;
+  });
+  render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+const STORE_TOAST = "database could not be opened · nothing is stored";
+
+test("a database that could not be opened is told once", async () => {
+  renderWithStore(false);
+  await screen.findByText("●  LIVE", exact);
+  await waitFor(() => expect(useApp.getState().appInfo?.store_ok).toBe(false));
+  await new Promise((r) => setTimeout(r, 50));
+  const toasts = useApp.getState().toasts.filter((t) => t.text === STORE_TOAST);
+  expect(toasts.map((t) => t.tone)).toEqual(["bad"]);
+  // The error duration (6 s), longer than an ordinary toast's 5 s.
+  expect(toasts[0].until - Date.now()).toBeGreaterThan(5000);
+});
+
+test("an open database raises no toast", async () => {
+  renderWithStore(true);
+  await screen.findByText("●  LIVE", exact);
+  await waitFor(() => expect(useApp.getState().appInfo?.store_ok).toBe(true));
+  await new Promise((r) => setTimeout(r, 50));
+  expect(useApp.getState().toasts.filter((t) => t.text === STORE_TOAST)).toEqual([]);
+});

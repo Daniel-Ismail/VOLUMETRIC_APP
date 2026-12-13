@@ -491,7 +491,11 @@ pub fn sheets(
             settings.speed_mode.name().into(),
             String::new(),
         ],
-        vec!["Belt speed (in use)".into(), speed_in_use, spd_u.clone()],
+        vec![
+            "Belt speed (in use)".into(),
+            speed_in_use.clone(),
+            spd_u.clone(),
+        ],
         vec!["Measured speed (now)".into(), measured, spd_u.clone()],
         vec!["Direction (now)".into(), direction, direction_sub],
         vec!["Load centre (now)".into(), centre, u.into()],
@@ -616,11 +620,8 @@ pub fn sheets(
         text_row("Resolution", format!("{0}x{0}", ctx.res), "zones"),
         text_row("Mesh samples per zone", ctx.mesh.to_string(), ""),
         text_row("Speed source", settings.speed_mode.name().into(), ""),
-        text_row(
-            "Belt speed (in use)",
-            live.map(|l| speed(l.speed_used_mms)).unwrap_or_default(),
-            &spd_u,
-        ),
+        // The same speed as the Summary's (the viewer writes `speed_used()` in both).
+        text_row("Belt speed (in use)", speed_in_use, &spd_u),
         text_row(
             "Time base",
             match tb {

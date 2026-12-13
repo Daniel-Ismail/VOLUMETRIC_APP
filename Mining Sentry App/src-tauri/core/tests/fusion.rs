@@ -251,3 +251,11 @@ fn a_bad_height_or_spacing_is_named_in_the_panic() {
         assert!(text.starts_with("invalid geometry"), "h={h} w={w}: {text}");
     }
 }
+
+#[test]
+#[should_panic(expected = "invalid geometry")]
+fn a_subnormal_height_fails_the_geometry_check() {
+    // A height so small that the zones have no size: refused by the check, not by an index
+    // out of bounds further on.
+    Geometry::new(3, 8, 1e-310, 300.0, 4);
+}

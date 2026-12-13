@@ -15,7 +15,9 @@ React and TypeScript interface.
 - Windows 10 or 11, 64-bit.
 - The Microsoft Edge WebView2 Runtime, which current Windows 10 and 11 already carry. The
   folder build brings its own copy of the engine in `WebView2\`, so it does not depend on the
-  one installed.
+  one installed. If the exe-only build's window does not appear, the runtime is missing:
+  install the Microsoft Edge WebView2 Runtime or bring Windows up to date with Windows Update,
+  then start the program again.
 - For live data: the test board on a USB serial port. The link runs at 921600 baud, 8 data
   bits, no parity, one stop bit. The board sends one `Sensor <n> results:` block per sensor
   and frame (4 or 8 rows of distances in mm) and, when it measures the belt speed, a line
@@ -31,12 +33,16 @@ scroll to Artifacts and download one of the two:
 
 | Artifact | What it holds |
 | --- | --- |
-| `MiningSentry-exe` | `MiningSentry.exe` alone; uses the WebView2 runtime installed in Windows. |
-| `MiningSentry-folder` | The folder `MiningSentry`: the exe, the engine in `WebView2\`, a `data\` folder holding only a short note, and a `README.txt`. |
+| `MiningSentry-exe` | `MiningSentry.exe` alone; uses the WebView2 runtime installed in Windows (if the window does not appear, see What it needs). |
+| `MiningSentry-folder` | The program folder: the exe, the engine in `WebView2\`, a `data\` folder holding only a short note, and a `README.txt`. |
 
-Artifacts are kept for 14 days. GitHub delivers each one as a zip: unzip it, then
-double-click `MiningSentry.exe`. Keep the files of the folder build together; the folder can
-live anywhere, a USB stick included.
+Artifacts are kept for 14 days. GitHub delivers each one as a zip: unzip it into a folder of
+your choice (the folder build's files land directly in it: `MiningSentry.exe`, `WebView2\`,
+`data\` and `README.txt`), then double-click `MiningSentry.exe`. Keep the files of the folder
+build together; the folder can live anywhere, a USB stick included.
+
+Run one copy of the program at a time: a second copy cannot open the serial port the first
+one holds (it shows `<port> · SerialException`) and writes to the same log.
 
 The program is not signed. The first time, Windows may show "Windows protected your PC"
 (SmartScreen): click "More info", then "Run anyway".
@@ -58,12 +64,12 @@ All are optional; `MiningSentry.exe --help` lists them.
 | `--port COM7` | serial port to open (default: picked automatically) |
 | `--baud N` | baud rate (default 921600) |
 | `--demo` | start with the simulated belt, no hardware |
-| `--height MM` | sensor to belt distance in mm (default: the saved value, else 800) |
-| `--width MM` | spacing between adjacent sensors in mm (default: the saved value, else 300) |
+| `--height MM` | sensor to belt distance in mm, 50 to 10000 (default: the saved value, else 800) |
+| `--width MM` | spacing between adjacent sensors in mm, 0 to 10000 (default: the saved value, else 300) |
 | `--sensors N` | number of sensors (default 3) |
 | `--mesh N` | mesh samples per zone, clipped to 1 to 8 (default 4) |
 | `--speed TEXT` | belt speed such as `"120 m/min"` or `"400 ft/min"` (MANUAL), or `board` or `sensors` |
-| `--replay FILE` | play back the frames file of a recording instead of a port |
+| `--replay FILE` | play back the frames file of a recording (`data\recordings\recording_YYYYmmdd_HHMMSS_frames.csv`) instead of a port |
 
 Without `--port`, the program opens the first port whose description names a USB serial
 bridge (USB, UART, SERIAL, CH340, CP210, FTDI, ST-LINK), else the first port. A port that
@@ -138,7 +144,8 @@ folder.
 ### The settings file
 
 `settings.json` is the belt viewer's settings file plus two keys. A value that is missing or
-fails its check keeps the default; keys the program does not know are ignored.
+fails its check keeps the default, except that a count out of range (`avg_samples`,
+`fill_around`) is clipped to its range; keys the program does not know are ignored.
 
 | Key | Values (default) |
 | --- | --- |
@@ -216,6 +223,14 @@ From `Mining Sentry App/src-tauri` (the program and its core crate):
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+The screenshot check is a one-off and not part of the tests. Install its browser with
+`npm install --no-save playwright` and `npx playwright install chromium`, run `npm run build`,
+serve the page with `npx vite preview` in one terminal and run
+`node e2e/screenshots.mjs http://localhost:4173 screenshots` in another. It writes PNG pictures
+of the default layout, of every panel and of the no-speed warning, in the dark and the light
+theme and at the smallest window size, into the folder named last (here `screenshots\`); it
+fails when the page reaches outside its own address or logs an error.
 
 The workflow runs the interface tests, `cargo test` and clippy on Windows before every build.
 

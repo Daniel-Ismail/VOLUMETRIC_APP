@@ -9,6 +9,8 @@ use mining_sentry_core::flow::MinuteRow;
 use mining_sentry_core::parser::{Event, Frame, FrameParser};
 use mining_sentry_core::pipeline::{AVG_MAX, Pipeline};
 use mining_sentry_core::settings::{Settings, SpeedMode};
+use mining_sentry_core::status::sensor_health;
+use mining_sentry_core::tare::TestMode;
 use mining_sentry_core::units::{TimeBase, Unit};
 
 use common::{load, num};
@@ -367,4 +369,150 @@ fn a_resolution_switch_and_a_connect_reset_count_from_their_time() {
     assert_eq!(stats.res, 4);
     assert_eq!(stats.frames, vec![0, 0, 0]);
     assert!(stats.per_sec.is_empty());
+}
+
+/// An 8 x 8 frame of S1, every zone at `mm` except the listed `(zone, mm)` readings.
+fn s1_frame(res: u8, mm: f32, except: &[(usize, f32)]) -> Frame {
+    let mut frame = flat(1, res, mm);
+    for &(z, v) in except {
+        frame.values[z] = v;
+    }
+    frame
+}
+
+#[test]
+fn the_avg_view_averages_valid_readings_of_the_newest_size() {
+    // Belt height 800 mm, MAX HEIGHT 680 mm (0.85 of it): a reading counts when it is above 0
+    // and `base - reading <= 680`; the base is 800 with the tare off.
+    let mut p = pipeline();
+    assert_eq!(p.filter_settings.max_height_mm, 680.0);
+    assert!(p.avg_matrix(0).is_empty(), "nothing before the first frame");
+    p.set_avg_samples(5);
+    // Zone 1 reads 0 once, zone 2 reads 10 mm once (a height of 790 > 680), zone 5 never
+    // reads anything valid; a 4 x 4 frame sits between the 8 x 8 ones.
+    p.push_frame(s1_frame(8, 700.0, &[(1, 0.0), (5, 0.0)]), 0.0);
+    p.push_frame(s1_frame(4, 500.0, &[]), 0.1);
+    p.push_frame(s1_frame(8, 600.0, &[(2, 10.0), (5, 0.0)]), 0.2);
+    p.push_frame(s1_frame(8, 650.0, &[(5, -1.0)]), 0.3);
+    let avg = p.avg_matrix(0);
+    assert_eq!(avg.len(), 64);
+    assert_eq!(p.avg_used(0), 3, "the 8 x 8 frames only");
+    assert_eq!(avg[0], 650.0, "(700 + 600 + 650) / 3");
+    assert_eq!(avg[1], 625.0, "the 0 reading is left out: (600 + 650) / 2");
+    assert_eq!(
+        avg[2], 675.0,
+        "the 10 mm reading is left out: (700 + 650) / 2"
+    );
+    assert!(avg[5].is_nan(), "nothing valid is left");
+    assert_eq!(avg[63], 650.0);
+
+    // The last 3 frames are the 4 x 4 one and two 8 x 8 ones: two are averaged.
+    p.set_avg_samples(3);
+    assert_eq!(p.avg_used(0), 2);
+    assert_eq!(p.avg_matrix(0)[0], 625.0, "(600 + 650) / 2");
+
+    // A tare set in zone 0 only (1300 mm); with it on, the zones not set use the belt height.
+    // Zone 0's heights are 600, 700 and 650: the 600 mm reading (700 > 680) is left out.
+    p.set_avg_samples(5);
+    p.tare_edit(0, 0, Some(1300.0));
+    p.set_tare_on(false);
+    assert_eq!(
+        p.avg_matrix(0)[0],
+        650.0,
+        "the tare off: measured from 800 mm"
+    );
+    p.set_tare_on(true);
+    assert!(p.tare.zones[0].as_ref().unwrap()[1].is_nan());
+    let avg = p.avg_matrix(0);
+    assert_eq!(avg[0], 675.0, "(700 + 650) / 2");
+    assert_eq!(avg[1], 625.0, "a zone without a tare uses the belt height");
+    assert_eq!(avg[2], 675.0);
+    assert!(avg[5].is_nan());
+
+    // A 4 x 4 frame is the newest: the tare is of another resolution, the base is the belt
+    // height, and the two 4 x 4 frames are averaged.
+    p.push_frame(s1_frame(4, 450.0, &[]), 0.4);
+    let avg = p.avg_matrix(0);
+    assert_eq!(avg.len(), 16);
+    assert_eq!(p.avg_used(0), 2);
+    assert_eq!(avg[0], 475.0, "(500 + 450) / 2, measured from 800 mm");
+
+    // The count of frames stays within 1..=1000.
+    p.set_avg_samples(0);
+    assert_eq!(p.avg_samples, 1);
+    p.set_avg_samples(5000);
+    assert_eq!(p.avg_samples, 1000);
+}
+
+#[test]
+fn a_tare_test_without_frames_leaves_the_tare() {
+    let mut p = pipeline();
+    let before = p.tare.clone();
+    p.tare_start(TestMode::Seconds(0.5), 10.0);
+    assert_eq!(p.tare_check(10.2), None, "not due yet");
+    assert!(p.tare_test.is_some());
+    assert_eq!(
+        p.tare_check(10.6).as_deref(),
+        Some("! no sensor frames came in \u{b7} tare NOT changed")
+    );
+    assert!(p.tare_test.is_none());
+    assert_eq!(p.tare, before);
+    assert_eq!(p.tare_check(11.0), None, "no test any more");
+}
+
+#[test]
+fn a_cancelled_tare_test_leaves_the_tare() {
+    let mut p = pipeline();
+    let before = p.tare.clone();
+    p.tare_start(TestMode::Seconds(0.5), 10.0);
+    for k in 0..5 {
+        p.push_frame(flat(1, 8, 700.0), 10.05 + f64::from(k) * 0.05);
+    }
+    p.tick(10.3, wall0());
+    p.tare_cancel();
+    assert!(p.tare_test.is_none());
+    assert_eq!(p.tare_check(11.0), None);
+    assert_eq!(p.tare, before);
+}
+
+#[test]
+fn the_frame_rate_and_the_card_text() {
+    let mut p = pipeline();
+    assert_eq!(p.rate_hz(0, 10.0), 0.0);
+    assert_eq!(
+        sensor_health(p.age_s(0, 10.0), p.rate_hz(0, 10.0)).0,
+        "○ no data"
+    );
+    // 16 frames 1/15 s apart: 15 gaps in one second.
+    for k in 0..16 {
+        p.push_frame(flat(1, 8, 700.0), 10.0 + f64::from(k) / 15.0);
+    }
+    let now = 11.05;
+    assert!((p.rate_hz(0, now) - 15.0).abs() < 1e-9);
+    assert_eq!(
+        sensor_health(p.age_s(0, now), p.rate_hz(0, now)).0,
+        "● 15.0 Hz"
+    );
+    // Frames older than two seconds are not counted: at 12.5 s the last 8 (7 gaps in 7/15 s).
+    assert!((p.rate_hz(0, 12.5) - 15.0).abs() < 1e-9);
+    p.push_frame(flat(1, 8, 700.0), 12.0);
+    assert!((p.rate_hz(0, 12.5) - 8.0 / (12.0 - 10.0 - 8.0 / 15.0)).abs() < 1e-9);
+    // Silent for three seconds: no rate, NO DATA.
+    assert_eq!(p.rate_hz(0, 15.0), 0.0);
+    assert_eq!(
+        sensor_health(p.age_s(0, 15.0), p.rate_hz(0, 15.0)).0,
+        "● NO DATA 3s"
+    );
+    assert_eq!(p.rate_hz(1, 11.05), 0.0, "S2 sent nothing");
+}
+
+#[test]
+fn bad_frames_take_the_parser_count() {
+    let mut p = pipeline();
+    assert_eq!(p.bad_frames, 0);
+    p.note_bad_frames(2);
+    assert_eq!(p.bad_frames, 2);
+    // The count is the parser's running total: the newest replaces the last.
+    p.note_bad_frames(5);
+    assert_eq!(p.bad_frames, 5);
 }

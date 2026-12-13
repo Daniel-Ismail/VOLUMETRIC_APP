@@ -8,6 +8,7 @@ import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { NumberField, parseNumber } from "../components/NumberField";
 import { fmtIn, UNIT_ORDER, UNITS, type Unit } from "../lib/units";
+import { STORE_FAILED } from "../shell/actions";
 import { resetLayout } from "../shell/panels";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
@@ -277,6 +278,7 @@ export function Settings() {
           {info?.fallback && (
             <p className="text-xs text-warn">{`${FALLBACK_NOTE} ${info.data_dir}`}</p>
           )}
+          {info?.store_ok === false && <p className="text-xs text-bad">{STORE_FAILED}</p>}
           <Fact name="EXPORTS FOLDER" text={info?.exports_dir ?? null}>
             <Button disabled={opening.exports} onClick={() => void open("exports")}>OPEN FOLDER</Button>
           </Fact>

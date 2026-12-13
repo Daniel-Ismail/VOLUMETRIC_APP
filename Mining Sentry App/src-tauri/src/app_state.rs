@@ -40,6 +40,9 @@ pub struct AppInfo {
     pub engine_bundled: bool,
     /// The version and the build profile.
     pub build: String,
+    /// The database is open and its rows are written; false when it could not be opened and
+    /// nothing is stored.
+    pub store_ok: bool,
 }
 
 /// The state every command shares.
@@ -50,6 +53,7 @@ pub struct AppState {
     /// Baud rate of a serial port the interface connects.
     baud: u32,
     engine_bundled: bool,
+    store_ok: bool,
 }
 
 impl AppState {
@@ -59,6 +63,7 @@ impl AppState {
         log: Logger,
         baud: u32,
         engine_bundled: bool,
+        store_ok: bool,
     ) -> AppState {
         AppState {
             engine,
@@ -66,6 +71,7 @@ impl AppState {
             log,
             baud,
             engine_bundled,
+            store_ok,
         }
     }
 
@@ -298,6 +304,7 @@ impl AppState {
             webview2_version: None,
             engine_bundled: self.engine_bundled,
             build: format!("{} {profile}", env!("CARGO_PKG_VERSION")),
+            store_ok: self.store_ok,
         }
     }
 

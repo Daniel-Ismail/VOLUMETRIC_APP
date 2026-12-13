@@ -89,21 +89,12 @@ impl Geometry {
     ///
     /// # Panics
     ///
-    /// If `n` or `mesh` is 0, `res` is less than 2, `h_mm` is not a positive number or
-    /// `spacing_mm` is not a number of 0 or more (NaN and infinity included). A belt
-    /// height kept within 50..=10000 mm and a spacing within 0..=10000 mm, the limits of
-    /// the settings, never panic.
+    /// If `n` or `mesh` is 0, `res` is less than 2, `h_mm` is not a positive number (or so
+    /// small that the mesh has no step, as a subnormal number) or `spacing_mm` is not a
+    /// number of 0 or more (NaN and infinity included). A belt height kept within
+    /// 50..=10000 mm and a spacing within 0..=10000 mm, the limits of the settings, never
+    /// panic.
     pub fn new(n: usize, res: usize, h_mm: f64, spacing_mm: f64, mesh: usize) -> Geometry {
-        assert!(
-            n >= 1
-                && res >= 2
-                && mesh >= 1
-                && h_mm.is_finite()
-                && h_mm > 0.0
-                && spacing_mm.is_finite()
-                && spacing_mm >= 0.0,
-            "invalid geometry: n={n} res={res} mesh={mesh} height={h_mm} mm spacing={spacing_mm} mm"
-        );
         let half = h_mm * (FOV_DEG / 2.0).to_radians().tan();
         let zone = 2.0 * half / res as f64;
         let sx: Vec<f64> = (0..n)
@@ -112,7 +103,23 @@ impl Geometry {
         let step = zone / mesh as f64;
         let x0 = sx.iter().copied().fold(f64::INFINITY, f64::min) - half;
         let x1 = sx.iter().copied().fold(f64::NEG_INFINITY, f64::max) + half;
-        let nx = (((x1 - x0) / step).ceil() as usize + 1).min(500);
+        // Mesh steps across the belt; a height so small that the steps have no size (a
+        // subnormal number) makes it infinite.
+        let steps = (x1 - x0) / step;
+        assert!(
+            n >= 1
+                && res >= 2
+                && mesh >= 1
+                && h_mm.is_finite()
+                && h_mm > 0.0
+                && half > 0.0
+                && steps.is_finite()
+                && spacing_mm.is_finite()
+                && spacing_mm >= 0.0,
+            "invalid geometry: n={n} res={res} mesh={mesh} height={h_mm} mm spacing={spacing_mm} mm"
+        );
+        // At most 500 columns; capped before the conversion so a huge count cannot overflow.
+        let nx = steps.ceil().min(499.0) as usize + 1;
         let ny = res * mesh + 1;
         let xs_mm = linspace(x0, x1, nx);
         let ys_mm = linspace(-half, half, ny);

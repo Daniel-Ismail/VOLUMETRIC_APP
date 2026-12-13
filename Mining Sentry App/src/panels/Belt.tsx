@@ -10,6 +10,7 @@ import { NumberField } from "../components/NumberField";
 import { Tile } from "../components/Tile";
 import { fmtPlain } from "../lib/format";
 import { fmtIn, fromDisplayLength, fromDisplaySpeed, speedText, UNITS } from "../lib/units";
+import { usePending } from "../lib/usePending";
 import { useSize } from "../lib/useSize";
 import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
@@ -40,11 +41,15 @@ function toast(text: string, tone: Tone, ms: number) {
 }
 
 /** Runs a command whose message the engine shows in the footer itself. */
-function command(name: string) {
-  backend()
+function command(name: string): Promise<void> {
+  return backend()
     .invoke(name)
+    .then(() => {})
     .catch((err: unknown) => toast(String(err), "bad", ERROR_MS));
 }
+
+/** The buttons that send something, each disabled until its answer is in. */
+type Action = "speed_mode" | "time_base" | "reset_total" | "set_centre";
 
 /**
  * The speed box outside MANUAL: it shows the reading of the speed source and takes no typing;
@@ -75,6 +80,7 @@ export function Belt() {
   const snap = useApp((s) => s.snapshot);
   const root = useRef<HTMLDivElement>(null);
   const { w } = useSize(root);
+  const [pending, run] = usePending<Action>();
   if (!settings) {
     return (
       <div ref={root} className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
@@ -135,8 +141,16 @@ export function Belt() {
             ) : (
               <SpeedReading label={speedLabel} text={speedText(snap?.speed.used_mms ?? 0, u, tb)} mode={mode} />
             )}
-            <Button onClick={() => sendSettings({ speed_mode: NEXT_MODE[mode] })}>{MODE_NAMES[mode]}</Button>
-            <Button onClick={() => sendSettings({ time_base: tb === "min" ? "h" : "min" })}>
+            <Button
+              disabled={pending.has("speed_mode")}
+              onClick={() => void run("speed_mode", () => sendSettings({ speed_mode: NEXT_MODE[mode] }))}
+            >
+              {MODE_NAMES[mode]}
+            </Button>
+            <Button
+              disabled={pending.has("time_base")}
+              onClick={() => void run("time_base", () => sendSettings({ time_base: tb === "min" ? "h" : "min" }))}
+            >
               {tb === "min" ? "PER MIN" : "PER HOUR"}
             </Button>
             <NumberField
@@ -147,7 +161,12 @@ export function Belt() {
               onCommit={commitDensity}
               className="w-28"
             />
-            <Button onClick={() => command("reset_total")}>RESET TOTAL</Button>
+            <Button
+              disabled={pending.has("reset_total")}
+              onClick={() => void run("reset_total", () => command("reset_total"))}
+            >
+              RESET TOTAL
+            </Button>
           </div>
           {snap && (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2">
@@ -175,7 +194,12 @@ export function Belt() {
               onCommit={(v) => commitTrack("track_wobble", v)}
               className="w-28"
             />
-            <Button onClick={() => command("set_centre")}>SET CENTRE</Button>
+            <Button
+              disabled={pending.has("set_centre")}
+              onClick={() => void run("set_centre", () => command("set_centre"))}
+            >
+              SET CENTRE
+            </Button>
           </div>
           {snap && (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2">

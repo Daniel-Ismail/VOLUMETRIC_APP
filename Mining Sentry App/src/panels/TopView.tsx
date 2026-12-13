@@ -10,6 +10,7 @@ import { g6 } from "../lib/format";
 import { colorAt, PALETTES, type PaletteName } from "../lib/palette";
 import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
 import { niceTicks } from "../lib/ticks";
+import { usePending } from "../lib/usePending";
 import { fmtIn, fromDisplayLength, UNITS, type Unit } from "../lib/units";
 import { useSize } from "../lib/useSize";
 import { useApp } from "../state/store";
@@ -208,6 +209,8 @@ export function TopView() {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(box);
+  // The palette button and AUTO take no second click until the settings are back.
+  const [pending, run] = usePending<"palette" | "auto">();
   // One unit for the whole panel: the map, the colour bar and the range fields.
   const unit = (settings?.units ?? snap?.unit ?? "mm") as Unit;
 
@@ -255,7 +258,8 @@ export function TopView() {
   function toggleAuto(on: boolean) {
     if (!settings) return;
     // Turning AUTO off keeps the top it had chosen.
-    void sendSettings(on ? { range_auto: true } : { range_auto: false, range: [settings.range[0], hi] });
+    const patch = on ? { range_auto: true } : { range_auto: false, range: [settings.range[0], hi] as [number, number] };
+    void run("auto", () => sendSettings(patch));
   }
 
   const next = PALETTE_ORDER[(PALETTE_ORDER.indexOf(palette) + 1) % PALETTE_ORDER.length];
@@ -267,7 +271,9 @@ export function TopView() {
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
           <span className="text-xs text-muted">height map, looking down</span>
-          <Button onClick={() => void sendSettings({ palette: next })}>{palette}</Button>
+          <Button disabled={pending.has("palette")} onClick={() => void run("palette", () => sendSettings({ palette: next }))}>
+            {palette}
+          </Button>
         </div>
         <ColourBar palette={palette} lo={lo} hi={hi} unit={unit} />
         {settings && (
@@ -294,7 +300,7 @@ export function TopView() {
                 onCommit={commitTo}
                 className="w-14"
               />
-              <Toggle label="AUTO" on={settings.range_auto} onChange={toggleAuto} />
+              <Toggle label="AUTO" on={settings.range_auto} disabled={pending.has("auto")} onChange={toggleAuto} />
             </div>
           </div>
         )}

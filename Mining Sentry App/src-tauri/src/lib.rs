@@ -118,8 +118,8 @@ pub fn run(startup: Startup) {
         paths,
         log,
         settings,
+        settings_message,
         bundled_engine,
-        ..
     } = startup;
     // The engine warns when the database is not in WAL mode.
     let store = match Store::open(&paths.db_path()) {
@@ -131,13 +131,21 @@ pub fn run(startup: Startup) {
             StoreHandle::disabled()
         }
     };
-    let engine = EngineHandle::start(settings, &args, paths.clone(), store.clone(), log.clone());
+    let engine = EngineHandle::start(
+        settings,
+        &args,
+        paths.clone(),
+        store.clone(),
+        log.clone(),
+        settings_message,
+    );
     let state = AppState::new(
         engine.clone(),
         paths,
         log.clone(),
         args.baud,
         bundled_engine,
+        store.is_enabled(),
     );
     let built = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

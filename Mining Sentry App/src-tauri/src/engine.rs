@@ -199,13 +199,15 @@ impl EngineHandle {
     /// Starts the engine thread with the source the arguments ask for: a replay, the
     /// simulated belt, or the serial port (named, else the preferred one). `store_for_serial`
     /// takes the rows while a serial port is the source; the simulated belt and replays write
-    /// nothing.
+    /// nothing. `settings_message` (the settings file could not be read) is the tare log's
+    /// first line.
     pub fn start(
         settings: Settings,
         args: &Args,
         paths: AppPaths,
         store_for_serial: StoreHandle,
         log: Logger,
+        settings_message: Option<String>,
     ) -> EngineHandle {
         let spec = if let Some(path) = &args.replay {
             SourceSpec::Replay(path.clone())
@@ -217,7 +219,14 @@ impl EngineHandle {
                 baud: args.baud,
             }
         };
-        let engine = Engine::new(settings, args, paths, store_for_serial, log);
+        let engine = Engine::new(
+            settings,
+            args,
+            paths,
+            store_for_serial,
+            log,
+            settings_message,
+        );
         let (tx, rx) = crossbeam_channel::unbounded();
         let shared = Arc::clone(&engine.shared);
         let events = engine.events_rx.clone();
@@ -370,14 +379,18 @@ pub struct Engine {
 
 impl Engine {
     /// An engine with no source yet, its pipeline built from `settings` and the arguments'
-    /// sensor count and mesh. A belt height or spacing the geometry cannot take (only
-    /// possible from the command line) gives way to the defaults, with a warning.
+    /// sensor count and mesh. A belt height or spacing the geometry cannot take (a guard: the
+    /// command line and the settings file keep both in range) gives way to the defaults,
+    /// with a warning.
+    /// `settings_message`, the line [`crate::settings_file::load_settings`] composes when the
+    /// settings file cannot be read, opens the tare log as it is, without a time stamp.
     pub fn new(
         mut settings: Settings,
         args: &Args,
         paths: AppPaths,
         store_for_serial: StoreHandle,
         log: Logger,
+        settings_message: Option<String>,
     ) -> Engine {
         let n = args.sensors.clamp(1, usize::from(u8::MAX));
         let mesh = args.mesh.max(1);
@@ -442,7 +455,7 @@ impl Engine {
             date: wall.date(),
             rec: None,
             flash: None,
-            tare_log: VecDeque::with_capacity(TARE_LOG_LINES),
+            tare_log: settings_message.into_iter().collect(),
             tare_run: None,
             stats_since: wall,
             spike_note: String::new(),
@@ -649,6 +662,7 @@ impl Engine {
     pub(crate) fn save_settings(&mut self) {
         if let Err(e) = save_settings(&self.paths.settings_path(), &self.settings) {
             self.log.warn(&format!("could not save the settings: {e}"));
+            self.tare_text(format!("! could not save settings: {e}"));
         }
         *lock(&self.shared.settings) = self.settings.clone();
         self.emit(EngineEvent::SettingsChanged(self.settings.to_json()));

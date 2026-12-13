@@ -8,6 +8,7 @@ import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { TONE_TEXT } from "../components/tone";
 import { BAUD } from "../lib/serial";
+import { usePending } from "../lib/usePending";
 import { useApp } from "../state/store";
 
 const CAPTION = `SERIAL PORT   ·   USB-UART  ${BAUD} 8N1`;
@@ -46,13 +47,27 @@ function portText(port: PortEntry, live: boolean): string {
   return `${live ? "● " : ""}${port.device}${desc ? `  ·  ${desc}` : ""}`;
 }
 
+/** The buttons that send a command, each disabled until its answer is in. */
+type Action = "scan" | "connect" | "demo" | "replay" | "exports" | "recordings";
+
 /** A source to pick, in the ok colour while it is the one in use. */
-function SourceButton({ live, onClick, children }: { live: boolean; onClick(): void; children: ReactNode }) {
+function SourceButton({
+  live,
+  disabled = false,
+  onClick,
+  children,
+}: {
+  live: boolean;
+  disabled?: boolean;
+  onClick(): void;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={onClick}
-      className={`inline-flex min-h-8 min-w-0 flex-1 items-center whitespace-pre rounded-sm border border-line bg-raised px-3 text-xs font-semibold tracking-wide transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] hover:bg-hover ${
+      className={`inline-flex min-h-8 min-w-0 flex-1 items-center whitespace-pre rounded-sm border border-line bg-raised px-3 text-xs font-semibold tracking-wide transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] hover:bg-hover disabled:opacity-50 ${
         live ? "text-ok" : "text-ink"
       }`}
     >
@@ -79,6 +94,7 @@ export function Connection() {
   const [shown, setShown] = useState<string | null>(null);
   /** A recording command is on its way: RECORD takes no second click until it is answered. */
   const [recordBusy, setRecordBusy] = useState(false);
+  const [pending, guard] = usePending<Action>();
   const active = activePort(link);
 
   /** Lists the ports again; the port shown stays, else the one in use, else the first. */
@@ -142,23 +158,31 @@ export function Connection() {
             {port ? portText(port, live) : ports ? "NO COM PORT FOUND" : "—"}
           </SourceButton>
           <Button title="next port" onClick={() => step(1)}>▶</Button>
-          <Button onClick={() => void scan()}>SCAN</Button>
+          <Button disabled={pending.has("scan")} onClick={() => void guard("scan", scan)}>
+            SCAN
+          </Button>
           <Button
             variant="primary"
-            disabled={port === null}
-            onClick={() => port && void connect({ kind: "serial", port: port.device })}
+            disabled={port === null || pending.has("connect")}
+            onClick={() => port && void guard("connect", () => connect({ kind: "serial", port: port.device }))}
           >
             {live ? "RECONNECT" : "CONNECT"}
           </Button>
         </div>
         <Row caption="DEMO">
-          <SourceButton live={link?.demo ?? false} onClick={() => void connect({ kind: "demo" })}>
+          <SourceButton
+            live={link?.demo ?? false}
+            disabled={pending.has("demo")}
+            onClick={() => void guard("demo", () => connect({ kind: "demo" }))}
+          >
             {DEMO_TEXT}
           </SourceButton>
         </Row>
         <Row caption="REPLAY">
           <span className="min-w-0 flex-1 text-xs text-muted">the frames file of a recording (*_frames.csv)</span>
-          <Button onClick={() => void replay()}>OPEN RECORDING</Button>
+          <Button disabled={pending.has("replay")} onClick={() => void guard("replay", replay)}>
+            OPEN RECORDING
+          </Button>
         </Row>
         <Row caption="LINK">
           <span className={`num min-w-0 flex-1 whitespace-pre text-sm font-semibold ${TONE_TEXT[linkTone]}`}>
@@ -174,12 +198,20 @@ export function Connection() {
           </Button>
         </Row>
         <Row caption="EXPORTS">
-          <Button aria-label="OPEN FOLDER exports" onClick={() => void run("open_folder", { kind: "exports" })}>
+          <Button
+            aria-label="OPEN FOLDER exports"
+            disabled={pending.has("exports")}
+            onClick={() => void guard("exports", () => run("open_folder", { kind: "exports" }))}
+          >
             OPEN FOLDER
           </Button>
         </Row>
         <Row caption="RECORDINGS">
-          <Button aria-label="OPEN FOLDER recordings" onClick={() => void run("open_folder", { kind: "recordings" })}>
+          <Button
+            aria-label="OPEN FOLDER recordings"
+            disabled={pending.has("recordings")}
+            onClick={() => void guard("recordings", () => run("open_folder", { kind: "recordings" }))}
+          >
             OPEN FOLDER
           </Button>
         </Row>
