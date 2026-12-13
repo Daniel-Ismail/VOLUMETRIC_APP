@@ -47,12 +47,12 @@ function toast(text: string, tone: Tone, ms: number) {
   useApp.getState().pushToast(text, tone, ms);
 }
 
-/** A chart's title with its subtitle to the right, spaces kept. */
+/** A chart's title with its subtitle to the right (under it when there is no room), spaces kept. */
 function Heading({ title, sub }: { title: string; sub?: string }) {
   return (
-    <h3 className="flex min-w-0 items-baseline gap-2 text-xs">
+    <h3 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
       <span className="shrink-0 font-bold tracking-wide text-ink">{title}</span>
-      {sub && <span className="truncate whitespace-pre text-muted">{sub}</span>}
+      {sub && <span className="overflow-hidden whitespace-pre text-muted">{sub}</span>}
     </h3>
   );
 }
@@ -80,12 +80,12 @@ function Status({ status }: { status: DashboardData["status"] | undefined }) {
       <div className="flex flex-col gap-1 rounded-md border border-line bg-raised p-2 text-xs">
         {status && (
           <>
-            <p className={`truncate whitespace-pre font-bold ${TONE_TEXT[status.state[1]]}`}>{status.state[0]}</p>
+            <p className={`overflow-hidden whitespace-pre font-bold ${TONE_TEXT[status.state[1]]}`}>{status.state[0]}</p>
             <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 leading-4">
               {status.rows.map(([key, text]) => (
                 <div key={key} className="contents">
                   <dt className="font-bold text-muted">{key}</dt>
-                  <dd className="truncate whitespace-pre text-ink">{text}</dd>
+                  <dd className="overflow-hidden whitespace-pre text-ink">{text}</dd>
                 </div>
               ))}
             </dl>
@@ -159,37 +159,37 @@ export function Dashboard() {
 
   return (
     <div className="flex h-full min-h-[520px] min-w-[960px] flex-col gap-2 p-2">
-      <header className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-col">
-          <h2 className="text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--color-console)] [paint-order:stroke_fill]">
+      <header className="flex flex-col gap-1">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="shrink-0 text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--color-console)] [paint-order:stroke_fill]">
             BELT DASHBOARD
           </h2>
-          <p className="truncate whitespace-pre text-xs text-muted">{data?.subtitle ?? ""}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            {RANGES.map(([key, text]) => (
+              <Button
+                key={key}
+                variant={key === range ? "primary" : "normal"}
+                aria-pressed={key === range}
+                onClick={() => setRange(key)}
+              >
+                {text}
+              </Button>
+            ))}
+            <Button onClick={() => openPanel("export")}>EXPORT</Button>
+            {(
+              [
+                ["reset_total", "RESET TOTAL"],
+                ["set_centre", "SET CENTRE"],
+                ["export_volume_csv", "SAVE CSV"],
+              ] as const
+            ).map(([cmd, text]) => (
+              <Button key={cmd} disabled={pending.has(cmd)} onClick={() => void run(cmd)}>
+                {text}
+              </Button>
+            ))}
+          </div>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          {RANGES.map(([key, text]) => (
-            <Button
-              key={key}
-              variant={key === range ? "primary" : "normal"}
-              aria-pressed={key === range}
-              onClick={() => setRange(key)}
-            >
-              {text}
-            </Button>
-          ))}
-          <Button onClick={() => openPanel("export")}>EXPORT</Button>
-          {(
-            [
-              ["reset_total", "RESET TOTAL"],
-              ["set_centre", "SET CENTRE"],
-              ["export_volume_csv", "SAVE CSV"],
-            ] as const
-          ).map(([cmd, text]) => (
-            <Button key={cmd} disabled={pending.has(cmd)} onClick={() => void run(cmd)}>
-              {text}
-            </Button>
-          ))}
-        </div>
+        <p className="overflow-hidden whitespace-pre text-xs text-muted">{data?.subtitle ?? ""}</p>
       </header>
 
       <div className="grid grid-cols-7 gap-2">
@@ -228,7 +228,7 @@ export function Dashboard() {
           </Section>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
           <Section title="MEASURED BELT SPEED" sub="last 10 minutes  ·  dashed = the set or board speed">
             {tr && (
               <Trend

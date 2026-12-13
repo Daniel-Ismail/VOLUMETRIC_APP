@@ -1,7 +1,7 @@
 // BELT TRACKING gauge: the belt seen from above with the set centre, the wander limits, the
 // swing of the load as a band and the load centre now as a dot, and the engine's text under it.
 
-import { useRef } from "react";
+import { useEffect, useState } from "react";
 import type { DashboardData, Tone } from "../../backend/types";
 import { TONE_TEXT } from "../../components/tone";
 import { fitRange } from "../../lib/fit";
@@ -24,9 +24,8 @@ const MARK_Y = 16;
 
 export function Gauge({ gauge }: { gauge: DashboardData["gauge"] }) {
   /** The x range in the display unit, kept between updates; the viewer starts at ±100. */
-  const range = useRef<[number, number]>([-100, 100]);
-  range.current = fitRange(range.current, -gauge.reach, gauge.reach, true);
-  const [lo, hi] = range.current;
+  const [[lo, hi], setRange] = useState<[number, number]>([-100, 100]);
+  useEffect(() => setRange((r) => fitRange(r, -gauge.reach, gauge.reach, true)), [gauge.reach]);
   /** A position across the belt as a share of the strip's width. */
   const at = (v: number) => `${((v - lo) / (hi - lo)) * 100}%`;
   const { offset, pp, lim } = gauge;
@@ -37,8 +36,8 @@ export function Gauge({ gauge }: { gauge: DashboardData["gauge"] }) {
       <svg role="img" aria-label="BELT TRACKING gauge" width="100%" height={STRIP_H} className="block overflow-visible">
         <rect x="0.5" y="0.5" width="100%" height={STRIP_H - 1} className="fill-raised stroke-line" strokeWidth={1} />
         <line x1={at(0)} x2={at(0)} y1={0} y2={STRIP_H} className="stroke-muted" strokeWidth={1} />
-        {[lim, -lim].map((v) => (
-          <line key={v} x1={at(v)} x2={at(v)} y1={0} y2={STRIP_H} className="stroke-bad" strokeWidth={1} strokeDasharray="4 3" />
+        {[lim, -lim].map((v, i) => (
+          <line key={i} data-part="limit" x1={at(v)} x2={at(v)} y1={0} y2={STRIP_H} className="stroke-bad" strokeWidth={1} strokeDasharray="4 3" />
         ))}
         {have && pp > 0 && (
           <rect
@@ -64,7 +63,7 @@ export function Gauge({ gauge }: { gauge: DashboardData["gauge"] }) {
       </svg>
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="shrink-0 text-muted">◄ LEFT</span>
-        <span className={`min-w-0 truncate whitespace-pre font-bold ${TONE_TEXT[gauge.tone]}`}>{gauge.text}</span>
+        <span className={`min-w-0 overflow-hidden whitespace-pre font-bold ${TONE_TEXT[gauge.tone]}`}>{gauge.text}</span>
         <span className="shrink-0 text-muted">RIGHT ►</span>
       </div>
     </div>

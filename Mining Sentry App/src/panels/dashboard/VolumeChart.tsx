@@ -114,6 +114,8 @@ function chartOption(d: DashboardData, left: [number, number], right: [number, n
       },
     },
     legend: {
+      // A key, as the viewer's: clicking it hides nothing.
+      selectedMode: false,
       left: GRID.left,
       top: 24,
       itemWidth: 12,
@@ -189,6 +191,8 @@ export function VolumeChart({ data }: { data: DashboardData }) {
   /** The fitted ranges of the bar and the cumulative axes, kept between updates. */
   const left = useRef<[number, number]>([0, 1]);
   const right = useRef<[number, number]>([0, 1]);
+  /** The range last drawn: a new one replaces the whole option, a new reply merges into it. */
+  const drawn = useRef<DashboardData["range"] | null>(null);
 
   useEffect(() => {
     if (typeof ResizeObserver === "undefined" || !holder.current) return;
@@ -209,7 +213,9 @@ export function VolumeChart({ data }: { data: DashboardData }) {
     const cum = data.buckets.length ? data.buckets[data.buckets.length - 1].cum : 0;
     left.current = fitRange(left.current, 0, finiteMax(vols));
     right.current = fitRange(right.current, 0, cum);
-    chart.current?.setOption(chartOption(data, left.current, right.current), { notMerge: true });
+    if (!chart.current) return;
+    chart.current.setOption(chartOption(data, left.current, right.current), { notMerge: drawn.current !== data.range });
+    drawn.current = data.range;
   }, [data, size, theme]);
 
   return (

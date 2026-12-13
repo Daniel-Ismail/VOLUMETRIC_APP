@@ -1,4 +1,4 @@
-import { fireEvent, getDefaultNormalizer, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, getDefaultNormalizer, render, screen, waitFor } from "@testing-library/react";
 import { backend } from "../backend";
 import { useApp } from "../state/store";
 import { Dashboard } from "./Dashboard";
@@ -15,8 +15,22 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
+
+/** Answers `cmd` with a reply held until the returned function is called; the rest as the mock. */
+function holdReply(cmd: string, reply: string) {
+  const b = backend();
+  const real = b.invoke.bind(b);
+  let release = () => {};
+  const invoke = vi.spyOn(b, "invoke").mockImplementation((name: string, args?: Record<string, unknown>) =>
+    name === cmd
+      ? new Promise<never>((resolve) => (release = () => resolve(reply as never)))
+      : real(name, args),
+  );
+  return { invoke, release: () => release() };
+}
 
 test("renders the seven tiles and switches the range", async () => {
   const invoke = vi.spyOn(backend(), "invoke");
@@ -59,4 +73,36 @@ test("SAVE CSV toasts the reply", async () => {
   await waitFor(() =>
     expect(useApp.getState().toasts.map((t) => [t.text, t.tone])).toContainEqual([saved, "ok"]),
   );
+});
+
+test("a command's button stays disabled until it answers", async () => {
+  const { invoke, release } = holdReply("set_centre", "load centre: nothing on the belt");
+  render(<Dashboard />);
+  await screen.findByText("since midnight");
+  const button = screen.getByRole("button", { name: "SET CENTRE" });
+
+  fireEvent.click(button);
+  fireEvent.click(button);
+
+  expect(button).toBeDisabled();
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "set_centre")).toHaveLength(1);
+  expect(screen.getByRole("button", { name: "SAVE CSV" })).toBeEnabled();
+  await act(async () => release());
+  expect(button).toBeEnabled();
+});
+
+test("polls once a second and stops when closed", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const invoke = vi.spyOn(backend(), "invoke");
+  const polls = () => invoke.mock.calls.filter(([cmd]) => cmd === "dashboard_data").length;
+  const { unmount } = render(<Dashboard />);
+  await screen.findByText("since midnight");
+  expect(polls()).toBe(1);
+
+  for (let i = 0; i < 3; i++) await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(polls()).toBe(4);
+
+  unmount();
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(polls()).toBe(4);
 });

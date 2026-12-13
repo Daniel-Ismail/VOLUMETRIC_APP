@@ -7,7 +7,7 @@ export type TileProps = TileHead & {
   className?: string;
 };
 
-/** A key figure: caption, value with its unit, and a sub line, each in its tone. */
+/** A key figure: caption, value with its unit, and a sub line, each in its tone; long texts are cut. */
 export function Tile({ caption, value, unit, tone, sub, sub_tone, color, className = "" }: TileProps) {
   return (
     <div
@@ -20,12 +20,12 @@ export function Tile({ caption, value, unit, tone, sub, sub_tone, color, classNa
         {unit && <span className="text-xs text-muted">{unit}</span>}
       </span>
       <span
-        className={`num truncate text-lg font-semibold ${color ? "" : TONE_TEXT[tone]}`}
+        className={`num overflow-hidden whitespace-pre text-lg font-semibold ${color ? "" : TONE_TEXT[tone]}`}
         style={color ? { color } : undefined}
       >
         {value}
       </span>
-      {sub && <span className={`whitespace-pre text-xs ${TONE_TEXT[sub_tone]}`}>{sub}</span>}
+      {sub && <span className={`overflow-hidden whitespace-pre text-xs ${TONE_TEXT[sub_tone]}`}>{sub}</span>}
     </div>
   );
 }

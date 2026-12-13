@@ -69,8 +69,8 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
   const range = asked in kinds ? (asked as keyof typeof kinds) : "day";
   const k = kinds[range];
   // Bucket starts on the local wall clock, published as Unix ms as the engine does.
-  const zone = localMs() - Date.now();
-  const end = Math.floor(localMs() / k.step) * k.step - zone;
+  const zone = -new Date().getTimezoneOffset() * 60_000;
+  const end = Math.floor((Date.now() + zone) / k.step) * k.step - zone;
   let cum = 0;
   const buckets = Array.from({ length: k.count }, (_, i) => {
     const vol = (k.step / 60_000) * (30 + 20 * Math.sin(i / 3)) * (i % 11 === 5 ? 0 : 1);
