@@ -1,0 +1,6 @@
+import { CHART_FONT, chartFont } from "./chartAxes";
+
+test("chart fonts are built from a size and the family", () => {
+  expect(CHART_FONT).toBe("11px 'Inter Variable', system-ui, sans-serif");
+  expect(chartFont(22, true)).toBe("700 22px 'Inter Variable', system-ui, sans-serif");
+});

@@ -5,12 +5,12 @@ import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import type { SpikeBins } from "../../backend/types";
+import { axisStyle, CHART_FONT_PX, chartFont, Y_AXIS_SIZE } from "../../lib/chartAxes";
 import { finiteMax, fitLog } from "../../lib/fit";
 import { fmtCompact } from "../../lib/format";
 import { SIGNAL_COLOURS } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
-import { BOLD, FONT, axisStyle } from "./axes";
 
 /** The bottom of the log axis, so a bin of one still shows. */
 const FLOOR = 0.8;
@@ -61,10 +61,10 @@ export function Histogram({ label, bins, range, xLabel, line, colour, side }: Hi
         y: { distr: 3, range: () => [FLOOR, top.current] },
       },
       axes: [
-        { ...axis, label: xLabel, labelSize: 16, labelFont: FONT, size: 24 },
+        { ...axis, label: xLabel, labelSize: 16, size: 24 },
         {
           ...axis,
-          size: 48,
+          size: Y_AXIS_SIZE,
           splits: () => decades(top.current),
           // Every decade keeps its label.
           filter: (_u, splits) => splits,
@@ -101,7 +101,7 @@ export function Histogram({ label, bins, range, xLabel, line, colour, side }: Hi
             ctx.lineTo(px, bbox.top + bbox.height);
             ctx.stroke();
             ctx.fillStyle = colour;
-            ctx.font = BOLD.replace("11px", `${Math.round(11 * r)}px`);
+            ctx.font = chartFont(Math.round(CHART_FONT_PX * r), true);
             ctx.textAlign = side;
             ctx.textBaseline = "top";
             ctx.fillText(text, px, bbox.top + 0.07 * bbox.height);

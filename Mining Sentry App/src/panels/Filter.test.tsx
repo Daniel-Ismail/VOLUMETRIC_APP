@@ -1,4 +1,4 @@
-import { fireEvent, getDefaultNormalizer, render, screen } from "@testing-library/react";
+import { act, fireEvent, getDefaultNormalizer, render, screen } from "@testing-library/react";
 import { backend } from "../backend";
 import { decodeSnapshot } from "../backend/decode";
 import { mockBackend } from "../backend/mock";
@@ -91,4 +91,20 @@ test("FILL takes no second click until the settings are back", async () => {
 
   expect(invoke).toHaveBeenCalledTimes(1);
   expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { fill_mode: "avg" } });
+});
+
+test("RESET COUNTERS says so", async () => {
+  let release = () => {};
+  const invoke = vi
+    .spyOn(backend(), "invoke")
+    .mockImplementation(() => new Promise<never>((resolve) => (release = () => resolve(null as never))));
+  render(<Filter />);
+  const button = screen.getByRole("button", { name: "RESET COUNTERS" });
+
+  fireEvent.click(button);
+
+  expect(invoke).toHaveBeenCalledWith("spike_reset");
+  expect(useApp.getState().toasts).toEqual([]);
+  await act(async () => release());
+  expect(useApp.getState().toasts.map((t) => [t.text, t.tone])).toEqual([["counters reset", "ok"]]);
 });

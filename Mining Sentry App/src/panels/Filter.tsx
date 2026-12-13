@@ -22,6 +22,8 @@ const FILL_FLASH = `fill square: ${FILL_AROUND_MIN} .. ${FILL_AROUND_MAX} zones 
 /** How long the fill square message stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;
 const ERROR_MS = 6000;
+/** What RESET COUNTERS says when done, as the viewer's note. */
+const RESET_TEXT = "counters reset";
 
 type FillMode = Settings["fill_mode"];
 const NEXT_FILL: Record<FillMode, FillMode> = { hold: "avg", avg: "zero", zero: "hold" };
@@ -77,6 +79,8 @@ export function Filter() {
     setBusy(true);
     try {
       await (args === undefined ? backend().invoke(cmd) : backend().invoke(cmd, args));
+      // The engine shows its note only in the spike monitor's subtitle; here the toast says it.
+      if (cmd === "spike_reset") useApp.getState().pushToast(RESET_TEXT, "ok", FLASH_MS);
     } catch (err) {
       useApp.getState().pushToast(String(err), "bad", ERROR_MS);
     } finally {

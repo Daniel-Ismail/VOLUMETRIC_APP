@@ -17,7 +17,7 @@ function channels(hex: string): number[] {
 
 /** The colour at `t` (clamped to 0..1, NaN as 0) as "#RRGGBB", linear in RGB between stops. */
 export function spikeColor(t: number): string {
-  const x = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
+  const x = Number.isNaN(t) ? 0 : Math.min(1, Math.max(0, t));
   let i = 1;
   while (i < SPIKE_CMAP.length - 1 && SPIKE_CMAP[i][0] < x) i++;
   const [t0, c0] = SPIKE_CMAP[i - 1];

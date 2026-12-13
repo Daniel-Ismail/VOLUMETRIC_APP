@@ -14,6 +14,10 @@ export function spikeData(st: MockState, t: number): SpikeData {
   const zones = frames * RES * RES;
   const share = zones > 0 ? (100 * st.lone) / zones : 0;
   const hits = () => Array.from({ length: RES * RES }, () => (frames > 0 ? Math.max(0, Math.round(4 * rnd())) : 0));
+  // Each sensor sees a third of the frames and of the lone spikes.
+  const sensorFrames = Math.round(frames / N);
+  const sensorLone = Math.round(st.lone / N);
+  const sensorShare = sensorFrames > 0 ? (100 * sensorLone) / (sensorFrames * RES * RES) : 0;
   const heat = Array.from({ length: N }, (_, i) => {
     const h = hits();
     return {
@@ -21,7 +25,7 @@ export function spikeData(st: MockState, t: number): SpikeData {
       res: RES,
       hits: h,
       max_text: `max ${Math.max(...h)} in one zone`,
-      text: `${withSeparators(String(frames / N))} frames${SEP}${fmtFixed(share, 2)} %\ntoo high 0${SEP}lone ${Math.round(st.lone / N)}`,
+      text: `${withSeparators(String(sensorFrames))} frames${SEP}${fmtFixed(sensorShare, 2)} %\ntoo high 0${SEP}lone ${sensorLone}`,
     };
   });
   const bins = (n: number) => ({

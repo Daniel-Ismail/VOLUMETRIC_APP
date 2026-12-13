@@ -1,8 +1,10 @@
 import { act, fireEvent, getDefaultNormalizer, render, screen } from "@testing-library/react";
 import { backend } from "../backend";
+import { mockBackend } from "../backend/mock";
 import type { SpikeData } from "../backend/types";
 import { useApp } from "../state/store";
 import { SpikeMonitor, spikeColor } from "./SpikeMonitor";
+import { Heatmap } from "./spike/Heatmap";
 
 /** Texts as written, space for space. */
 const exact = { normalizer: getDefaultNormalizer({ collapseWhitespace: false }) };
@@ -97,6 +99,8 @@ test("spikeColor runs from the panel colour to dark red", () => {
   expect(spikeColor(0.45)).toBe("#F7A23B");
   expect(spikeColor(-1)).toBe("#F5F8FB");
   expect(spikeColor(2)).toBe("#9E1B32");
+  expect(spikeColor(Number.POSITIVE_INFINITY)).toBe("#9E1B32");
+  expect(spikeColor(Number.NaN)).toBe("#F5F8FB");
 });
 
 test("RESET COUNTERS calls spike_reset", async () => {
@@ -157,12 +161,34 @@ test("polls once a second and stops when closed", async () => {
 });
 
 test("the mock zeroes the counters on reset", async () => {
-  const b = backend();
-  await b.invoke("spike_reset");
-  const data = await b.invoke<SpikeData>("spike_data");
+  // A mock of its own, so the shared one keeps no note.
+  const mock = mockBackend();
+  try {
+    await mock.invoke("spike_reset");
+    const data = await mock.invoke<SpikeData>("spike_data");
 
-  const [, high, lone, confirmed] = data.tiles;
-  expect([high, lone, confirmed].map((t) => t.value)).toEqual(["0", "0", "0"]);
-  expect(data.note).toBe("counters reset");
-  expect(data.subtitle.endsWith("  ·  counters reset")).toBe(true);
+    const [, high, lone, confirmed] = data.tiles;
+    expect([high, lone, confirmed].map((t) => t.value)).toEqual(["0", "0", "0"]);
+    expect(data.note).toBe("counters reset");
+    expect(data.subtitle.endsWith("  ·  counters reset")).toBe(true);
+  } finally {
+    mock.dispose();
+  }
+});
+
+test("a heat map draws row 0 at the bottom", () => {
+  const cells: [x: number, y: number, colour: string][] = [];
+  const ctx = {
+    fillStyle: "",
+    fillRect(x: number, y: number) {
+      cells.push([x, y, this.fillStyle]);
+    },
+  };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+  // 2×2 zones: only row 0, column 1 has hits.
+  render(<Heatmap map={{ sensor: 1, res: 2, hits: [0, 4, 0, 0], max_text: "max 4 in one zone", text: "" }} vmax={4} />);
+
+  expect(cells).toHaveLength(4);
+  expect(cells.filter(([, , c]) => c === "#9E1B32")).toEqual([[1, 1, "#9E1B32"]]);
+  expect(cells.filter(([, , c]) => c === "#F5F8FB").map(([x, y]) => [x, y])).toEqual([[0, 1], [0, 0], [1, 0]]);
 });

@@ -5,12 +5,12 @@ import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import type { SpikeData } from "../../backend/types";
+import { axisStyle, Y_AXIS_SIZE } from "../../lib/chartAxes";
 import { finiteMax, fitLinear } from "../../lib/fit";
 import { fmtCompact } from "../../lib/format";
 import { SIGNAL_COLOURS } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
-import { FONT, axisStyle } from "./axes";
 
 const SERIES = [
   { name: "too high", colour: SIGNAL_COLOURS.bad },
@@ -53,8 +53,8 @@ export function RateChart({ history }: { history: SpikeData["history"] }) {
         y: { range: () => [0, top.current] },
       },
       axes: [
-        { ...axis, label: "seconds ago", labelSize: 16, labelFont: FONT, size: 24 },
-        { ...axis, size: 40, values: (_u, splits) => splits.map((v) => fmtCompact(v, 3)) },
+        { ...axis, label: "seconds ago", labelSize: 16, size: 24 },
+        { ...axis, size: Y_AXIS_SIZE, values: (_u, splits) => splits.map((v) => fmtCompact(v, 3)) },
       ],
       series: [
         {},

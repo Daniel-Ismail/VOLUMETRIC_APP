@@ -4,13 +4,12 @@
 import { useEffect, useRef } from "react";
 import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
+import { axisStyle, Y_AXIS_SIZE } from "../../lib/chartAxes";
 import { fitRange } from "../../lib/fit";
 import { fmtCompact } from "../../lib/format";
-import { themeColour } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
 
-const FONT = "11px 'Inter Variable', system-ui, sans-serif";
 /** The x axis: minutes before now, ticks every 2 minutes. */
 const X_TICKS = [-10, -8, -6, -4, -2, 0];
 
@@ -52,13 +51,7 @@ export function Trend({ label, x, y, colour, lo, hi, sym = false, levels = [], x
 
   useEffect(() => {
     if (!ready || !box.current) return;
-    const axis = {
-      stroke: themeColour("muted"),
-      font: FONT,
-      labelFont: FONT,
-      grid: { stroke: themeColour("line"), width: 0.5 },
-      ticks: { stroke: themeColour("line"), width: 1, size: 3 },
-    };
+    const axis = axisStyle();
     const opts: uPlot.Options = {
       width: size.w,
       height: size.h,
@@ -76,7 +69,7 @@ export function Trend({ label, x, y, colour, lo, hi, sym = false, levels = [], x
           ...(xLabel ? { label: "minutes ago", labelSize: 16 } : {}),
           size: 24,
         },
-        { ...axis, size: 48, values: (_u, splits) => splits.map((v) => fmtCompact(v, 3)) },
+        { ...axis, size: Y_AXIS_SIZE, values: (_u, splits) => splits.map((v) => fmtCompact(v, 3)) },
       ],
       series: [{}, { stroke: colour, width: 1.3, points: { show: false }, spanGaps: false }],
       hooks: {

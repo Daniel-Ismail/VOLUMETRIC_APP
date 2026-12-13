@@ -20,7 +20,7 @@ const TABS_HEIGHT = 0.32;
 /** Panels that open as a floating group, with their size (px). */
 const FLOATING: Partial<Record<PanelId, { width: number; height: number }>> = {
   dashboard: { width: 1280, height: 592 },
-  spike: { width: 940, height: 570 },
+  spike: { width: 1200, height: 570 },
   export: { width: 720, height: 380 },
   settings: { width: 560, height: 520 },
   connection: { width: 560, height: 480 },
