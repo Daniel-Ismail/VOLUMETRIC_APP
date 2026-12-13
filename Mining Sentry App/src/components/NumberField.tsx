@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FocusEvent } from "react";
 
 export interface NumberFieldProps {
   label?: string;
@@ -22,10 +22,10 @@ export interface NumberFieldProps {
   /** Called with the text as it is typed, before it is committed. */
   onText?(text: string): void;
   /**
-   * Whether leaving the field commits the typed text (the default). Without it the text waits
-   * for Enter or for the panel to take it some other way.
+   * Whether leaving the field commits the typed text (the default), or a test of where focus
+   * goes; when it says no, the text waits for Enter or for the panel to take it.
    */
-  commitOnBlur?: boolean;
+  commitOnBlur?: boolean | ((e: FocusEvent<HTMLInputElement>) => boolean);
   /** An empty field commits null; otherwise it is refused. */
   allowEmpty?: boolean;
   min?: number;
@@ -93,7 +93,9 @@ export function NumberField({
             setText(e.target.value);
             onText?.(e.target.value);
           }}
-          onBlur={commitOnBlur ? commit : undefined}
+          onBlur={(e) => {
+            if (typeof commitOnBlur === "function" ? commitOnBlur(e) : commitOnBlur) commit();
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter") commit();
             if (e.key === "Escape") {

@@ -31,7 +31,7 @@ const ERROR_MS = 6000;
 const FALLBACK_NOTE = "The folder beside the program is not writable; data is kept in";
 
 type Folder = "data" | "exports" | "log";
-type Choice = "units" | "time_base" | "theme" | "palette" | "geometry" | "retention";
+type Choice = "units" | "time_base" | "theme" | "palette" | "geometry";
 
 const TIME_BASES = [
   { value: "min", label: "PER MIN" },
@@ -116,6 +116,8 @@ export function Settings() {
   const drafts = useRef<Partial<Record<GeometryKey, string>>>({});
   /** Changed to show the stored geometry again in both fields. */
   const [fieldsKey, setFieldsKey] = useState(0);
+  /** APPLY's id: leaving a geometry field for APPLY leaves its text to APPLY. */
+  const applyId = useId();
 
   const unit = settings?.units;
   const height = settings?.belt_height;
@@ -152,7 +154,7 @@ export function Settings() {
     toast(`${g.name}: ${fmtIn(g.min, u)} .. ${fmtIn(g.max, u)} ${u}`, "warn", FLASH_MS);
   }
 
-  /** ENTER in a geometry field: that key alone. */
+  /** ENTER in a geometry field, or leaving it for anything but APPLY: that key alone. */
   function commitGeometry(key: GeometryKey, v: number | null) {
     delete drafts.current[key];
     const mm = typedMm(v, u);
@@ -184,9 +186,9 @@ export function Settings() {
   }
 
   function commitRetention(v: number | null) {
-    if (v === null || Number.isNaN(v) || v < RETENTION_MIN || v > RETENTION_MAX) return false;
+    if (v === null || !Number.isInteger(v) || v < RETENTION_MIN || v > RETENTION_MAX) return false;
     if (v === settings!.retention_days) return;
-    return write("retention", { retention_days: v });
+    return sendSettings({ retention_days: v }, toastRejected);
   }
 
   async function open(kind: Folder) {
@@ -207,7 +209,7 @@ export function Settings() {
         label={`${label}  (${u})`}
         value={settings![key]}
         format={(mm) => fmtIn(mm, u)}
-        commitOnBlur={false}
+        commitOnBlur={(e) => (e.relatedTarget as HTMLElement | null)?.id !== applyId}
         onText={(text) => {
           drafts.current[key] = text;
         }}
@@ -224,7 +226,7 @@ export function Settings() {
         <div className="flex flex-wrap items-end gap-2">
           {geometryField("belt_height", "BELT HEIGHT")}
           {geometryField("spacing", "SPACING")}
-          <Button variant="primary" disabled={pending.geometry} onClick={() => void apply()}>
+          <Button id={applyId} variant="primary" disabled={pending.geometry} onClick={() => void apply()}>
             APPLY
           </Button>
         </div>

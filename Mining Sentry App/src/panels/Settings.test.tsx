@@ -81,6 +81,30 @@ test("ENTER in one field leaves the other field's typed value for APPLY", async 
   expect(invoke).toHaveBeenLastCalledWith("settings_set", { patch: { belt_height: 850, spacing: 450 } });
 });
 
+test("leaving a geometry field commits it, unless focus goes to APPLY", async () => {
+  useApp.getState().setSettings(await mockSettings({ units: "cm" }));
+  const invoke = vi.spyOn(backend(), "invoke").mockImplementation(() => new Promise(() => {}));
+  render(<Settings />);
+  const apply = screen.getByRole("button", { name: "APPLY" });
+  const spacing = screen.getByLabelText(/^SPACING/);
+
+  fireEvent.blur(typeInto(/^BELT HEIGHT/, "85"), { relatedTarget: apply });
+  expect(invoke).not.toHaveBeenCalled();
+
+  fireEvent.blur(screen.getByLabelText(/^BELT HEIGHT/), { relatedTarget: spacing });
+  expect(invoke.mock.calls).toEqual([["settings_set", { patch: { belt_height: 850 } }]]);
+});
+
+test("inches are converted with the viewer's rounding", async () => {
+  useApp.getState().setSettings(await mockSettings({ units: "in" }));
+  const invoke = vi.spyOn(backend(), "invoke");
+  render(<Settings />);
+
+  fireEvent.keyDown(typeInto(/^BELT HEIGHT/, "31.5"), { key: "Enter" });
+
+  expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { belt_height: 800.1 } });
+});
+
 test("a height out of range is refused with its range in the display unit", async () => {
   useApp.getState().setSettings(await mockSettings({ units: "cm" }));
   const invoke = vi.spyOn(backend(), "invoke");
@@ -177,7 +201,7 @@ test("the folders show a dash until the app's facts arrive", async () => {
   useApp.getState().setSettings(await mockSettings());
   render(<Settings />);
 
-  expect(screen.getAllByText("—").length).toBeGreaterThanOrEqual(5);
+  expect(screen.getAllByText("—")).toHaveLength(6);
 });
 
 test("the OPEN buttons open their folder and wait for the answer", async () => {
@@ -200,7 +224,7 @@ test("the OPEN buttons open their folder and wait for the answer", async () => {
   expect(data).toBeDisabled();
 });
 
-test("retention days out of range are refused", async () => {
+test("retention days out of range or not whole are refused", async () => {
   useApp.getState().setSettings(await mockSettings({ retention_days: 30 }));
   const invoke = vi.spyOn(backend(), "invoke");
   render(<Settings />);
@@ -209,6 +233,10 @@ test("retention days out of range are refused", async () => {
   fireEvent.keyDown(box, { key: "Enter" });
   expect(toastTexts()).toEqual(["retention: 1 .. 365 days"]);
   expect(box.value).toBe("30");
+
+  fireEvent.keyDown(typeInto(/^RETENTION/, "12.5"), { key: "Enter" });
+  expect(toastTexts()).toEqual(["retention: 1 .. 365 days", "retention: 1 .. 365 days"]);
+  expect(invoke).not.toHaveBeenCalled();
 
   fireEvent.keyDown(typeInto(/^RETENTION/, "90"), { key: "Enter" });
   expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { retention_days: 90 } });
