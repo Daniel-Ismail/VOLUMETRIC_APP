@@ -5,6 +5,7 @@ import type { IDockviewPanelProps } from "dockview-react";
 import type { PanelId } from "./ids";
 import { Belt } from "./Belt";
 import { Connection } from "./Connection";
+import { Dashboard } from "./Dashboard";
 import { Filter } from "./Filter";
 import { KeyFigures } from "./KeyFigures";
 import { Placeholder } from "./Placeholder";
@@ -26,7 +27,7 @@ export const PANEL_COMPONENTS: Record<PanelId, FunctionComponent<IDockviewPanelP
   filter: Filter,
   connection: Connection,
   settings: Settings,
-  dashboard: Placeholder,
+  dashboard: Dashboard,
   spike: Placeholder,
   export: Placeholder,
 };

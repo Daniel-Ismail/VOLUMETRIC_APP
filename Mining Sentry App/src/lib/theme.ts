@@ -76,6 +76,7 @@ export function watchSystemTheme(cb: (dark: boolean) => void): () => void {
 /** The colours that are the same in both themes, as styles/tailwind.css defines them. */
 export const SIGNAL_COLOURS = {
   accent: "#0091d5",
+  ok: "#12a150",
   warn: "#e08600",
   bad: "#d6363c",
 } as const;

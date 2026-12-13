@@ -68,7 +68,9 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
   } as const;
   const range = asked in kinds ? (asked as keyof typeof kinds) : "day";
   const k = kinds[range];
-  const end = Math.floor(localMs() / k.step) * k.step;
+  // Bucket starts on the local wall clock, published as Unix ms as the engine does.
+  const zone = localMs() - Date.now();
+  const end = Math.floor(localMs() / k.step) * k.step - zone;
   let cum = 0;
   const buckets = Array.from({ length: k.count }, (_, i) => {
     const vol = (k.step / 60_000) * (30 + 20 * Math.sin(i / 3)) * (i % 11 === 5 ? 0 : 1);
@@ -78,7 +80,8 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
   /** A speed in mm/s per time base in the display unit. */
   const perTb = (mms: number) => (mms * TBASE[tb]) / UNITS[unit].f;
   const minutes = Array.from({ length: 600 }, (_, i) => (i - 599) / 60);
-  const lim = s.track_max;
+  const f = UNITS[unit].f;
+  const lim = s.track_max / f;
   const measured = fmtSig(perTb(BOX_SPEED_MMS), 4);
   const set = speedText(s.speed, unit, tb);
   const differs = s.speed > 0 && Math.abs(BOX_SPEED_MMS - s.speed) > 0.15 * s.speed;
@@ -106,21 +109,21 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
     trends: {
       minutes,
       flow: minutes.map((m) => 41_000 + 2_000 * Math.sin(m)),
-      offset: minutes.map((m) => -20 + 8 * Math.sin((2 * Math.PI * m * 60) / 20)),
+      offset: minutes.map((m) => (-20 + 8 * Math.sin((2 * Math.PI * m * 60) / 20)) / f),
       speed: minutes.map(() => perTb(BOX_SPEED_MMS)),
       vset: perTb(s.speed),
       lim,
     },
     gauge: {
-      offset: st.centreMm - s.track_ref,
-      pp: 16,
+      offset: offset === null ? null : offset / f,
+      pp: offset === null ? 0 : 16 / f,
       lim,
-      reach: lim * 1.5,
-      state: "ok",
+      reach: Math.max(lim * 1.5, offset === null ? 0 : 1.25 * (Math.abs(offset) + 8) / f),
+      state: offset === null ? "none" : "ok",
       marker_tone: "ok",
       band_tone: "accent",
-      text: `tracking OK${SEP}${centre}${SEP}swing ±${len(8)} ${unit}`,
-      tone: "ok",
+      text: offset === null ? "no load on the belt" : `tracking OK${SEP}${centre}${SEP}swing ±${len(8)} ${unit}`,
+      tone: offset === null ? "muted" : "ok",
     },
     status: {
       state: st.paused ? [`PAUSED${SEP}the total is not counting`, "warn"] : [`LIVE${SEP}counting`, "ok"],
@@ -134,8 +137,10 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
         ["LOG", `1,440 minutes${SEP}mining_sentry.db`],
       ],
     },
-    subtitle: `${k.desc}${SEP}trends: last 10 minutes${SEP}UNITS ${unit}${SEP}${tb === "min" ? "PER MIN" : "PER HOUR"}`,
-    note: "",
+    subtitle:
+      `${k.desc}${SEP}trends: last 10 minutes${SEP}UNITS ${unit}${SEP}${tb === "min" ? "PER MIN" : "PER HOUR"}` +
+      (st.dashNote ? `${SEP}${st.dashNote}` : ""),
+    note: st.dashNote,
   };
 }
 

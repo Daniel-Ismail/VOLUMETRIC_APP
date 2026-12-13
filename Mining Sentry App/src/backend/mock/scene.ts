@@ -127,6 +127,8 @@ export interface MockState {
   sceneFrame: number;
   /** A footer message and when it goes (s on the mock's clock). */
   flash: { text: string; until: number } | null;
+  /** The dashboard's note: what its last button did. */
+  dashNote: string;
 }
 
 /** The state at start: the live manual state on COM3. */
@@ -152,6 +154,7 @@ export function newMockState(): MockState {
     sceneT: 0,
     sceneFrame: 0,
     flash: null,
+    dashNote: "",
   };
 }
 

@@ -20,3 +20,7 @@ globalThis.matchMedia ??= (query: string) =>
     removeListener() {},
     dispatchEvent: () => false,
   }) as MediaQueryList;
+
+// jsdom has no canvas and says so on the console each time one is asked for a context; answer
+// as a browser without that context does. The chart library measures its texts without one.
+HTMLCanvasElement.prototype.getContext = (() => null) as typeof HTMLCanvasElement.prototype.getContext;

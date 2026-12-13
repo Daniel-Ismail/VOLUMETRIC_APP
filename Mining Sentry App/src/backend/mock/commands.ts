@@ -100,6 +100,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       st.liveS = 0;
       st.sinceMs = localMs();
       flash("total reset");
+      st.dashNote = "total reset";
       return "total reset";
     },
     set_centre: () => {
@@ -111,6 +112,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
         text = `load centre set  (${ulen(st.centreMm, unit)} ${unit} from the sensor row)`;
       }
       flash(text);
+      st.dashNote = text;
       return text;
     },
     tare_start: ({ mode, value }) => {
@@ -195,7 +197,12 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       );
     },
     export_spike_csv: () => "C:\\MiningSentry\\exports\\tof_spikes.csv",
-    export_volume_csv: () => "C:\\MiningSentry\\exports\\tof_volume_log.csv",
+    export_volume_csv: () => {
+      const stamp = new Date(localMs()).toISOString().substring(0, 19).replace(/[-:]/g, "").replace("T", "_");
+      const name = `volume_log_${stamp}.csv`;
+      st.dashNote = `saved ${name}`;
+      return `C:\\MiningSentry\\exports\\${name}`;
+    },
     recording_start: () => {
       st.recording = true;
       return "C:\\MiningSentry\\exports\\recordings\\tof_rec.csv";
