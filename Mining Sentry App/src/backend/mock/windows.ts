@@ -153,6 +153,18 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
   };
 }
 
+/** An export period's label as the engine words it: the reset time, the days logged, else what it covers. */
+function exportLabel(st: MockState, period: ExportData["period"]): string {
+  const labels: Record<ExportData["period"], string> = {
+    reset: `since reset ${hhmm(st.sinceMs)}`,
+    hour: "the last 60 minutes",
+    today: "since midnight",
+    "24h": "the last 24 hours",
+    all: "all logged (1 day)",
+  };
+  return labels[period];
+}
+
 export function exportData(st: MockState, asked: string): ExportData {
   const s = st.settings;
   const [vname, vper] = UNITS[s.units].vol;
@@ -163,18 +175,12 @@ export function exportData(st: MockState, asked: string): ExportData {
     "24h": "LAST 24 H",
     all: "ALL LOGGED",
   } as const;
-  // The label as the engine words it: the reset time, the days logged, else what the period covers.
-  const labels = {
-    hour: "the last 60 minutes",
-    today: "since midnight",
-    "24h": "the last 24 hours",
-  } as const;
   const period = asked in titles ? (asked as keyof typeof titles) : "reset";
   const title = titles[period];
   return {
     period,
     title,
-    label: period === "reset" ? `since reset ${hhmm(st.sinceMs)}` : period === "all" ? "all logged (1 day)" : labels[period],
+    label: exportLabel(st, period),
     line1: `${title}${SEP}${new Date(st.sinceMs).toISOString().substring(0, 16).replace("T", " ")}  →  ${hhmm(localMs())}${SEP}1 minutes with data`,
     line2: `${fmtSig(st.totalMm3 / vper, 4)} ${vname}${SEP}no density${SEP}${hms(st.liveS)} live${SEP}mean flow 41,300 ${flowLabel(s.units, s.time_base)}${SEP}tracking OK`,
     running: true,

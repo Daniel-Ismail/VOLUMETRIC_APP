@@ -89,7 +89,8 @@ export function Export() {
       toast(files.map(baseName).join(", "), "ok", REPLY_MS);
     });
 
-  const recording = data?.recording_on ?? false;
+  // Start or stop follows the snapshot, as CONNECTION does: the polled figures can be a second old.
+  const recording = useApp((st) => st.snapshot?.recording ?? false);
   const record = () =>
     run("record", async () => {
       try {
@@ -143,7 +144,7 @@ export function Export() {
             CSV
           </Button>
           <span className="mr-auto text-xs text-muted">{CSV_HINT}</span>
-          <Button variant={recording ? "bad" : "normal"} disabled={pending.has("record") || !data} onClick={() => void record()}>
+          <Button variant={recording ? "bad" : "normal"} disabled={pending.has("record")} onClick={() => void record()}>
             {recording ? "■  STOP RECORDING" : "●  RECORD"}
           </Button>
           <Button disabled={pending.has("folder")} onClick={() => void folder()}>
@@ -156,7 +157,7 @@ export function Export() {
         <Fact caption="RECORDING">
           <span
             data-testid="export-recording"
-            className={`num overflow-hidden whitespace-pre text-xs ${recording ? "font-semibold text-bad" : "text-muted"}`}
+            className={`num overflow-hidden whitespace-pre text-xs ${data?.recording_on ? "font-semibold text-bad" : "text-muted"}`}
           >
             {data?.recording ?? "off"}
           </span>
