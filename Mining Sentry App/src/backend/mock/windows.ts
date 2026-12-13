@@ -9,7 +9,11 @@ import { BOX_SPEED_MMS, N, RES, SEP, type MockState, hhmm, hms, localMs, noise, 
 export function spikeData(st: MockState, t: number): SpikeData {
   const f = st.filter;
   const rnd = noise(Math.floor(t));
-  const hits = () => Array.from({ length: RES * RES }, () => Math.max(0, Math.round(4 * rnd())));
+  // Counted since the last reset: nothing is found before a frame arrives.
+  const frames = st.framesTotal - st.spikeFrom;
+  const zones = frames * RES * RES;
+  const share = zones > 0 ? (100 * st.lone) / zones : 0;
+  const hits = () => Array.from({ length: RES * RES }, () => (frames > 0 ? Math.max(0, Math.round(4 * rnd())) : 0));
   const heat = Array.from({ length: N }, (_, i) => {
     const h = hits();
     return {
@@ -17,40 +21,41 @@ export function spikeData(st: MockState, t: number): SpikeData {
       res: RES,
       hits: h,
       max_text: `max ${Math.max(...h)} in one zone`,
-      text: `${st.framesTotal / N} frames${SEP}0.05 %\ntoo high 0${SEP}lone ${Math.round(st.lone / N)}`,
+      text: `${withSeparators(String(frames / N))} frames${SEP}${fmtFixed(share, 2)} %\ntoo high 0${SEP}lone ${Math.round(st.lone / N)}`,
     };
   });
   const bins = (n: number) => ({
     x: Array.from({ length: n }, (_, i) => i * 20 + 10),
-    y: Array.from({ length: n }, (_, i) => (i % 3 === 0 ? i + 1 : null)),
+    y: Array.from({ length: n }, (_, i) => (frames > 0 && i % 3 === 0 ? i + 1 : null)),
   });
   const spike = fmtFixed(f.spike_mm, 0);
   const maxH = fmtFixed(f.max_h_mm, 0);
   return {
     tiles: [
-      { name: "ZONES CHECKED", value: withSeparators(String(st.framesTotal * RES * RES)), hint: `${withSeparators(String(st.framesTotal))} frames since ${new Date(localMs()).toISOString().substring(11, 19)}`, tone: "ink" },
+      { name: "ZONES CHECKED", value: withSeparators(String(zones)), hint: `${withSeparators(String(frames))} frames since ${new Date(st.spikeSinceMs).toISOString().substring(11, 19)}`, tone: "ink" },
       { name: "TOO HIGH", value: "0", hint: "above MAX HEIGHT", tone: "ink" },
       { name: "LONE SPIKES", value: withSeparators(String(st.lone)), hint: "above all neighbours", tone: st.lone > 0 ? "bad" : "ink" },
       { name: "CONFIRMED REAL", value: "0", hint: "lone, but repeated", tone: "ink" },
-      { name: "OUTLIER SHARE", value: "0.05", hint: `% of zones${SEP}${f.on ? "removed" : "filter OFF"}`, tone: "ink" },
-      { name: "RIGHT NOW", value: "1.0", hint: "outliers / s, last 5 s", tone: "ink" },
+      { name: "OUTLIER SHARE", value: fmtFixed(share, 2), hint: `% of zones${SEP}${f.on ? "removed" : "filter OFF"}`, tone: "ink" },
+      { name: "RIGHT NOW", value: frames > 0 ? "1.0" : "0.0", hint: "outliers / s, last 5 s", tone: "ink" },
     ],
     heatmaps: heat,
     vmax: Math.max(1, ...heat.flatMap((m) => m.hits)),
     history: {
       x: Array.from({ length: 120 }, (_, i) => i - 119),
       high: Array.from({ length: 120 }, () => 0),
-      lone: Array.from({ length: 120 }, (_, i) => (i % 7 === 0 ? 1 : 0)),
+      lone: Array.from({ length: 120 }, (_, i) => (frames > 0 && i % 7 === 0 ? 1 : 0)),
     },
-    excess: bins(20),
+    excess: bins(60),
     excess_line: { x: f.spike_mm, label: `  SPIKE ${spike} mm${f.on ? "  →  removed" : ""}` },
-    heights: bins(40),
+    heights: bins(400),
     heights_range: [0, st.settings.belt_height],
     heights_line: { x: f.max_h_mm, label: `MAX HEIGHT ${maxH} mm  ` },
     subtitle:
       `counted on every frame, also while the filter is OFF${SEP}filter ${f.on ? "ON" : "OFF"}` +
-      `${SEP}MAX HEIGHT ${maxH} mm${SEP}SPIKE ${spike} mm${SEP}CONFIRM ${f.confirm}`,
-    note: "",
+      `${SEP}MAX HEIGHT ${maxH} mm${SEP}SPIKE ${spike} mm${SEP}CONFIRM ${f.confirm}` +
+      (st.spikeNote ? `${SEP}${st.spikeNote}` : ""),
+    note: st.spikeNote,
   };
 }
 

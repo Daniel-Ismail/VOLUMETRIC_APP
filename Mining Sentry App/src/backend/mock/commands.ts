@@ -33,6 +33,11 @@ const MODE_CHANGE_TEXT: Record<Settings["speed_mode"], string> = {
   sensors: "SENSORS: the belt speed is measured from the movement of the material",
 };
 
+/** The local time as YYYYMMDD_HHMMSS, as the engine stamps the files it writes. */
+function stamp(): string {
+  return new Date(localMs()).toISOString().substring(0, 19).replace(/[-:]/g, "").replace("T", "_");
+}
+
 /** How many lines the tare terminal keeps, as the engine's. */
 const TARE_LOG_LINES = 10;
 
@@ -185,6 +190,9 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
     },
     spike_reset: () => {
       st.lone = 0;
+      st.spikeFrom = st.framesTotal;
+      st.spikeSinceMs = localMs();
+      st.spikeNote = "counters reset";
       return null;
     },
     spike_data: () => spikeData(st, now()),
@@ -196,10 +204,13 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
         (sheet) => `C:\\MiningSentry\\exports\\tof_${sheet}_${p}.csv`,
       );
     },
-    export_spike_csv: () => "C:\\MiningSentry\\exports\\tof_spikes.csv",
+    export_spike_csv: () => {
+      const name = `spike_stats_${stamp()}.csv`;
+      st.spikeNote = `saved exports\\${name}`;
+      return `C:\\MiningSentry\\exports\\${name}`;
+    },
     export_volume_csv: () => {
-      const stamp = new Date(localMs()).toISOString().substring(0, 19).replace(/[-:]/g, "").replace("T", "_");
-      const name = `volume_log_${stamp}.csv`;
+      const name = `volume_log_${stamp()}.csv`;
       st.dashNote = `saved ${name}`;
       return `C:\\MiningSentry\\exports\\${name}`;
     },

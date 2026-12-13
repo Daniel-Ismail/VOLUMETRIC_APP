@@ -2,10 +2,11 @@
 // centre and speed over the last 10 minutes, the belt tracking gauge and the status. Every
 // text, tone and number comes from the engine's `dashboard_data`; the panel only draws them.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { backend } from "../backend";
 import type { DashboardData, DashboardTile, Tone } from "../backend/types";
 import { Button } from "../components/Button";
+import { Section } from "../components/Section";
 import { Tile } from "../components/Tile";
 import { TONE_TEXT } from "../components/tone";
 import { finiteMax } from "../lib/fit";
@@ -45,33 +46,6 @@ type Command = "reset_total" | "set_centre" | "export_volume_csv";
 
 function toast(text: string, tone: Tone, ms: number) {
   useApp.getState().pushToast(text, tone, ms);
-}
-
-/** A chart's title with its subtitle to the right (under it when there is no room), spaces kept. */
-function Heading({ title, sub }: { title: string; sub?: string }) {
-  return (
-    <h3 className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-xs">
-      <span className="shrink-0 font-bold tracking-wide text-ink">{title}</span>
-      {sub && <span className="overflow-hidden whitespace-pre text-muted">{sub}</span>}
-    </h3>
-  );
-}
-
-/** A titled block of the dashboard. */
-function Section({ title, sub, aside, children, className = "" }: {
-  title: string;
-  sub?: string;
-  aside?: string;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <section aria-label={title} className={`flex min-h-0 min-w-0 flex-col gap-1 ${className}`}>
-      <Heading title={title} sub={sub} />
-      {children}
-      {aside && <span className="self-end text-xs text-muted">{aside}</span>}
-    </section>
-  );
 }
 
 function Status({ status }: { status: DashboardData["status"] | undefined }) {

@@ -12,6 +12,7 @@ import { Placeholder } from "./Placeholder";
 import { Profile } from "./Profile";
 import { RawData } from "./RawData";
 import { Settings } from "./Settings";
+import { SpikeMonitor } from "./SpikeMonitor";
 import { Tare } from "./Tare";
 import { TopView } from "./TopView";
 import { View3DPanel } from "./View3DPanel";
@@ -28,6 +29,6 @@ export const PANEL_COMPONENTS: Record<PanelId, FunctionComponent<IDockviewPanelP
   connection: Connection,
   settings: Settings,
   dashboard: Dashboard,
-  spike: Placeholder,
+  spike: SpikeMonitor,
   export: Placeholder,
 };

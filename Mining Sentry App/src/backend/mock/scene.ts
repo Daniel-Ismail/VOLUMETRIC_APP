@@ -129,6 +129,11 @@ export interface MockState {
   flash: { text: string; until: number } | null;
   /** The dashboard's note: what its last button did. */
   dashNote: string;
+  /** The spike statistics count from this frame total and this local time (ms) on. */
+  spikeFrom: number;
+  spikeSinceMs: number;
+  /** The spike monitor's note: what its last button did. */
+  spikeNote: string;
 }
 
 /** The state at start: the live manual state on COM3. */
@@ -155,6 +160,9 @@ export function newMockState(): MockState {
     sceneFrame: 0,
     flash: null,
     dashNote: "",
+    spikeFrom: 0,
+    spikeSinceMs: localMs(),
+    spikeNote: "",
   };
 }
 
