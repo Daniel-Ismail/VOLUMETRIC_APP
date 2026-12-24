@@ -1,4 +1,4 @@
-// SETTINGS: the belt geometry, how figures are shown, where the data is kept and for how long,
+// SETTINGS: the belt geometry, the tracking limits, how figures are shown, where the data is kept and for how long,
 // and what this build is.
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -6,9 +6,10 @@ import { backend } from "../backend";
 import type { Settings as SettingsRecord } from "../backend/types";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
+import { ChoiceRow } from "../components/ChoiceRow";
 import { NumberField, parseNumber } from "../components/NumberField";
 import { PALETTE_ORDER } from "../lib/palette";
-import { fmtIn, UNIT_ORDER, UNITS, type Unit } from "../lib/units";
+import { fmtIn, fromDisplayLength, UNIT_ORDER, UNITS, type Unit } from "../lib/units";
 import { STORE_FAILED } from "../shell/actions";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
@@ -19,6 +20,10 @@ const GEOMETRY = {
   spacing: { name: "spacing", min: 0, max: 10000 },
 } as const;
 type GeometryKey = keyof typeof GEOMETRY;
+
+/** Bounds of the wander and the wobble limit (mm). */
+const TRACK_MIN_MM = 1;
+const TRACK_MAX_MM = 5000;
 
 /** Days the per-second history is kept. */
 const RETENTION_MIN = 1;
@@ -62,35 +67,6 @@ function typedMm(v: number | null, unit: Unit): number {
 
 function inRange(key: GeometryKey, mm: number): boolean {
   return mm >= GEOMETRY[key].min && mm <= GEOMETRY[key].max;
-}
-
-/** A labelled row of buttons, one per choice, the chosen one lit. */
-function ChoiceRow<T extends string>({ label, value, options, disabled, onChange }: {
-  label: string;
-  value: T;
-  options: readonly { value: T; label: string }[];
-  disabled: boolean;
-  onChange(value: T): void;
-}) {
-  const id = useId();
-  return (
-    <div className="flex flex-col gap-1">
-      <span id={id} className="text-xs font-semibold tracking-wide text-muted">{label}</span>
-      <div role="group" aria-labelledby={id} className="flex flex-wrap gap-1">
-        {options.map((o) => (
-          <Button
-            key={o.value}
-            aria-pressed={o.value === value}
-            variant={o.value === value ? "primary" : "normal"}
-            disabled={disabled}
-            onClick={() => o.value !== value && onChange(o.value)}
-          >
-            {o.label}
-          </Button>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 /** A line of facts: its name, its text (a dash until known) and what can be done with it. */
@@ -189,6 +165,13 @@ export function Settings() {
     return sendSettings({ retention_days: v }, toastRejected);
   }
 
+  function commitTrack(key: "track_max" | "track_wobble", v: number | null) {
+    if (v === null) return false;
+    const mm = Math.round(fromDisplayLength(v, u) * 1000) / 1000;
+    if (!(mm >= TRACK_MIN_MM && mm <= TRACK_MAX_MM) || mm === settings![key]) return false;
+    return sendSettings({ [key]: mm });
+  }
+
   async function open(kind: Folder) {
     setOpening((o) => ({ ...o, [kind]: true }));
     try {
@@ -219,7 +202,7 @@ export function Settings() {
   }
 
   return (
-    <div className="flex min-h-full flex-col gap-2 p-2">
+    <div className="flex min-h-full shrink-0 flex-col gap-2 p-2">
       <Card title="GEOMETRY">
         <div className="flex flex-wrap items-end gap-2">
           {geometryField("belt_height", "BELT HEIGHT")}
@@ -227,6 +210,25 @@ export function Settings() {
           <Button id={applyId} variant="primary" disabled={pending.geometry} onClick={() => void apply()}>
             APPLY
           </Button>
+        </div>
+      </Card>
+
+      <Card title="Belt tracking">
+        <div className="flex flex-wrap items-end gap-2">
+          <NumberField
+            label={`Wander limit  (${u})`}
+            value={settings.track_max}
+            format={(mm) => fmtIn(mm, u)}
+            onCommit={(v) => commitTrack("track_max", v)}
+            className="w-28"
+          />
+          <NumberField
+            label={`Wobble limit  (${u})`}
+            value={settings.track_wobble}
+            format={(mm) => fmtIn(mm, u)}
+            onCommit={(v) => commitTrack("track_wobble", v)}
+            className="w-28"
+          />
         </div>
       </Card>
 

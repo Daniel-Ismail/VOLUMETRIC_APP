@@ -131,7 +131,7 @@ export interface TrackHead {
 export interface TotalsHead {
   total_mm3: number;
   live_s: number;
-  /** When the total was last reset (unix ms of the local wall time). */
+  /** When the total was last reset (Unix ms; shown in local time). */
   since_wall_ms: number;
   /** Volume of the running minute so far (mm³). */
   minute_vol_mm3: number;
@@ -192,13 +192,13 @@ export interface Warning {
   /** As its card shows it; the no-speed line keeps its double-spaced "  ·  ". */
   text: string;
   tone: Tone;
-  /** When it began (unix ms of the local wall time); in every snapshot of the backend. */
+  /** When it began (Unix ms; shown in local time); in every snapshot of the backend. */
   since_ms: number;
 }
 
 /** Something that happened: a tare test, a total reset, a recording, ... */
 export interface EventHead {
-  /** Unix ms of the local wall time. */
+  /** Unix ms; shown in local time. */
   t_ms: number;
   kind: "tare" | "total" | "source" | "recording" | "settings" | "export" | "sensor";
   text: string;
@@ -229,7 +229,7 @@ export interface SnapshotHead {
   seq: number;
   /** Seconds on the app's steady clock. */
   t: number;
-  /** Unix ms of the local wall time. */
+  /** Unix ms; shown in local time. */
   wall_ms: number;
   n: number;
   res: number;

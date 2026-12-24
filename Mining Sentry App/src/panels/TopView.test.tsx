@@ -1,10 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { backend } from "../backend";
-import type { Settings, SettingsReply, Snapshot } from "../backend/types";
+import { act, render } from "@testing-library/react";
+import type { Snapshot } from "../backend/types";
 import { followTheme, TOKENS } from "../lib/theme";
-import { PALETTES } from "../lib/palette";
 import { useApp } from "../state/store";
-import { drawTopView, TopView } from "./TopView";
+import { drawTopView, TopViewMap } from "./TopView";
 import { fixtureSnapshot, mockSettings } from "./testing";
 
 /** Every stroke colour set on a recording context, in order. */
@@ -44,7 +42,7 @@ test("drawTopView paints without throwing", () => {
   const snap = fixtureSnapshot();
   const { ctx, named } = recordingContext();
 
-  expect(() => drawTopView(ctx, snap, "THERMAL", 0, 800)).not.toThrow();
+  expect(() => drawTopView(ctx, snap, "THERMAL", 0, 800, "mm", "dark")).not.toThrow();
 
   // One rectangle per covered cell, and the load-centre marker.
   const marker = snap.track.offset_mm === null ? 0 : 1;
@@ -66,91 +64,10 @@ test("drawTopView outlines the blocked zones", () => {
   snap.track = { ...snap.track, offset_mm: null };
   const { ctx, named } = recordingContext();
 
-  drawTopView(ctx, snap, "CLASSIC", 0, 800);
+  drawTopView(ctx, snap, "CLASSIC", 0, 800, "mm", "dark");
 
   expect(named("fillRect")).toHaveLength(covered(snap));
   expect(named("strokeRect")).toHaveLength(snap.n + 2);
-});
-
-/** Types `text` into the field labelled `label` and presses Enter. */
-function typeInto(label: RegExp, text: string) {
-  const box = screen.getByLabelText(label);
-  fireEvent.change(box, { target: { value: text } });
-  fireEvent.keyDown(box, { key: "Enter" });
-  return box as HTMLInputElement;
-}
-
-/** Renders TOP VIEW with the mock's settings and `patch`; `top` is the applied top (mm). */
-async function renderWith(patch: Partial<Settings>, top?: number) {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-  const settings = await mockSettings(patch);
-  useApp.setState({ snapshot: fixtureSnapshot(), toasts: [] });
-  useApp.getState().setSettings(settings);
-  useApp.getState().setRange(settings.range[0], top ?? settings.range[1] ?? settings.belt_height);
-  render(<TopView />);
-  return settings;
-}
-
-test("a TO not above FROM is refused with a message", async () => {
-  await renderWith({ units: "mm", range: [100, 600], range_auto: false });
-  const invoke = vi.spyOn(backend(), "invoke");
-
-  const box = typeInto(/^TO$/, "101");
-
-  expect(invoke).not.toHaveBeenCalled();
-  expect(useApp.getState().toasts.map((t) => [t.text, t.tone])).toEqual([
-    ["colour range: TO must be above FROM", "warn"],
-  ]);
-  expect(box.value).toBe("600");
-});
-
-test("a typed TO turns AUTO off; a typed FROM keeps it", async () => {
-  const settings = await renderWith({ units: "cm", range: [0, null], range_auto: true }, 500);
-  const reply = (patch: Partial<Settings>): SettingsReply => ({
-    settings: { ...settings, ...patch },
-    rejected: [],
-  });
-  const invoke = vi
-    .spyOn(backend(), "invoke")
-    .mockImplementation(async (_cmd, args) => reply((args as { patch: Partial<Settings> }).patch) as never);
-
-  typeInto(/^TO$/, "40");
-  expect(invoke).toHaveBeenLastCalledWith("settings_set", {
-    patch: { range: [0, 400], range_auto: false },
-  });
-
-  useApp.getState().setSettings({ ...settings, range_auto: true });
-  typeInto(/^FROM$/, "5");
-  expect(invoke).toHaveBeenLastCalledWith("settings_set", { patch: { range: [50, null] } });
-});
-
-test("the palette button cycles the palettes", async () => {
-  await renderWith({});
-  const invoke = vi.spyOn(backend(), "invoke").mockImplementation(() => new Promise(() => {}));
-
-  // AUTO is the last choice: the first one follows it.
-  fireEvent.click(screen.getByRole("button", { name: "AUTO" }));
-
-  expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { palette: "THERMAL" } });
-});
-
-test("with AUTO the button and the colour bar follow the theme", async () => {
-  await renderWith({});
-  const first = (hex: string) => {
-    const v = parseInt(hex.substring(1), 16);
-    return `rgb(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255})`;
-  };
-  const bar = () => (document.querySelector('[style*="linear-gradient"]') as HTMLElement).style.background;
-  try {
-    act(() => useApp.setState({ resolvedTheme: "light" }));
-    expect(screen.getByRole("button", { name: "AUTO" })).toHaveAttribute("title", "follows the theme: BLUE");
-    expect(bar()).toContain(first(PALETTES.BLUE[0][1]));
-    act(() => useApp.setState({ resolvedTheme: "dark" }));
-    expect(screen.getByRole("button", { name: "AUTO" })).toHaveAttribute("title", "follows the theme: THERMAL");
-    expect(bar()).toContain(first(PALETTES.THERMAL[0][1]));
-  } finally {
-    act(() => useApp.setState({ resolvedTheme: "dark" }));
-  }
 });
 
 test("with the theme set to system, a system flip redraws the map in the new colours", async () => {
@@ -180,7 +97,7 @@ test("with the theme set to system, a system flip redraws the map in the new col
   useApp.getState().setSettings({ ...(await mockSettings()), theme: "system" });
   const stop = followTheme();
   try {
-    render(<TopView />);
+    render(<TopViewMap />);
     // The map was drawn; the grid is its first stroke colour, the theme's line colour.
     expect(named("stroke").length).toBeGreaterThan(0);
     expect(document.documentElement.dataset.theme).toBe("dark");
@@ -198,23 +115,4 @@ test("with the theme set to system, a system flip redraws the map in the new col
     stop();
     vi.unstubAllGlobals();
   }
-});
-
-test("the palette button and AUTO take no second click until the settings are back", async () => {
-  await renderWith({ range_auto: false });
-  const invoke = vi.spyOn(backend(), "invoke").mockReturnValue(new Promise(() => {}));
-
-  const palette = screen.getByRole("button", { name: "AUTO" });
-  fireEvent.click(palette);
-  fireEvent.click(palette);
-  const auto = screen.getByRole("button", { name: "AUTO OFF" });
-  fireEvent.click(auto);
-  fireEvent.click(auto);
-
-  expect(palette).toBeDisabled();
-  expect(auto).toBeDisabled();
-  expect(invoke.mock.calls).toEqual([
-    ["settings_set", { patch: { palette: "THERMAL" } }],
-    ["settings_set", { patch: { range_auto: true } }],
-  ]);
 });

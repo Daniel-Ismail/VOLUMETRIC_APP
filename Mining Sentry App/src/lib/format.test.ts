@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fmtBytes, fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, withSeparators } from "./format";
+import { clockText, fmtBytes, fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, liveTimeText, sinceText, withSeparators } from "./format";
 import {
   fromDisplayLength,
   fromDisplaySpeed,
@@ -96,4 +96,25 @@ test("a size is written in whole units, gigabytes with one decimal", () => {
   expect(fmtBytes(999_600_000)).toBe("1.0 GB");
   expect(fmtBytes(1_200_000_000)).toBe("1.2 GB");
   expect(fmtBytes(1_234_500_000_000)).toBe("1,234.5 GB");
+});
+
+test("the start of the total is a time today, with the day before it on another day", () => {
+  const now = new Date(2026, 11, 24, 9, 41).getTime();
+  expect(sinceText(new Date(2026, 11, 24, 7, 12).getTime(), now)).toBe("07:12");
+  expect(sinceText(new Date(2026, 11, 23, 7, 12).getTime(), now)).toBe("23 Dec 07:12");
+  // Midnight belongs to the day it begins; the minute before does not.
+  expect(sinceText(new Date(2026, 11, 24).getTime(), now)).toBe("00:00");
+  expect(sinceText(new Date(2026, 11, 23, 23, 59, 59).getTime(), now)).toBe("23 Dec 23:59");
+  expect(sinceText(new Date(2026, 0, 3, 7, 5).getTime(), now)).toBe("3 Jan 07:05");
+});
+
+test("the counting time takes its two largest units", () => {
+  const texts = ([0, 12.9, 59.99, 60, 41 * 60 + 59, 3600, 3 * 3600 + 41 * 60, 86_399, 86_400, 51 * 3600] as const).map(liveTimeText);
+  expect(texts).toEqual([
+    "0 s", "12 s", "59 s", "1 min", "41 min", "1 h 0 min", "3 h 41 min", "23 h 59 min", "1 d 0 h", "2 d 3 h",
+  ]);
+});
+
+test("a wall time is written to the second", () => {
+  expect(clockText(new Date(2026, 11, 24, 9, 2, 7).getTime())).toBe("09:02:07");
 });

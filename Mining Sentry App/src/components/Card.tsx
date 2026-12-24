@@ -44,7 +44,7 @@ export function Card({
     >
       <header className={`flex shrink-0 flex-wrap items-center gap-2 ${onPage ? "min-h-8" : ""}`}>
         <h3 id={titleId} className="text-sm font-semibold text-ink">{title}</h3>
-        {subtitle && <span className="min-w-0 truncate text-xs text-muted">{subtitle}</span>}
+        {subtitle && <span className="min-w-0 flex-1 truncate text-xs text-muted">{subtitle}</span>}
         {(actions || onPage) && (
           <div className="ml-auto flex items-center gap-2">
             {actions}

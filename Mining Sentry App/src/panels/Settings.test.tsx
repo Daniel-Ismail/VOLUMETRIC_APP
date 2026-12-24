@@ -252,3 +252,33 @@ test("retention days out of range or not whole are refused", async () => {
   fireEvent.keyDown(typeInto(/^RETENTION/, "90"), { key: "Enter" });
   expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { retention_days: 90 } });
 });
+
+test("the tracking limits are sent in mm, and one out of range puts the stored value back", async () => {
+  useApp.getState().setSettings(await mockSettings({ units: "cm", track_max: 50, track_wobble: 30 }));
+  const invoke = vi.spyOn(backend(), "invoke").mockImplementation(() => new Promise(() => {}));
+  render(<Settings />);
+  expect(screen.getByRole("region", { name: "Belt tracking" })).toBeInTheDocument();
+
+  // 1 to 5000 mm.
+  for (const text of ["0.05", "500.1", "", "abc"]) {
+    const box = typeInto(/^Wander limit/, text);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe("5");
+  }
+  expect(invoke).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(typeInto(/^Wander limit/, "6"), { key: "Enter" });
+  expect(invoke).toHaveBeenLastCalledWith("settings_set", { patch: { track_max: 60 } });
+  fireEvent.keyDown(typeInto(/^Wobble limit/, "2.5"), { key: "Enter" });
+  expect(invoke).toHaveBeenLastCalledWith("settings_set", { patch: { track_wobble: 25 } });
+});
+
+test("a tracking limit that could not be saved puts the stored value back", async () => {
+  useApp.getState().setSettings(await mockSettings({ units: "m", track_max: 50 }));
+  vi.spyOn(backend(), "invoke").mockRejectedValue("the engine is gone");
+  render(<Settings />);
+  const box = typeInto(/^Wander limit/, "0.07");
+  fireEvent.keyDown(box, { key: "Enter" });
+  await waitFor(() => expect(box.value).toBe("0.05"));
+  expect(toastTexts()).toEqual(["the engine is gone"]);
+});

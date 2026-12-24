@@ -105,10 +105,10 @@ test("digits switch pages, ? opens the shortcuts, Escape restores a maximised ca
   press("1");
   expect(useApp.getState().page).toBe("live");
 
-  fireEvent.click(screen.getByRole("button", { name: "Maximise Top view" }));
-  const top = screen.getByRole("region", { name: "Top view" });
+  fireEvent.click(screen.getByRole("button", { name: "Maximise From above" }));
+  const top = screen.getByRole("region", { name: "From above" });
   expect(top).toHaveAttribute("data-maximised");
-  expect(screen.getByLabelText("Belt")).toHaveClass("hidden");
+  expect(screen.getByRole("region", { name: "Belt in 3D", hidden: true })).toHaveClass("hidden");
   press("?");
   const sheet = screen.getByRole("dialog", { name: "Keyboard shortcuts" });
   expect(sheet).toHaveTextContent("Close a sheet or restore a card");

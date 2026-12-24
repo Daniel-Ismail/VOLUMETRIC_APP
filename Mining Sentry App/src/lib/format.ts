@@ -144,3 +144,37 @@ export function fmtBytes(bytes: number): string {
   if (bytes < 999_500_000) return `${Math.round(bytes / 1e6)} MB`;
   return `${withSeparators((bytes / 1e9).toFixed(1))} GB`;
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function two(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+/**
+ * An instant (Unix ms, as the engine stamps the snapshots from the local clock) on the local
+ * clock: "09:02:07".
+ */
+export function clockText(ms: number): string {
+  const d = new Date(ms);
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+}
+
+/** When something began: "07:12" on the local day of `nowMs`, else "23 Dec 07:12" (both Unix ms). */
+export function sinceText(ms: number, nowMs: number): string {
+  const time = clockText(ms).substring(0, 5);
+  const d = new Date(ms);
+  if (d.toDateString() === new Date(nowMs).toDateString()) return time;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${time}`;
+}
+
+/** A span in its two largest units: "12 s", "41 min", "3 h 41 min", "2 d 3 h". */
+export function liveTimeText(seconds: number): string {
+  const s = Math.floor(seconds);
+  if (s < 60) return `${s} s`;
+  const min = Math.floor(s / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} h ${min % 60} min`;
+  return `${Math.floor(h / 24)} d ${h % 24} h`;
+}

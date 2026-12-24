@@ -4,7 +4,7 @@
 import type { DashboardData, ExportData, SpikeData, Tone } from "../types";
 import { fmtCompact, fmtFixed, fmtSig, withSeparators } from "../../lib/format";
 import { TBASE, UNITS, flowLabel, speedLabel, speedText, ulen } from "../../lib/units";
-import { BOX_SPEED_MMS, N, RES, SEP, type MockState, hhmm, hms, localMs, noise, trackHead } from "./scene";
+import { BOX_SPEED_MMS, N, RES, SEP, type MockState, hhmm, hms, localIso, localMs, noise, trackHead } from "./scene";
 
 export function spikeData(st: MockState, t: number): SpikeData {
   const f = st.filter;
@@ -36,7 +36,7 @@ export function spikeData(st: MockState, t: number): SpikeData {
   const maxH = fmtFixed(f.max_h_mm, 0);
   return {
     tiles: [
-      { name: "ZONES CHECKED", value: withSeparators(String(zones)), hint: `${withSeparators(String(frames))} frames since ${new Date(st.spikeSinceMs).toISOString().substring(11, 19)}`, tone: "ink" },
+      { name: "ZONES CHECKED", value: withSeparators(String(zones)), hint: `${withSeparators(String(frames))} frames since ${localIso(st.spikeSinceMs).substring(11, 19)}`, tone: "ink" },
       { name: "TOO HIGH", value: "0", hint: "above MAX HEIGHT", tone: "ink" },
       { name: "LONE SPIKES", value: withSeparators(String(st.lone)), hint: "above all neighbours", tone: st.lone > 0 ? "bad" : "ink" },
       { name: "CONFIRMED REAL", value: "0", hint: "lone, but repeated", tone: "ink" },
@@ -181,7 +181,7 @@ export function exportData(st: MockState, asked: string): ExportData {
     period,
     title,
     label: exportLabel(st, period),
-    line1: `${title}${SEP}${new Date(st.sinceMs).toISOString().substring(0, 16).replace("T", " ")}  →  ${hhmm(localMs())}${SEP}1 minutes with data`,
+    line1: `${title}${SEP}${localIso(st.sinceMs).substring(0, 16).replace("T", " ")}  →  ${hhmm(localMs())}${SEP}1 minutes with data`,
     line2: `${fmtSig(st.totalMm3 / vper, 4)} ${vname}${SEP}no density${SEP}${hms(st.liveS)} live${SEP}mean flow 41,300 ${flowLabel(s.units, s.time_base)}${SEP}tracking OK`,
     running: true,
     recording: st.recording ? `●  tof_rec${SEP}0 frames${SEP}0:00:00${SEP}0.0 MB` : "off",

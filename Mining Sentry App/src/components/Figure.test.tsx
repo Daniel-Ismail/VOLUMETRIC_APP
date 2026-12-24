@@ -1,0 +1,53 @@
+import { render, screen, within } from "@testing-library/react";
+import { Figure } from "./Figure";
+import { Sparkline } from "./Sparkline";
+
+test("a figure names its group and shows value, unit, qualifier and warning", () => {
+  const { container } = render(
+    <Figure
+      caption="Flow"
+      qualifier="last 3 s"
+      value="42.7"
+      unit="m³/h"
+      spark={[1, 2, 3]}
+      warning={{ text: "BELT SPEED NOT SET", tone: "warn" }}
+      action={<button type="button">go</button>}
+    >
+      more
+    </Figure>,
+  );
+  const group = within(screen.getByRole("group", { name: "Flow" }));
+  for (const text of ["last 3 s", "42.7", "m³/h", "more"]) expect(group.getByText(text)).toBeInTheDocument();
+  expect(group.getByRole("button", { name: "go" })).toBeInTheDocument();
+  expect(group.getByRole("status")).toHaveTextContent("BELT SPEED NOT SET");
+  expect(group.getByRole("status")).toHaveClass("text-warn");
+  expect(container.querySelectorAll("polyline")).toHaveLength(1);
+});
+
+test("a figure without a warning or a trend shows neither", () => {
+  const { container } = render(<Figure caption="Belt speed" value="—" spark={null} warning={null} />);
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(container.querySelector("svg")).toBeNull();
+});
+
+test("a sparkline draws one polyline per run of finite values", () => {
+  const { container, rerender } = render(<Sparkline values={[1, 2, Number.NaN, 3, 4]} colour="red" />);
+  const lines = [...container.querySelectorAll("polyline")];
+  expect(lines).toHaveLength(2);
+  expect(container.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  // Left to right over the whole width, the highest value on top.
+  const points = lines.flatMap((l) => l.getAttribute("points")!.split(" ").map((p) => p.split(",").map(Number)));
+  expect(points.map(([x]) => x)).toEqual([0, 25, 75, 100]);
+  const ys = points.map(([, y]) => y);
+  expect(ys).toEqual([...ys].sort((a, b) => b - a));
+  expect(ys.every((y) => y >= 0 && y <= 36)).toBe(true);
+
+  rerender(<Sparkline values={new Float32Array(5).fill(Number.NaN)} colour="red" />);
+  expect(container.querySelectorAll("polyline")).toHaveLength(0);
+  expect(container.querySelector("path")).toBeNull();
+});
+
+test("a sparkline of one value lies in the middle", () => {
+  const { container } = render(<Sparkline values={[7, 7, 7]} colour="red" />);
+  expect(container.querySelector("polyline")).toHaveAttribute("points", "0,18 50,18 100,18");
+});

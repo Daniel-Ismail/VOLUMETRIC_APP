@@ -1,11 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import * as capture from "../panels/capture";
-import { useApp } from "../state/store";
-import { LivePage } from "./LivePage";
+import * as capture from "../../panels/capture";
+import { fixtureSnapshot } from "../../panels/testing";
+import { useApp } from "../../state/store";
+import { View3DCard } from "./View3DCard";
 
-// The scene's chunk is loaded before, so that the page's own wait for it is short.
+// The scene's chunk is loaded before, so that the card's own wait for it is short.
 beforeAll(async () => {
-  await import("../panels/View3D");
+  await import("../../panels/View3D");
 }, 30_000);
 
 beforeEach(() => {
@@ -19,7 +20,7 @@ afterEach(() => {
 
 test("the 3D card holds the switches, the camera reset and the snapshot", async () => {
   const grab = vi.spyOn(capture, "captureView3D").mockReturnValue(new Promise(() => {}));
-  render(<LivePage />);
+  render(<View3DCard />);
   await screen.findByText("THE 3D VIEW NEEDS WEBGL 2");
 
   fireEvent.click(screen.getByRole("button", { name: /^Coverage/ }));
@@ -35,4 +36,17 @@ test("the 3D card holds the switches, the camera reset and the snapshot", async 
   fireEvent.click(snapshot);
   expect(snapshot).toBeDisabled();
   expect(grab).toHaveBeenCalledTimes(1);
+});
+
+test("the card carries the picture's subtitle and the message over the view", () => {
+  const snap = fixtureSnapshot();
+  useApp.setState({ snapshot: { ...snap, overlay: null } });
+  const { rerender } = render(<View3DCard />);
+  const card = screen.getByRole("region", { name: "Belt in 3D" });
+  expect(card.querySelector("header")).toHaveTextContent(snap.subtitle_3d.replace(/\s+/g, " "));
+  expect(screen.queryByRole("status")).toBeNull();
+
+  useApp.setState({ snapshot: { ...snap, overlay: "NO DATA" } });
+  rerender(<View3DCard />);
+  expect(screen.getByRole("status")).toHaveTextContent("NO DATA");
 });

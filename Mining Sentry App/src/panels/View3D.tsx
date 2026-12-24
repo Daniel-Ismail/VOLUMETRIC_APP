@@ -353,16 +353,6 @@ export default function View3D() {
         <CameraRig f={f} />
         <Capture snap={snap} f={f} unit={unit} />
       </Canvas>
-      <div className="pointer-events-none absolute left-2 top-2 flex flex-col gap-1">
-        <span className="text-sm font-bold text-ink">{TITLE}</span>
-        <span className="whitespace-pre text-xs text-muted">{snap.subtitle_3d}</span>
-      </div>
-      {snap.overlay && (
-        // Centred at 0.55 of the height from the bottom, as the viewer's box.
-        <p className="pointer-events-none absolute left-1/2 top-[45%] -translate-x-1/2 -translate-y-1/2 whitespace-pre rounded-md border border-warn bg-raised p-3 text-center text-sm text-ink">
-          {snap.overlay}
-        </p>
-      )}
     </div>
   );
 }

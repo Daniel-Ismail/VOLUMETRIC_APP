@@ -75,15 +75,22 @@ export function hms(s: number): string {
   return `${Math.floor(t / 3600)}:${mm}:${ss}`;
 }
 
-/** Unix ms of a local wall time as "hh:mm". */
-export function hhmm(ms: number): string {
+/** An instant (Unix ms) on the local clock as "2026-12-24T09:02:07". */
+export function localIso(ms: number): string {
   const d = new Date(ms);
-  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`;
+  const two = (n: number) => String(n).padStart(2, "0");
+  const day = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  return `${day}T${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
-/** Unix ms of the local wall time, as the backend stamps it. */
+/** An instant (Unix ms) on the local clock as "hh:mm". */
+export function hhmm(ms: number): string {
+  return localIso(ms).substring(11, 16);
+}
+
+/** Now in Unix ms, as the engine stamps the local clock. */
 export function localMs(): number {
-  return Date.now() - new Date().getTimezoneOffset() * 60_000;
+  return Date.now();
 }
 
 function linspace(a: number, b: number, n: number): Float32Array {

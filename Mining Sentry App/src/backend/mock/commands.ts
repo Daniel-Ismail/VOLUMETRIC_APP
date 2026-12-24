@@ -6,7 +6,7 @@ import { g6 } from "../../lib/format";
 import { PALETTE_ORDER } from "../../lib/palette";
 import { BAUD } from "../../lib/serial";
 import { fmtIn, ulen } from "../../lib/units";
-import { DOT, N, RATE_HZ, RES, SEP, type MockState, localMs, tareExists } from "./scene";
+import { DOT, N, RATE_HZ, RES, SEP, type MockState, localIso, localMs, tareExists } from "./scene";
 import { dashboardData, exportData, spikeData } from "./windows";
 
 /** What the commands need from the running mock besides its state. */
@@ -36,7 +36,7 @@ const MODE_CHANGE_TEXT: Record<Settings["speed_mode"], string> = {
 
 /** The local time as YYYYMMDD_HHMMSS, as the engine stamps the files it writes. */
 function stamp(): string {
-  return new Date(localMs()).toISOString().substring(0, 19).replace(/[-:]/g, "").replace("T", "_");
+  return localIso(localMs()).replace(/[-:]/g, "").replace("T", "_");
 }
 
 /** The file name part of each export period, as the engine's. */
@@ -56,8 +56,7 @@ const TARE_LOG_LINES = 10;
 
 /** A line of the tare terminal, stamped with the local time; the last ten stay. */
 export function tareLine(st: MockState, msg: string) {
-  const d = new Date(localMs());
-  const time = d.toISOString().substring(11, 19);
+  const time = localIso(localMs()).substring(11);
   st.tareLog.push(`${time}  ${msg}`);
   if (st.tareLog.length > TARE_LOG_LINES) st.tareLog.shift();
 }

@@ -10,7 +10,7 @@ import { followTheme } from "../lib/theme";
 import { AlertsPage } from "../pages/AlertsPage";
 import { DataPage } from "../pages/DataPage";
 import { HistoryPage } from "../pages/HistoryPage";
-import { LivePage } from "../pages/LivePage";
+import { LivePage } from "../pages/live/LivePage";
 import { SensorsPage } from "../pages/SensorsPage";
 import { SettingsPage } from "../pages/SettingsPage";
 import { Connection } from "../panels/Connection";

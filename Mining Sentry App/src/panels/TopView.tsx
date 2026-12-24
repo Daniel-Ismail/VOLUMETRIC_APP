@@ -1,16 +1,15 @@
-// TOP VIEW: the height map looking down, with the sensor footprints, the blocked zones and the
-// load centre; its header holds the palette, the colour bar and the colour range.
+// The top view: the height map looking down, with the sensor footprints, the blocked zones and
+// the load centre; its colour bar; and the controls of its colour range.
 
 import { useEffect, useRef } from "react";
-import type { Snapshot } from "../backend/types";
-import { Button } from "../components/Button";
+import type { Settings, Snapshot } from "../backend/types";
 import { NumberField } from "../components/NumberField";
 import { Toggle } from "../components/Toggle";
+import { chartFont } from "../lib/chartAxes";
 import { g6 } from "../lib/format";
-import { colorAt, PALETTE_ORDER, paletteStops, resolvePalette, type PaletteName } from "../lib/palette";
+import { colorAt, paletteStops, resolvePalette, type PaletteName } from "../lib/palette";
 import { themeColour } from "../lib/theme";
 import { niceTicks } from "../lib/ticks";
-import { usePending } from "../lib/usePending";
 import { fmtIn, fromDisplayLength, UNITS, type Unit } from "../lib/units";
 import { useSize } from "../lib/useSize";
 import { useApp, type ResolvedTheme } from "../state/store";
@@ -22,10 +21,11 @@ const BLOCKED_COLOUR = "#00e5ff";
 /** How long the message about a bad range stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;
 const RANGE_MESSAGE = "colour range: TO must be above FROM";
-const FONT = "11px 'Source Sans 3 Variable', system-ui, sans-serif";
-const BOLD = "700 11px 'Source Sans 3 Variable', system-ui, sans-serif";
 /** Room for the tick labels around the map (px). */
 const MARGIN = { left: 56, right: 16, top: 8, bottom: 20 };
+
+/** From this height of the map on (px) its upright axis is named. */
+const AXIS_NAME_FROM_PX = 80;
 
 /** The palette in 256 steps as CSS colours, as the viewer's colour maps have them. */
 function lut(palette: PaletteName): string[] {
@@ -47,8 +47,8 @@ export function drawTopView(
   palette: PaletteName,
   lo: number,
   hi: number,
-  unit: Unit = snap.unit as Unit,
-  theme: ResolvedTheme = useApp.getState().resolvedTheme,
+  unit: Unit,
+  theme: ResolvedTheme,
 ): void {
   const canvas = ctx.canvas;
   const w = canvas.clientWidth || canvas.width;
@@ -93,19 +93,22 @@ export function drawTopView(
   }
   ctx.stroke();
   ctx.fillStyle = themeColour("muted");
-  ctx.font = FONT;
+  ctx.font = chartFont(11);
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   for (const t of xt) ctx.fillText(g6(t), px(t * f), py(vy0) + 4);
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   for (const t of yt) ctx.fillText(g6(t), px(vx0) - 4, py(t * f));
-  ctx.save();
-  ctx.translate(MARGIN.left - 44, MARGIN.top + ph / 2);
-  ctx.rotate(-Math.PI / 2);
-  ctx.textAlign = "center";
-  ctx.fillText(`Y along (${unit})`, 0, 0);
-  ctx.restore();
+  // A low map has no room for the name of its upright axis.
+  if (ph >= AXIS_NAME_FROM_PX) {
+    ctx.save();
+    ctx.translate(MARGIN.left - 44, MARGIN.top + ph / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = "center";
+    ctx.fillText(`Y along (${unit})`, 0, 0);
+    ctx.restore();
+  }
 
   // The height map: one rectangle per covered cell; uncovered cells stay clear.
   const colours = lut(palette);
@@ -125,7 +128,7 @@ export function drawTopView(
 
   // Each sensor's footprint, centre and name.
   const centre = (s: number) => (s - (n - 1) / 2) * spacing;
-  ctx.font = BOLD;
+  ctx.font = chartFont(11, true);
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   for (let s = 0; s < n; s++) {
@@ -176,44 +179,35 @@ export function drawTopView(
   }
 }
 
-/** The colour bar: the palette over the applied range with round display-unit ticks. */
-function ColourBar({ palette, lo, hi, unit }: { palette: PaletteName; lo: number; hi: number; unit: Unit }) {
-  const f = UNITS[unit].f;
+/** The palette in force, the applied range (mm) and the display unit, one for map, bar and fields. */
+function useHeightScale() {
+  const setting = useApp((s) => s.snapshot?.palette ?? s.settings?.palette ?? "AUTO");
+  const theme = useApp((s) => s.resolvedTheme);
+  const range = useApp((s) => s.range);
+  const unit = useApp((s) => (s.settings?.units ?? s.snapshot?.unit ?? "mm") as Unit);
+  return { palette: resolvePalette(setting, theme === "dark"), theme, range, unit };
+}
+
+/** The colour bar: the palette between the ends of the applied range. */
+export function ColourBar() {
+  const { palette, range: [lo, hi], unit } = useHeightScale();
   const stops = paletteStops(palette).map(([t, c]) => `${c} ${t * 100}%`).join(", ");
-  const ticks = niceTicks(lo / f, hi / f, 4);
   return (
-    <div className="flex w-32 max-w-40 grow flex-col gap-1 px-2">
-      <span className="text-xs text-muted">{`object height (${unit})`}</span>
-      <div className="h-2 rounded-sm" style={{ background: `linear-gradient(to right, ${stops})` }} />
-      <div className="relative h-4 text-xs text-muted">
-        {ticks.map((t) => (
-          <span
-            key={t}
-            className="absolute -translate-x-1/2"
-            style={{ left: `${((t * f - lo) / (hi - lo)) * 100}%` }}
-          >
-            {g6(t)}
-          </span>
-        ))}
-      </div>
+    <div role="group" aria-label={`object height (${unit})`} className="flex shrink-0 items-center gap-2 text-xs text-muted">
+      <span className="num">{fmtIn(lo, unit)}</span>
+      <div className="h-2 flex-1 rounded-sm" style={{ background: `linear-gradient(to right, ${stops})` }} />
+      <span className="num">{`${fmtIn(hi, unit)} ${unit}`}</span>
     </div>
   );
 }
 
-export function TopView() {
+/** The height map, filling the room it is given. */
+export function TopViewMap() {
   const snap = useApp((s) => s.snapshot);
-  const settings = useApp((s) => s.settings);
-  const range = useApp((s) => s.range);
-  const theme = useApp((s) => s.resolvedTheme);
+  const { palette, theme, range, unit } = useHeightScale();
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(box);
-  // The palette button and AUTO take no second click until the settings are back.
-  const [pending, run] = usePending<"palette" | "auto">();
-  // One unit for the whole panel: the map, the colour bar and the range fields.
-  const unit = (settings?.units ?? snap?.unit ?? "mm") as Unit;
-  const setting = snap?.palette ?? settings?.palette ?? "AUTO";
-  const palette = resolvePalette(setting, theme === "dark");
 
   useEffect(() => {
     const el = canvas.current;
@@ -231,7 +225,29 @@ export function TopView() {
     drawTopView(ctx, snap, palette, range[0], range[1], unit, theme);
   }, [snap, palette, range, size, theme, unit]);
 
-  const [lo, hi] = range;
+  return (
+    <div ref={box} className="relative min-h-0 flex-1">
+      {snap ? (
+        <canvas ref={canvas} aria-label="height map" className="absolute inset-0 h-full w-full" />
+      ) : (
+        <div className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
+          WAITING FOR DATA
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The colour range: its ends, and AUTO, which takes the top from the data. */
+export function RangeControls({ autoPending, onAuto }: {
+  /** AUTO takes no second click until the settings are back. */
+  autoPending: boolean;
+  /** AUTO was switched: the settings change to send. */
+  onAuto(patch: Partial<Settings>): void;
+}) {
+  const settings = useApp((s) => s.settings);
+  const { range: [lo, hi], unit } = useHeightScale();
+  if (!settings) return null;
 
   /** The viewer's rule for a typed range: TO above FROM + 1, else a message and no change. */
   function refused(from: number, to: number): boolean {
@@ -241,82 +257,51 @@ export function TopView() {
   }
 
   function commitFrom(v: number | null) {
-    if (v === null || !settings) return false;
+    if (v === null) return false;
     const mm = Math.round(fromDisplayLength(v, unit) * 1000) / 1000;
     if (refused(mm, hi) || mm === lo) return false;
-    return sendSettings({ range: [mm, settings.range[1]] });
+    return sendSettings({ range: [mm, settings!.range[1]] });
   }
 
   function commitTo(v: number | null) {
-    if (v === null || !settings) return false;
+    if (v === null) return false;
     const mm = Math.round(fromDisplayLength(v, unit) * 1000) / 1000;
     if (refused(lo, mm) || mm === hi) return false;
     // A typed top is a range of its own: AUTO goes off.
-    return sendSettings({ range: [settings.range[0], mm], range_auto: false });
+    return sendSettings({ range: [settings!.range[0], mm], range_auto: false });
   }
 
-  function toggleAuto(on: boolean) {
-    if (!settings) return;
-    // Turning AUTO off keeps the top it had chosen.
-    const patch = on ? { range_auto: true } : { range_auto: false, range: [settings.range[0], hi] as [number, number] };
-    void run("auto", () => sendSettings(patch));
-  }
-
-  const next = PALETTE_ORDER[(PALETTE_ORDER.indexOf(setting) + 1) % PALETTE_ORDER.length];
-  const maxMm = 10 * (settings?.belt_height ?? snap?.h_mm ?? 800);
+  const maxMm = 10 * settings.belt_height;
   const f = UNITS[unit].f;
-
   return (
-    <div className="flex h-full min-h-0 flex-col gap-2 p-2">
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="flex flex-col gap-1">
-          <span className="text-xs text-muted">height map, looking down</span>
-          <Button
-            title={setting === "AUTO" ? `follows the theme: ${palette}` : undefined}
-            disabled={pending.has("palette")}
-            onClick={() => void run("palette", () => sendSettings({ palette: next }))}
-          >
-            {setting}
-          </Button>
-        </div>
-        <ColourBar palette={palette} lo={lo} hi={hi} unit={unit} />
-        {settings && (
-          <div className="ml-auto flex flex-col gap-1">
-            <span className="whitespace-pre text-xs font-semibold tracking-wide text-muted">
-              {`COLOUR RANGE  (${unit})`}
-            </span>
-            <div className="flex items-end gap-2">
-              <NumberField
-                label="FROM"
-                value={lo}
-                format={(mm) => fmtIn(mm, unit)}
-                min={0}
-                max={maxMm / f}
-                onCommit={commitFrom}
-                className="w-14"
-              />
-              <NumberField
-                label="TO"
-                value={hi}
-                format={(mm) => fmtIn(mm, unit)}
-                min={1 / f}
-                max={maxMm / f}
-                onCommit={commitTo}
-                className="w-14"
-              />
-              <Toggle label="AUTO" on={settings.range_auto} disabled={pending.has("auto")} onChange={toggleAuto} />
-            </div>
-          </div>
-        )}
-      </div>
-      <div ref={box} className="relative min-h-0 flex-1">
-        {snap ? (
-          <canvas ref={canvas} aria-label="height map" className="absolute inset-0 h-full w-full" />
-        ) : (
-          <div className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
-            WAITING FOR DATA
-          </div>
-        )}
+    <div className="flex flex-col gap-1">
+      <span className="text-xs font-semibold tracking-wide text-muted">{`Colour range (${unit})`}</span>
+      <div className="flex items-end gap-2">
+        <NumberField
+          label="From"
+          value={lo}
+          format={(mm) => fmtIn(mm, unit)}
+          min={0}
+          max={maxMm / f}
+          onCommit={commitFrom}
+          className="w-16"
+        />
+        <NumberField
+          label="To"
+          value={hi}
+          format={(mm) => fmtIn(mm, unit)}
+          min={1 / f}
+          max={maxMm / f}
+          onCommit={commitTo}
+          className="w-16"
+        />
+        <Toggle
+          label="Auto"
+          on={settings.range_auto}
+          disabled={autoPending}
+          // Turning AUTO off keeps the top it had chosen.
+          onChange={(on) => onAuto(on ? { range_auto: true } : { range_auto: false, range: [settings.range[0], hi] })}
+        />
       </div>
     </div>
   );
