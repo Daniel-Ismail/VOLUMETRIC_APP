@@ -660,16 +660,40 @@ impl ZoneFilter {
     /// Some sensor has at least [`DIRTY_FRAC`] of its zones blocked (as
     /// [`FilterOutput::dirty`], also after [`ZoneFilter::update_blocked`]).
     pub fn dirty(&self) -> bool {
+        self.dirty_for(&[])
+    }
+
+    /// As [`ZoneFilter::dirty`], without the sensors marked in `skip`. A list that does
+    /// not hold one flag per sensor leaves none out.
+    pub fn dirty_for(&self, skip: &[bool]) -> bool {
         let rr = (self.res * self.res) as f64;
+        self.blocked_sensors(skip)
+            .iter()
+            .any(|z| z.len() as f64 >= DIRTY_FRAC * rr)
+    }
+
+    /// The blocked zones of each sensor that has some and is not marked in `skip` (a list
+    /// that does not hold one flag per sensor marks none).
+    fn blocked_sensors(&self, skip: &[bool]) -> Vec<&Vec<BlockedZone>> {
+        let skipped = |s: usize| skip.len() == self.n && skip[s];
         self.blocked
             .iter()
-            .any(|z| !z.is_empty() && z.len() as f64 >= DIRTY_FRAC * rr)
+            .enumerate()
+            .filter(|&(s, z)| !z.is_empty() && !skipped(s))
+            .map(|(_, z)| z)
+            .collect()
     }
 
     /// The footer warning for the blocked zones, None when nothing is blocked.
     /// `n_names` are the sensor names ("S1", ...); a sensor without one is called
     /// S and its number.
     pub fn blocked_text(&self, n_names: &[&str]) -> Option<String> {
+        self.blocked_text_for(n_names, &[])
+    }
+
+    /// As [`ZoneFilter::blocked_text`], without the sensors marked in `skip`. A list that
+    /// does not hold one flag per sensor leaves none out.
+    pub fn blocked_text_for(&self, n_names: &[&str], skip: &[bool]) -> Option<String> {
         let name = |s: usize| {
             n_names
                 .get(s)
@@ -677,8 +701,7 @@ impl ZoneFilter {
                 .unwrap_or_else(|| format!("S{}", s + 1))
         };
         let rr = (self.res * self.res) as f64;
-        let hit: Vec<&Vec<BlockedZone>> = self.blocked.iter().filter(|z| !z.is_empty()).collect();
-        match hit.as_slice() {
+        match self.blocked_sensors(skip).as_slice() {
             [] => None,
             [zz] => {
                 let s = zz[0].sensor;

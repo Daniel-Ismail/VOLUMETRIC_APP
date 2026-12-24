@@ -5,6 +5,7 @@ use std::time::Duration;
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::Value;
 
+use mining_sentry_core::filter::FilterSettings;
 use mining_sentry_core::flow::MinuteRow;
 use mining_sentry_core::parser::{Event, Frame, FrameParser};
 use mining_sentry_core::pipeline::{AVG_MAX, Pipeline};
@@ -550,4 +551,250 @@ fn bad_frames_take_the_parser_count() {
     // The count is the parser's running total: the newest replaces the last.
     p.note_bad_frames(5);
     assert_eq!(p.bad_frames, 5);
+}
+
+/// Sends one frame of S1, S2 and S3 at `t` through a tick and a render.
+fn show(p: &mut Pipeline, frames: [Frame; 3], t: f64) {
+    for frame in frames {
+        p.push_frame(frame, t);
+    }
+    p.tick(t, wall_at(wall0(), t));
+    p.render(t);
+}
+
+/// The zones of `valid` that are not valid.
+fn invalid(valid: &[bool]) -> Vec<usize> {
+    (0..valid.len()).filter(|&z| !valid[z]).collect()
+}
+
+#[test]
+fn invalid_zones_follow_the_readings() {
+    let mut p = pipeline();
+    assert_eq!(p.valid, vec![true; 3 * 64]);
+    let mut t = 0.0;
+    let mut send = |p: &mut Pipeline, frame: Frame| {
+        p.push_frame(frame, t);
+        p.tick(t, wall_at(wall0(), t));
+        t += 0.1;
+    };
+
+    // No reading: the board sends 0; NaN and infinity count the same.
+    for mm in [0.0, -5.0, f32::NAN, f32::INFINITY] {
+        send(&mut p, s1_frame(8, 700.0, &[(10, mm)]));
+        assert_eq!(invalid(&p.valid), vec![10], "distance {mm}");
+        send(&mut p, s1_frame(8, 700.0, &[(10, 700.0)]));
+        assert_eq!(invalid(&p.valid), Vec::<usize>::new(), "after {mm}");
+    }
+
+    // A zone 500 mm above its neighbours is removed until it has been seen three times.
+    p.set_filter(FilterSettings {
+        max_height_mm: 800.0,
+        confirm: 3,
+        ..p.filter_settings
+    });
+    let spike = s1_frame(8, 700.0, &[(20, 200.0)]);
+    send(&mut p, spike.clone());
+    assert_eq!(invalid(&p.valid), vec![20]);
+
+    // A frozen picture keeps its flags, whatever comes in or changes.
+    p.set_paused(true);
+    send(&mut p, flat(1, 8, 700.0));
+    p.set_filter(FilterSettings {
+        on: false,
+        ..p.filter_settings
+    });
+    assert_eq!(invalid(&p.valid), vec![20]);
+    p.set_paused(false);
+
+    // With the filter off nothing is removed.
+    send(&mut p, spike);
+    assert_eq!(invalid(&p.valid), Vec::<usize>::new());
+
+    // A new source starts with every zone valid.
+    send(&mut p, s1_frame(8, 700.0, &[(10, 0.0)]));
+    p.connect_reset(t);
+    assert_eq!(p.valid, vec![true; 3 * 64]);
+}
+
+#[test]
+fn a_sensor_set_aside_keeps_its_own_figures() {
+    let mut p = pipeline();
+    let mut box_on_s3 = flat(3, 8, 700.0);
+    for z in [27, 28, 35, 36] {
+        box_on_s3.values[z] = 500.0;
+    }
+    show(
+        &mut p,
+        [flat(1, 8, 700.0), flat(2, 8, 700.0), box_on_s3],
+        0.0,
+    );
+    let nan = |p: &Pipeline| -> Vec<bool> { p.surface.iter().map(|h| h.is_nan()).collect() };
+    let before = nan(&p);
+    let figures = p.sensor_figures.clone();
+    let volume = p.kpis.vol_mm3;
+    let names: Vec<String> = p.kpis.volume_row.iter().map(|(n, _)| n.clone()).collect();
+    assert_eq!(
+        names,
+        ["S1", "S2", "S3", "S1+S2", "S2+S3", "S1+S3", "S1+S2+S3"]
+    );
+    assert!(figures.iter().all(|f| f.share_pct > 0.0), "{figures:?}");
+    // One frame of the smoothing: 0.65 of 300 mm and of 100 mm.
+    assert!((figures[2].peak_mm - 195.0).abs() < 1e-3);
+    assert!((figures[0].peak_mm - 65.0).abs() < 1e-3);
+
+    assert!(p.set_aside(2, true));
+    assert!(!p.set_aside(2, true), "unchanged");
+    assert!(!p.set_aside(3, true), "no such sensor");
+    assert_eq!(p.aside, [false, false, true]);
+
+    let mut only_s3 = 0;
+    for (i, h) in p.surface.iter().enumerate() {
+        let seen_by = p.geo.point_sensors(i);
+        let lost = seen_by.is_empty() || seen_by == [2];
+        only_s3 += usize::from(seen_by == [2]);
+        assert_eq!(h.is_nan(), lost, "point {i} seen by {seen_by:?}");
+    }
+    assert!(only_s3 > 0);
+
+    let own = &p.sensor_figures;
+    assert!(own[2].vol_mm3 > own[0].vol_mm3);
+    assert_eq!(own[2].vol_mm3, figures[2].vol_mm3);
+    assert_eq!(own[2].peak_mm, figures[2].peak_mm);
+    assert_eq!(own[2].share_pct, 0.0);
+    assert!((own[0].share_pct + own[1].share_pct - 100.0).abs() < 1e-9);
+
+    // The singles are the sensors' own; the pairs and the whole leave S3 out.
+    let row = &p.kpis.volume_row;
+    let row_names: Vec<&String> = row.iter().map(|(n, _)| n).collect();
+    assert_eq!(row_names, names.iter().collect::<Vec<_>>());
+    assert_eq!(row[2].1, own[2].vol_mm3);
+    assert!(p.kpis.vol_mm3 < volume);
+    assert!(rel(row[6].1, p.kpis.vol_mm3, 1e-6, 0.0));
+    assert_eq!(row[6].1, row[3].1, "S1+S2+S3 is S1+S2");
+    assert!(rel(row[5].1, row[0].1, 1e-9, 0.0), "S1+S3 is S1");
+
+    // Every sensor set aside: nothing on the picture, nothing counted.
+    assert!(p.set_aside(0, true) && p.set_aside(1, true));
+    assert!(p.surface.iter().all(|h| h.is_nan()));
+    assert_eq!((p.kpis.vol_mm3, p.xsec_mm2, p.flow_mm3s), (0.0, 0.0, 0.0));
+    assert!(p.sensor_figures.iter().all(|f| f.share_pct == 0.0));
+
+    for s in 0..3 {
+        assert!(p.set_aside(s, false));
+    }
+    assert_eq!(nan(&p), before);
+    assert_eq!(p.sensor_figures, figures);
+    assert_eq!(p.kpis.vol_mm3, volume);
+}
+
+#[test]
+fn blocked_zones_are_counted_per_sensor() {
+    let mut p = pipeline();
+    // S2 has two zones 790 mm tall, removed in every frame.
+    let mut high = flat(2, 8, 700.0);
+    high.values[9] = 10.0;
+    high.values[30] = 10.0;
+    for k in 0..=11 {
+        let t = f64::from(k);
+        show(
+            &mut p,
+            [flat(1, 8, 700.0), high.clone(), flat(3, 8, 700.0)],
+            t,
+        );
+    }
+    let blocked: Vec<u32> = p.sensor_figures.iter().map(|f| f.blocked).collect();
+    assert_eq!(blocked, [0, 2, 0]);
+    assert_eq!(invalid(&p.valid), [64 + 9, 64 + 30]);
+    // With the filter off the zones are not removed, but still blocked.
+    p.set_filter(FilterSettings {
+        on: false,
+        ..p.filter_settings
+    });
+    show(&mut p, [flat(1, 8, 700.0), high, flat(3, 8, 700.0)], 12.0);
+    assert_eq!(invalid(&p.valid), [64 + 9, 64 + 30]);
+}
+
+#[test]
+fn a_sensor_set_aside_gives_no_speed_reading() {
+    // A bump 200 mm high that moves one row a frame under S1.
+    let run = |aside: bool| {
+        let mut p = pipeline();
+        p.set_aside(0, aside);
+        for k in 0..8 {
+            let t = k as f64 * 0.1;
+            let bump: Vec<(usize, f32)> = (0..8).map(|col| (k * 8 + col, 500.0)).collect();
+            p.push_frame(s1_frame(8, 700.0, &bump), t);
+            p.tick(t, wall_at(wall0(), t));
+        }
+        assert!(p.fresh, "a sensor set aside still counts as live");
+        p.motion.samples.len()
+    };
+    assert!(run(false) > 0);
+    assert_eq!(run(true), 0);
+}
+
+#[test]
+fn set_aside_survives_a_resolution_switch() {
+    let mut p = pipeline();
+    show(&mut p, [1, 2, 3].map(|s| flat(s, 8, 700.0)), 0.0);
+    assert!(p.set_aside(1, true));
+    let mut t = 0.1;
+    for res in [4u8, 8] {
+        for _ in 0..3 {
+            show(&mut p, [1, 2, 3].map(|s| flat(s, res, 700.0)), t);
+            assert_eq!(p.aside, [false, true, false]);
+            assert_eq!(p.zone_h.len(), p.n * p.res * p.res);
+            assert_eq!(p.valid.len(), p.zone_h.len());
+            assert_eq!(p.geo_active().res, p.res);
+            assert_eq!(p.surface.len(), p.geo_active().nx * p.geo_active().ny);
+            assert_eq!(p.sensor_figures[1].share_pct, 0.0);
+            t += 0.1;
+        }
+        assert_eq!(p.res, usize::from(res));
+    }
+    p.set_geometry(900.0, 400.0);
+    assert_eq!(p.geo_active().h_mm, 900.0);
+    assert_eq!(p.sensor_figures[1].share_pct, 0.0);
+    p.connect_reset(t);
+    assert_eq!(p.aside, [false, true, false]);
+}
+
+#[test]
+fn the_history_keeps_load_and_flow_per_second() {
+    let mut p = pipeline();
+    p.set_speed(2000.0);
+    let mut want = Vec::new();
+    for k in 0..5u8 {
+        let t = 100.3 + f64::from(k);
+        let mm = 700.0 - 20.0 * f32::from(k);
+        show(&mut p, [1, 2, 3].map(|s| flat(s, 8, mm)), t);
+        p.slow(t);
+        want.push((t, p.kpis.vol_mm3, p.flow_mm3s));
+    }
+    assert_eq!(p.hist.len(), 5);
+    for (sample, &(t, load, flow)) in p.hist.iter().zip(&want) {
+        assert_eq!(
+            (sample.t, sample.load_mm3, sample.flow_mm3s),
+            (t, load, flow)
+        );
+        assert!(load > 0.0 && flow > 0.0);
+    }
+
+    let (load, flow) = p.spark(104.3, 180);
+    assert_eq!((load.len(), flow.len()), (180, 180));
+    assert!(load[..175].iter().chain(&flow[..175]).all(|v| v.is_nan()));
+    for (k, &(_, l, f)) in want.iter().enumerate() {
+        assert_eq!((load[175 + k], flow[175 + k]), (l as f32, f as f32));
+    }
+
+    // Two samples in one second: the newer one counts; two seconds later it has moved on.
+    p.slow(104.9);
+    p.hist.back_mut().unwrap().load_mm3 = 7.0;
+    assert_eq!(p.spark(104.95, 3).0[2], 7.0);
+    let (load, _) = p.spark(106.0, 3);
+    assert_eq!(load[0], 7.0);
+    assert!(load[1].is_nan() && load[2].is_nan());
+    // Samples after `now` are left out.
+    assert_eq!(p.spark(100.5, 2).0[1], want[0].1 as f32);
+    assert!(p.spark(104.3, 0).0.is_empty());
 }

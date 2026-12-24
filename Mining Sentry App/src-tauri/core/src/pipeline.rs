@@ -17,7 +17,8 @@ use std::collections::VecDeque;
 use chrono::NaiveDateTime;
 
 use crate::filter::{
-    DEADBAND_MM, FilterSettings, STALE_S, ZoneFilter, apply_deadband, orient, unorient,
+    DEADBAND_MM, FilterOutput, FilterSettings, FilterStats, STALE_S, ZoneFilter, apply_deadband,
+    orient, unorient,
 };
 use crate::flow::{Integrator, MinuteRow, Speed, running};
 use crate::geometry::{Geometry, sensor_combos};
@@ -72,6 +73,34 @@ const TARE_NO_FRAMES: &str = "! no sensor frames came in \u{b7} tare NOT changed
 /// Tare log line when a tare test changed the tare.
 const TARE_SAVED: &str = "tare saved \u{2192} settings.json";
 
+/// The figures of one sensor at the last render.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SensorFigures {
+    /// Volume the sensor sees on its own (mm³), also while it is set aside.
+    pub vol_mm3: f64,
+    /// Its highest smoothed zone (mm), 0 without one.
+    pub peak_mm: f64,
+    /// Its blocked zones.
+    pub blocked: u32,
+    /// Its share of the fused surface (%), 0 while it is set aside.
+    pub share_pct: f64,
+}
+
+/// One sample of the trend history.
+#[derive(Debug, Clone, Copy)]
+pub struct HistSample {
+    /// When it was taken (s).
+    pub t: f64,
+    /// Flow counted (mm³/s).
+    pub flow_mm3s: f64,
+    /// Offset of the load centre (mm).
+    pub offset_mm: f64,
+    /// Signed belt speed measured by the sensors (mm/s), NaN without a reading.
+    pub speed_mms: f64,
+    /// Volume on the belt (mm³).
+    pub load_mm3: f64,
+}
+
 /// Everything between the received frames and the figures.
 pub struct Pipeline {
     /// Number of sensors.
@@ -101,10 +130,19 @@ pub struct Pipeline {
     pub mode: Mode,
     /// Smoothed zone heights (mm), sensor after sensor, `res` x `res` each.
     pub zone_h: Vec<f32>,
+    /// Zones with a height to trust, laid out as `zone_h`: in the last frame that reached
+    /// the picture the sensor gave a distance, the filter did not remove it, and the zone
+    /// is not blocked. The others count less in the fused surface.
+    pub valid: Vec<bool>,
+    /// Per sensor: set aside, that is left out of the surface and of every figure except
+    /// its own. Not stored in the settings; change it with [`Pipeline::set_aside`].
+    pub aside: Vec<bool>,
     /// The fused surface of the last render (`geo.ny` x `geo.nx`), empty before the first.
     pub surface: Vec<f32>,
     /// Key figures of the last render.
     pub kpis: Kpis,
+    /// Per sensor: its figures at the last render.
+    pub sensor_figures: Vec<SensorFigures>,
     /// Mean cross-section of the load (mm²) at the last render.
     pub xsec_mm2: f64,
     /// Flow (mm³/s): the cross-section times the belt speed in force.
@@ -119,13 +157,15 @@ pub struct Pipeline {
     pub raw: Vec<Option<Vec<f32>>>,
     /// Per sensor: its last [`AVG_MAX`] frames as the board sent them.
     pub history: Vec<VecDeque<Vec<f32>>>,
-    /// Once a second: (time, flow counted (mm³/s), load-centre offset (mm), signed belt speed (mm/s)).
-    pub hist: VecDeque<(f64, f64, f64, f64)>,
+    /// The trend history: a sample a second, oldest first.
+    pub hist: VecDeque<HistSample>,
     /// The last [`RAW_LINES`] console lines.
     pub raw_lines: VecDeque<String>,
     /// Frames averaged in the AVG view, 1..=[`AVG_MAX`].
     pub avg_samples: usize,
     mesh: usize,
+    /// The geometry without the sensors set aside, `None` while there are none.
+    active: Option<Geometry>,
     combos: Vec<(String, Vec<usize>)>,
     queue: VecDeque<(Frame, f64)>,
     stamps: Vec<VecDeque<f64>>,
@@ -176,8 +216,11 @@ impl Pipeline {
             fresh: false,
             mode: Mode::Waiting,
             zone_h: vec![0.0; n * res * res],
+            valid: vec![true; n * res * res],
+            aside: vec![false; n],
             surface: Vec::new(),
             kpis,
+            sensor_figures: vec![SensorFigures::default(); n],
             xsec_mm2: 0.0,
             flow_mm3s: 0.0,
             frames_total: 0,
@@ -189,6 +232,7 @@ impl Pipeline {
             raw_lines: VecDeque::with_capacity(RAW_LINES),
             avg_samples: (settings.avg_samples as usize).clamp(1, AVG_MAX),
             mesh,
+            active: None,
             combos: sensor_combos(n),
             queue: VecDeque::with_capacity(QUEUE_MAX),
             stamps: vec![VecDeque::with_capacity(STAMPS); n],
@@ -268,8 +312,8 @@ impl Pipeline {
     // ---- Stage 2: one frame ----
 
     /// One frame that arrived at `t`, processed at `now`: tare test, resolution vote,
-    /// heights through the filter (also while paused, for the statistics), then motion
-    /// and smoothing.
+    /// heights through the filter (also while paused, for the statistics), then the zone
+    /// validity, motion (not from a sensor set aside) and smoothing.
     fn process(&mut self, frame: Frame, t: f64, now: f64) {
         let res = usize::from(frame.res);
         if res < MIN_RES || frame.values.len() != res * res {
@@ -298,15 +342,22 @@ impl Pipeline {
         let Some(s) = index else {
             return;
         };
-        let h = self.heights(s, &view, Some(now));
+        let out = self.heights(s, &view, Some(now));
         if self.paused {
             return;
         }
         self.last_frame[s] = Some(frame.values);
-        let zones: Vec<f64> = h.iter().map(|&v| f64::from(v)).collect();
-        self.motion.update(s, &zones, t);
-        let a = 1.0 - SMOOTHING;
         let rr = res * res;
+        for (z, ok) in self.valid[s * rr..(s + 1) * rr].iter_mut().enumerate() {
+            // From the distance itself: a missing one gives height 0, as an empty belt.
+            let read = view[z].is_finite() && view[z] > 0.0;
+            *ok = read && !out.removed[z] && !out.blocked[z];
+        }
+        let zones: Vec<f64> = out.heights.iter().map(|&v| f64::from(v)).collect();
+        if !self.aside[s] {
+            self.motion.update(s, &zones, t);
+        }
+        let a = 1.0 - SMOOTHING;
         for (z, &v) in self.zone_h[s * rr..(s + 1) * rr].iter_mut().zip(&zones) {
             *z = (a * v + (1.0 - a) * f64::from(*z)) as f32;
         }
@@ -315,37 +366,43 @@ impl Pipeline {
 
     /// Zone heights of one frame of sensor `s` in view order: from the tare (when on)
     /// or the belt height, through the outlier filter, then the deadband. With `now`
-    /// the frame is counted; without, it is filtered again without counting.
-    fn heights(&mut self, s: usize, view: &[f32], now: Option<f64>) -> Vec<f32> {
+    /// the frame is counted; without, it is filtered again without counting and only
+    /// the heights are filled in.
+    fn heights(&mut self, s: usize, view: &[f32], now: Option<f64>) -> FilterOutput {
         let h_mm = self.geo.h_mm;
         let raw = if self.tare_on {
             self.tare.heights(s, view, h_mm)
         } else {
             Tare::new(self.n, self.res).heights(s, view, h_mm)
         };
-        let mut h = match now {
-            Some(now) => {
-                self.filter
-                    .apply(s, &raw, now, &self.filter_settings)
-                    .heights
-            }
-            None => self.filter.apply_frozen(s, &raw, &self.filter_settings),
+        let mut out = match now {
+            Some(now) => self.filter.apply(s, &raw, now, &self.filter_settings),
+            None => FilterOutput {
+                heights: self.filter.apply_frozen(s, &raw, &self.filter_settings),
+                removed: vec![false; raw.len()],
+                blocked: vec![false; raw.len()],
+                dirty: false,
+                stats: FilterStats::default(),
+            },
         };
-        apply_deadband(&mut h, DEADBAND_MM as f32);
-        h
+        apply_deadband(&mut out.heights, DEADBAND_MM as f32);
+        out
     }
 
     /// New geometry and motion for the resolution, belt height and spacing in use; the
-    /// zone state of the filter starts again (its statistics stay), MAX HEIGHT stays
-    /// within the belt height, and an existing picture is rendered again.
+    /// zone state of the filter starts again (its statistics stay) with every zone valid,
+    /// MAX HEIGHT stays within the belt height, and an existing picture is rendered again.
+    /// The sensors set aside stay so.
     fn rebuild(&mut self, now: f64) {
         let (h, w) = (self.geo.h_mm, self.geo.spacing_mm);
         self.geo = Geometry::new(self.n, self.res, h, w, self.mesh);
+        self.update_active();
         self.motion = BeltMotion::new(self.geo.zone, self.res);
         let size = self.n * self.res * self.res;
         if self.zone_h.len() != size {
             self.zone_h = vec![0.0; size];
         }
+        self.valid = vec![true; size];
         self.filter.reset_zones(self.res);
         let fs = &mut self.filter_settings;
         fs.max_height_mm = fs.max_height_mm.max(MAX_HEIGHT_MIN_MM).min(h);
@@ -390,9 +447,10 @@ impl Pipeline {
         self.view_new && !self.paused
     }
 
-    /// Fuses the smoothed heights at `now`: surface, key figures, volumes per sensor
-    /// combination, cross-section and flow, then the load centre for the tracking and
-    /// its offset for the running minute.
+    /// Fuses the smoothed heights at `now`, without the sensors set aside: surface, key
+    /// figures, volumes per sensor combination, cross-section and flow, then the load
+    /// centre for the tracking and its offset for the running minute. The figures of each
+    /// sensor, and its own volume in the volume row, do not depend on it being set aside.
     pub fn render(&mut self, now: f64) {
         self.clock = now;
         self.view_new = false;
@@ -401,22 +459,53 @@ impl Pipeline {
             return;
         }
         let parts: Vec<&[f32]> = self.zone_h.chunks(rr).collect();
-        let surface = self.geo.fuse(&parts);
+        let valid: Vec<&[bool]> = self.valid.chunks(rr).collect();
+        let geo = self.geo_active();
+        let surface = geo.fuse_valid(&parts, &valid);
         let sets: Vec<Vec<usize>> = self.combos.iter().map(|(_, c)| c.clone()).collect();
-        let vols = self.geo.subset_volumes(&parts, &sets);
+        // The first `n` combinations are the single sensors.
+        let (singles, groups) = sets.split_at(self.n);
+        let mut vols = self.geo.subset_volumes_valid(&parts, &valid, singles);
+        let figures = self.figures(&parts, &vols, &geo.weight_shares(&valid));
+        vols.extend(geo.subset_volumes_valid(&parts, &valid, groups));
         let row = self
             .combos
             .iter()
             .map(|(name, _)| name.clone())
             .zip(vols)
             .collect();
-        self.kpis = kpis::compute(&surface, &self.geo, DEADBAND_MM, row);
+        let kpis = kpis::compute(&surface, geo, DEADBAND_MM, row);
+        let centre = load_centre_mm(&surface, geo, DEADBAND_MM);
+        self.kpis = kpis;
+        self.sensor_figures = figures;
         self.xsec_mm2 = self.kpis.xsec_mm2;
         self.flow_mm3s = self.xsec_mm2 * self.speed.used();
-        let centre = load_centre_mm(&surface, &self.geo, DEADBAND_MM);
         self.surface = surface;
         self.track.update(centre, now);
         self.integrator.note_offset(self.track.offset_mm());
+    }
+
+    /// The figures of each sensor from its smoothed zone heights, its own volume and its
+    /// share of the surface.
+    fn figures(&self, heights: &[&[f32]], vols: &[f64], shares: &[f64]) -> Vec<SensorFigures> {
+        let mut figures: Vec<SensorFigures> = heights
+            .iter()
+            .zip(vols)
+            .zip(shares)
+            .map(|((zones, &vol_mm3), &share_pct)| {
+                let peak = zones.iter().copied().fold(f32::NAN, f32::max);
+                SensorFigures {
+                    vol_mm3,
+                    peak_mm: if peak.is_nan() { 0.0 } else { f64::from(peak) },
+                    blocked: 0,
+                    share_pct,
+                }
+            })
+            .collect();
+        for zone in self.filter.blocked_zones() {
+            figures[zone.sensor].blocked += 1;
+        }
+        figures
     }
 
     // ---- Stage 6: once a second ----
@@ -435,8 +524,29 @@ impl Pipeline {
         if self.hist.len() == HIST_LEN {
             self.hist.pop_front();
         }
-        self.hist
-            .push_back((now, flow, self.track.offset_mm(), vsig));
+        self.hist.push_back(HistSample {
+            t: now,
+            flow_mm3s: flow,
+            offset_mm: self.track.offset_mm(),
+            speed_mms: vsig,
+            load_mm3: self.kpis.vol_mm3,
+        });
+    }
+
+    /// The load (mm³) and the flow (mm³/s) of the last `seconds` whole seconds up to the
+    /// one of `now`, oldest first: the newest sample of each second, NaN without one.
+    pub fn spark(&self, now: f64, seconds: usize) -> (Vec<f32>, Vec<f32>) {
+        let mut load = vec![f32::NAN; seconds];
+        let mut flow = vec![f32::NAN; seconds];
+        for sample in &self.hist {
+            let back = now.floor() - sample.t.floor();
+            if back >= 0.0 && back < seconds as f64 {
+                let k = seconds - 1 - back as usize;
+                load[k] = sample.load_mm3 as f32;
+                flow[k] = sample.flow_mm3s as f32;
+            }
+        }
+        (load, flow)
     }
 
     // ---- Sensor health ----
@@ -474,6 +584,33 @@ impl Pipeline {
     }
 
     // ---- Controls ----
+
+    /// The geometry of the picture: [`Pipeline::geo`] without the sensors set aside.
+    pub fn geo_active(&self) -> &Geometry {
+        self.active.as_ref().unwrap_or(&self.geo)
+    }
+
+    fn update_active(&mut self) {
+        self.active = self
+            .aside
+            .contains(&true)
+            .then(|| self.geo.excluding(&self.aside));
+    }
+
+    /// Sets `sensor` aside, or takes it back, and renders an existing picture again; false
+    /// when there is no such sensor or nothing changes. Its frames are still filtered and
+    /// counted, and it still counts as live.
+    pub fn set_aside(&mut self, sensor: usize, on: bool) -> bool {
+        if self.aside.get(sensor).is_none_or(|&was| was == on) {
+            return false;
+        }
+        self.aside[sensor] = on;
+        self.update_active();
+        if !self.surface.is_empty() {
+            self.render(self.clock);
+        }
+        true
+    }
 
     /// Freezes the picture and the total, or lets them run again.
     pub fn set_paused(&mut self, on: bool) {
@@ -613,8 +750,8 @@ impl Pipeline {
             };
             if frame.len() == rr {
                 let view = orient(&frame, self.res, SWAP_ROWS_COLS, FLIP_X, FLIP_Y);
-                let h = self.heights(s, &view, None);
-                self.zone_h[s * rr..(s + 1) * rr].copy_from_slice(&h);
+                let out = self.heights(s, &view, None);
+                self.zone_h[s * rr..(s + 1) * rr].copy_from_slice(&out.heights);
             }
             self.last_frame[s] = Some(frame);
         }
@@ -634,7 +771,7 @@ impl Pipeline {
     /// A new source is connected: everything received so far is forgotten, the
     /// heights start from zero, a running tare test is cancelled and the outlier
     /// statistics count from `now`. The total, the running minute, the motion, the
-    /// tracking and the trend history are kept.
+    /// tracking, the trend history and the sensors set aside are kept.
     pub fn connect_reset(&mut self, now: f64) {
         self.tare_cancel();
         self.queue.clear();
@@ -646,6 +783,7 @@ impl Pipeline {
         self.speed.clear_board();
         self.mode = Mode::Waiting;
         self.zone_h.fill(0.0);
+        self.valid.fill(true);
         self.filter.reset_at(self.res, now);
         self.last_frame = vec![None; self.n];
         self.view_new = true;

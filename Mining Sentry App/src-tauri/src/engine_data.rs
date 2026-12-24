@@ -720,11 +720,11 @@ impl Engine {
         let tbs = tb.seconds();
         let mut minutes = Vec::new();
         let (mut flow, mut off, mut spd) = (Vec::new(), Vec::new(), Vec::new());
-        for &(t, fl, o, v) in &p.hist {
-            minutes.push((t - now) / 60.0);
-            flow.push(finite(fl * tbs / vper));
-            off.push(finite(o / f));
-            spd.push(finite(v * tbs / f));
+        for h in &p.hist {
+            minutes.push((h.t - now) / 60.0);
+            flow.push(finite(h.flow_mm3s * tbs / vper));
+            off.push(finite(h.offset_mm / f));
+            spd.push(finite(h.speed_mms * tbs / f));
         }
         let used = p.speed.used();
         let mode = s.speed_mode;

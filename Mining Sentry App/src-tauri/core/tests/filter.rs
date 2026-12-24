@@ -346,3 +346,34 @@ fn outlier_zones_follow_the_last_frame() {
     f.apply(0, &[0.0, 0.0, 0.0, 0.0], 1.1, &s);
     assert_eq!(f.outlier_zones(), vec![false; 4]);
 }
+
+#[test]
+fn set_aside_sensors_are_left_out_of_the_blocked_text() {
+    let s = TWO_SENSOR_SETTINGS;
+    let (dirty, few) = two_sensor_frames(16, 2);
+    let mut f = ZoneFilter::new(3, 8);
+    let mut t = 0.0;
+    while t <= 10.0 {
+        f.apply(0, &dirty, t, &s);
+        f.apply(1, &[100.0; 64], t, &s);
+        f.apply(2, &few, t, &s);
+        t += 0.5;
+    }
+    let both = "WINDOW DIRTY S1  ·  blocked zones S1 16  S3 2";
+    assert_eq!(f.blocked_text(&NAMES).as_deref(), Some(both));
+    assert!(f.dirty());
+
+    let without_s1 = [true, false, false];
+    assert_eq!(
+        f.blocked_text_for(&NAMES, &without_s1).as_deref(),
+        Some("S3 2 zones blocked 10 s  ·  clean the window")
+    );
+    assert!(!f.dirty_for(&without_s1));
+    assert!(f.dirty_for(&[false, true, true]));
+    assert_eq!(f.blocked_text_for(&NAMES, &[true; 3]), None);
+    assert!(!f.dirty_for(&[true; 3]));
+
+    // A list of another length leaves nothing out.
+    assert_eq!(f.blocked_text_for(&NAMES, &[true]).as_deref(), Some(both));
+    assert!(f.dirty_for(&[true]));
+}
