@@ -413,6 +413,46 @@ fn csv_export_writes_every_row() {
 }
 
 #[test]
+fn a_failed_export_keeps_the_previous_file() {
+    let f = Fixture::new("failed-export");
+    let path = f.dir.join("days.csv");
+    let tmp = f.dir.join("days.csv.tmp");
+    let q = parse(json!({"tab": "days"}));
+    assert_eq!(f.reader.export_csv(&q, &path).unwrap(), 2);
+    let before = fs::read_to_string(&path).unwrap();
+    assert!(!tmp.exists());
+
+    // Warning seconds whose sum overflows fail while the rows are read.
+    rusqlite::Connection::open(f.dir.join("mining_sentry.db"))
+        .unwrap()
+        .execute("UPDATE minutes SET warn_s = 9223372036854775807", [])
+        .unwrap();
+    let error = f.reader.export_csv(&q, &path).unwrap_err();
+    assert!(error.contains("overflow"), "{error}");
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    assert!(!tmp.exists());
+
+    // Nor is anything left when the finished file cannot take its name.
+    let taken = f.dir.join("taken.csv");
+    fs::create_dir(&taken).unwrap();
+    let q = parse(json!({"tab": "events"}));
+    assert!(f.reader.export_csv(&q, &taken).is_err());
+    assert!(!f.dir.join("taken.csv.tmp").exists());
+}
+
+#[test]
+fn a_reversed_time_range_is_refused() {
+    let range = |from: &str, to: &str| json!({"tab": "seconds", "from": from, "to": to});
+    let error = refusal(range("2026-12-24T00:00:00", "2026-12-23T10:00:00"));
+    assert_eq!(
+        error,
+        "to is before from: 2026-12-23T10:00:00 < 2026-12-24T00:00:00"
+    );
+    // An empty range is no error.
+    parse(range("2026-12-24T00:00:00", "2026-12-24T00:00:00"));
+}
+
+#[test]
 fn unknown_columns_are_refused() {
     assert_eq!(
         refusal(json!({"tab": "seconds", "sort": ["drop table", "asc"]})),

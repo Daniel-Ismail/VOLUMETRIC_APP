@@ -316,6 +316,50 @@ export interface AppInfo {
   build: string;
   /** The database is open; false when it could not be opened and nothing is stored. */
   store_ok: boolean;
+  /** Size of the files in the data folder (bytes), 0 when it cannot be read. */
+  data_bytes?: number;
+}
+
+/** A column of the data page, as the backend's catalogue lists it. */
+export interface DataColumn {
+  key: string;
+  title: string;
+  /** A flag is 0 or 1. */
+  kind: "time" | "number" | "count" | "text" | "flag";
+  /** The stored unit. */
+  measure: "none" | "mm3" | "mm3s" | "m3" | "t" | "mms" | "mm" | "pct" | "hz" | "s";
+  /** How the column is totalled. */
+  agg: "none" | "sum" | "mean" | "max" | "count";
+}
+
+/** A tab of the data page. */
+export type DataTab = "seconds" | "minutes" | "hours" | "days" | "events" | "warnings" | "recordings";
+
+/** A condition on one column; "in" takes a list. */
+export interface DataFilter {
+  column: string;
+  op: "min" | "max" | "contains" | "in";
+  value: unknown;
+}
+
+/** What `data_query`, `data_count`, `data_totals` and `data_export_csv` take as `q`. */
+export interface DataQuery {
+  tab: DataTab;
+  /** Local time "2026-12-23T10:00:00", inclusive. */
+  from?: string;
+  /** The same, exclusive; a minute, hour or day it falls within is included. */
+  to?: string;
+  sort?: [string, "asc" | "desc"];
+  filters?: DataFilter[];
+  offset?: number;
+  /** 1 to 1000, 500 when not given. */
+  limit?: number;
+}
+
+/** One page of rows (`data_query`): one value per column, in the stored units. */
+export interface DataPage {
+  columns: DataColumn[];
+  rows: (string | number | null)[][];
 }
 
 /** The settings file's record: the viewer's keys, then `theme` and `retention_days`. */

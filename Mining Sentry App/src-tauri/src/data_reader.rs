@@ -5,7 +5,8 @@
 //! filters and an order; column names come only from [`columns`] and every value is a bound
 //! parameter, so nothing of a request reaches the SQL text.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use rusqlite::types::{Value as SqlValue, ValueRef};
@@ -82,10 +83,18 @@ impl Query {
                 .collect::<Result<_, _>>()?,
             other => return Err(format!("filters is not a list: {other}")),
         };
+        let from = time_of(&v["from"], "from")?;
+        let to = time_of(&v["to"], "to")?;
+        if let (Some(from), Some(to)) = (from, to)
+            && to < from
+        {
+            let [to, from] = [to, from].map(|t| t.format(QUERY_TIME_FORMAT));
+            return Err(format!("to is before from: {to} < {from}"));
+        }
         Ok(Query {
             tab,
-            from: time_of(&v["from"], "from")?,
-            to: time_of(&v["to"], "to")?,
+            from,
+            to,
             sort: sort_of(&v["sort"], &cols, tab)?,
             filters,
             offset: whole_number(&v["offset"], "offset", 0)?,
@@ -425,8 +434,26 @@ impl DataReader {
     }
 
     /// Writes every row of the view, in its order, to the CSV file at `path` (created or
-    /// replaced), whatever the query's offset and limit. Returns the number of rows.
+    /// replaced), whatever the query's offset and limit. Returns the number of rows. The rows
+    /// go to `<path>.tmp`, which takes the name when all are written: an export that fails
+    /// leaves the previous file as it was.
     pub fn export_csv(&self, q: &Query, path: &Path) -> Result<u64, String> {
+        let mut tmp = path.as_os_str().to_owned();
+        tmp.push(".tmp");
+        let tmp = PathBuf::from(tmp);
+        let written = self.write_rows(q, &tmp).and_then(|n| {
+            fs::rename(&tmp, path)
+                .map(|()| n)
+                .map_err(|e| format!("could not write {}: {e}", path.display()))
+        });
+        if written.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        written
+    }
+
+    /// Writes the rows of [`DataReader::export_csv`] to a new file at `path`.
+    fn write_rows(&self, q: &Query, path: &Path) -> Result<u64, String> {
         let db = |e: rusqlite::Error| format!("could not read the data: {e}");
         let file = |e: csv::Error| format!("could not write {}: {e}", path.display());
         let view = self.view(q).map_err(db)?;

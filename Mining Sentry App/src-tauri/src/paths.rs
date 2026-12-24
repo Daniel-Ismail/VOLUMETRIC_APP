@@ -49,6 +49,28 @@ fn writable(dir: &Path) -> bool {
     ok
 }
 
+/// The sizes of the files under `dir`, those in the folders within included, without the entry
+/// `except` of `dir` itself. An entry that cannot be read, such as a file that has just been
+/// deleted, is left out; None when `dir` cannot be read.
+fn folder_bytes(dir: &Path, except: Option<&Path>) -> Option<u64> {
+    let mut bytes = 0;
+    // A listing that breaks off ends there: asking on could repeat the same error for ever.
+    for entry in fs::read_dir(dir).ok()?.map_while(Result::ok) {
+        let path = entry.path();
+        if except == Some(path.as_path()) {
+            continue;
+        }
+        // Asked of the file itself: on Windows a folder's listing lags behind the size of a file
+        // that is still open. A link counts as itself, so no folder is counted twice.
+        bytes += match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => folder_bytes(&path, None).unwrap_or(0),
+            Ok(meta) => meta.len(),
+            Err(_) => 0,
+        };
+    }
+    Some(bytes)
+}
+
 impl AppPaths {
     /// Decides the folders: `exe_dir/data`, else `local_app_data/MiningSentry`, else
     /// `temp_dir/MiningSentry` (used even if it cannot be written, as nothing is left to try).
@@ -88,6 +110,13 @@ impl AppPaths {
             .unwrap_or_else(|| PathBuf::from("."));
         let local = dirs::data_local_dir();
         AppPaths::resolve(&exe_dir, local.as_deref(), &std::env::temp_dir())
+    }
+
+    /// The size of what is kept in the data folder: the database, the recordings, the log and
+    /// the exports when they are there. The browser profile is a cache and does not count.
+    /// 0 when the folder cannot be read.
+    pub fn data_bytes(&self) -> u64 {
+        folder_bytes(&self.data_dir, Some(&self.webview_data_dir())).unwrap_or(0)
     }
 
     /// The volume history database.

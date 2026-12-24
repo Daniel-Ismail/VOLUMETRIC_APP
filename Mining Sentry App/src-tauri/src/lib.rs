@@ -148,6 +148,8 @@ pub fn run(startup: Startup) {
         args.baud,
         bundled_engine,
         store.is_enabled(),
+        // The engine keeps the sensor count within the same limits.
+        args.sensors.clamp(1, usize::from(u8::MAX)),
     );
     let built = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -178,6 +180,12 @@ pub fn run(startup: Startup) {
             commands::export_volume_csv,
             commands::recording_start,
             commands::recording_stop,
+            commands::recording_delete,
+            commands::sensor_set_aside,
+            commands::data_query,
+            commands::data_count,
+            commands::data_totals,
+            commands::data_export_csv,
             commands::save_snapshot_png,
             commands::open_folder,
             commands::app_info,

@@ -150,6 +150,40 @@ pub fn recording_stop(state: State<'_, AppState>) -> Result<String, String> {
 }
 
 #[tauri::command(async)]
+pub fn recording_delete(state: State<'_, AppState>, id: i64) -> Result<String, String> {
+    state.recording_delete(id)
+}
+
+#[tauri::command(async)]
+pub fn sensor_set_aside(
+    state: State<'_, AppState>,
+    sensor: usize,
+    on: bool,
+) -> Result<String, String> {
+    state.sensor_set_aside(sensor, on)
+}
+
+#[tauri::command(async)]
+pub fn data_query(state: State<'_, AppState>, q: Value) -> Result<Value, String> {
+    state.data_query(q)
+}
+
+#[tauri::command(async)]
+pub fn data_count(state: State<'_, AppState>, q: Value) -> Result<u64, String> {
+    state.data_count(q)
+}
+
+#[tauri::command(async)]
+pub fn data_totals(state: State<'_, AppState>, q: Value) -> Result<Vec<Value>, String> {
+    state.data_totals(q)
+}
+
+#[tauri::command(async)]
+pub fn data_export_csv(state: State<'_, AppState>, q: Value) -> Result<String, String> {
+    state.data_export_csv(q)
+}
+
+#[tauri::command(async)]
 pub fn save_snapshot_png(state: State<'_, AppState>, base64: String) -> Result<String, String> {
     state.save_snapshot_png(&base64)
 }

@@ -2,19 +2,22 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use clap::Parser;
 use mining_sentry_core::flow::mode_change_text;
 use mining_sentry_core::settings::{Settings, SpeedMode};
 use mining_sentry_lib::app_state::AppState;
 use mining_sentry_lib::args::Args;
+use mining_sentry_lib::data_reader::{Tab, columns};
 use mining_sentry_lib::engine::EngineHandle;
 use mining_sentry_lib::event_payload;
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
 use mining_sentry_lib::snapshot::{MAGIC, empty};
-use mining_sentry_lib::store::{Store, StoreHandle};
+use mining_sentry_lib::store::{SecondRow, SensorSecondRow, Store, StoreHandle, StoreMsg};
 use serde_json::{Value, json};
 
 /// A scratch folder, removed when the guard is dropped.
@@ -63,7 +66,15 @@ fn state_with(dir: &Path, store: StoreHandle) -> AppState {
         log.clone(),
         None,
     );
-    AppState::new(engine, paths, log, args.baud, false, store.is_enabled())
+    AppState::new(
+        engine,
+        paths,
+        log,
+        args.baud,
+        false,
+        store.is_enabled(),
+        args.sensors,
+    )
 }
 
 /// The head of a snapshot; None for the empty frame.
@@ -225,6 +236,205 @@ fn app_info_tells_whether_the_database_is_open() {
     assert!(app.app_info().store_ok);
     app.engine.stop();
     store.flush_and_stop();
+}
+
+/// The start of the stored seconds.
+fn morning() -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 3, 1)
+        .unwrap()
+        .and_hms_opt(8, 0, 0)
+        .unwrap()
+}
+
+/// Second `i` with a counted volume of `i` mm³ and the figures of three sensors.
+fn second_msgs(i: u32) -> [StoreMsg; 2] {
+    let t = morning() + TimeDelta::seconds(i64::from(i));
+    [
+        StoreMsg::Second(SecondRow {
+            t_wall: t,
+            flow_mm3s: 1.5e6,
+            speed_mms: 1500.0,
+            vol_mm3: f64::from(i),
+            live: true,
+            centre_mm: None,
+            peak_mm: Some(120.0),
+            mean_mm: Some(40.0),
+            occ_pct: Some(55.0),
+            load_mm3: Some(1.0e6),
+            warn: String::new(),
+        }),
+        StoreMsg::SensorSeconds(
+            (1..=3)
+                .map(|sensor| SensorSecondRow {
+                    t_wall: t,
+                    sensor,
+                    vol_mm3: Some(1000.0 * f64::from(sensor)),
+                    peak_mm: Some(100.0),
+                    blocked: 0,
+                    rate_hz: 15.0,
+                })
+                .collect(),
+        ),
+    ]
+}
+
+#[test]
+fn data_commands_read_the_database() {
+    let dir = scratch("data");
+    let mut app = state(&dir.0);
+    // The engine opens a database in the data folder; this one is written by the test alone.
+    app.paths.data_dir = dir.0.join("later");
+    let all = json!({"tab": "seconds", "limit": 10});
+    // No database yet: the command says so and the next one tries again.
+    let error = app.data_query(all.clone()).unwrap_err();
+    assert!(
+        error.starts_with("could not open the database: "),
+        "{error}"
+    );
+    let batch: Vec<StoreMsg> = (0..30).flat_map(second_msgs).collect();
+    Store::open(&app.paths.db_path())
+        .unwrap()
+        .apply(&batch)
+        .unwrap();
+
+    let page = app.data_query(all.clone()).unwrap();
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 10);
+    assert_eq!(rows[7][0], json!("2026-03-01 08:00:07"));
+    assert_eq!(rows[7][1], json!(7.0));
+    assert_eq!(rows[7][18], json!(3000.0));
+    assert_eq!(page["columns"].as_array().unwrap().len(), 23);
+    assert_eq!(page["columns"], json!(columns(Tab::Seconds, 3)));
+    assert_eq!(app.data_count(all.clone()).unwrap(), 30);
+    let totals = app.data_totals(all.clone()).unwrap();
+    assert_eq!(totals.len(), 23);
+    assert_eq!(totals[0], Value::Null);
+    assert_eq!(totals[1], json!(f64::from((0..30).sum::<u32>())));
+
+    // A query that is refused leaves no folder and no file behind.
+    let exports = dir.0.join("exports");
+    let reversed =
+        json!({"tab": "seconds", "from": "2026-03-02T00:00:00", "to": "2026-03-01T00:00:00"});
+    for refused in [json!({"tab": "secret"}), reversed] {
+        assert!(app.data_query(refused.clone()).is_err());
+        assert!(app.data_count(refused.clone()).is_err());
+        assert!(app.data_totals(refused.clone()).is_err());
+        assert!(app.data_export_csv(refused).is_err());
+    }
+    assert_eq!(
+        app.data_query(json!({"tab": "secret"})).unwrap_err(),
+        r#"unknown tab "secret""#
+    );
+    assert!(!exports.exists());
+
+    let path = PathBuf::from(app.data_export_csv(all).unwrap());
+    assert_eq!(path, exports.join("data_seconds_all_all.csv"));
+    assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 31);
+    let part =
+        json!({"tab": "seconds", "from": "2026-03-01T08:00:10", "to": "2026-03-02T00:00:00"});
+    let path = PathBuf::from(app.data_export_csv(part).unwrap());
+    assert_eq!(path, exports.join("data_seconds_20260301_20260302.csv"));
+    assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 21);
+    app.engine.stop();
+}
+
+#[test]
+fn set_aside_and_recording_delete_go_through() {
+    let dir = scratch("aside");
+    let app = state(&dir.0);
+    assert_eq!(app.sensor_set_aside(1, true).unwrap(), "S2 set aside");
+    wait_for(&app, Duration::from_secs(2), |h| {
+        h["aside"] == json!([false, true, false])
+    });
+    assert_eq!(app.sensor_set_aside(1, false).unwrap(), "S2 in use");
+    assert_eq!(
+        app.sensor_set_aside(9, true).unwrap_err(),
+        "S10: no such sensor"
+    );
+    assert_eq!(
+        app.sensor_set_aside(3, true).unwrap_err(),
+        "S4: no such sensor"
+    );
+    assert_eq!(app.recording_delete(123).unwrap_err(), "no recording 123");
+    app.engine.stop();
+}
+
+#[test]
+fn app_info_reports_the_data_size() {
+    let dir = scratch("info-size");
+    let paths = paths_in(&dir.0);
+    let log = Logger::open(&paths.log_path());
+    let store = StoreHandle::spawn(Store::open(&paths.db_path()).unwrap(), log);
+    let mut app = state_with(&dir.0, store.clone());
+    // Only the database grows from here on.
+    app.engine.stop();
+    let empty = app.app_info().data_bytes;
+    assert!(empty > 0);
+    for i in 0..1000 {
+        store.send(StoreMsg::Event {
+            t: morning() + TimeDelta::seconds(i),
+            kind: "info".to_string(),
+            text: "x".repeat(200),
+        });
+    }
+    assert!(store.flush(Duration::from_secs(5)));
+    let grown = app.app_info().data_bytes;
+    assert!(grown >= empty + 200_000, "{empty} then {grown}");
+    // The files in the folders within count as well.
+    let recordings = app.open_folder("recordings").unwrap();
+    fs::write(recordings.join("frames.csv"), vec![b'x'; 5000]).unwrap();
+    assert_eq!(app.app_info().data_bytes, grown + 5000);
+    store.flush_and_stop();
+    app.paths.data_dir = dir.0.join("missing");
+    assert_eq!(app.app_info().data_bytes, 0);
+}
+
+#[test]
+fn the_data_size_leaves_out_the_browser_profile() {
+    let dir = scratch("info-webview");
+    let app = state(&dir.0);
+    app.engine.stop();
+    let before = app.app_info().data_bytes;
+    assert!(before > 0);
+    let profile = app.paths.data_dir.join("webview");
+    fs::create_dir_all(profile.join("Cache")).unwrap();
+    fs::write(profile.join("Local State"), vec![b'x'; 5000]).unwrap();
+    fs::write(profile.join("Cache").join("data_0"), vec![b'x'; 5000]).unwrap();
+    assert_eq!(app.app_info().data_bytes, before);
+    // Only the folder of that name in the data folder itself is the profile.
+    let recordings = app.open_folder("recordings").unwrap().join("webview");
+    fs::create_dir_all(&recordings).unwrap();
+    fs::write(recordings.join("frames.csv"), vec![b'x'; 5000]).unwrap();
+    assert_eq!(app.app_info().data_bytes, before + 5000);
+}
+
+#[test]
+fn files_that_vanish_do_not_empty_the_data_size() {
+    let dir = scratch("info-vanish");
+    let app = state(&dir.0);
+    app.engine.stop();
+    let recordings = app.open_folder("recordings").unwrap();
+    let before = app.app_info().data_bytes;
+    assert!(before > 0);
+    // Empty files come and go while the sizes are added up.
+    let done = AtomicBool::new(false);
+    let sizes: Vec<u64> = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                for i in 0..50 {
+                    let _ = fs::write(recordings.join(format!("{i}.csv")), b"");
+                }
+                for i in 0..50 {
+                    let _ = fs::remove_file(recordings.join(format!("{i}.csv")));
+                }
+            }
+        });
+        let sizes = (0..500).map(|_| app.app_info().data_bytes).collect();
+        done.store(true, Ordering::Relaxed);
+        sizes
+    });
+    let wrong = sizes.iter().filter(|&&n| n != before).count();
+    assert_eq!(wrong, 0, "of {} sizes", sizes.len());
 }
 
 #[test]

@@ -3,13 +3,15 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use base64::Engine as _;
+use chrono::NaiveDateTime;
 use mining_sentry_core::tare::TestMode;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::data_reader::{DataReader, Query};
 use crate::engine::{EngineCmd, EngineHandle, SettingsReply, SourceSpec};
 use crate::exports::export_dir_ready;
 use crate::logging::Logger;
@@ -43,6 +45,9 @@ pub struct AppInfo {
     /// The database is open and its rows are written; false when it could not be opened and
     /// nothing is stored.
     pub store_ok: bool,
+    /// The size of what is kept in the data folder, without the browser profile; 0 when the
+    /// folder cannot be read.
+    pub data_bytes: u64,
 }
 
 /// The state every command shares.
@@ -54,6 +59,14 @@ pub struct AppState {
     baud: u32,
     engine_bundled: bool,
     store_ok: bool,
+    /// Number of sensors, as the engine counts them.
+    sensors: usize,
+    /// The reader behind the data page, opened by the first command that needs it.
+    data_reader: Mutex<Option<DataReader>>,
+}
+
+fn read_error(e: rusqlite::Error) -> String {
+    format!("could not read the data: {e}")
 }
 
 impl AppState {
@@ -64,6 +77,7 @@ impl AppState {
         baud: u32,
         engine_bundled: bool,
         store_ok: bool,
+        sensors: usize,
     ) -> AppState {
         AppState {
             engine,
@@ -72,6 +86,8 @@ impl AppState {
             baud,
             engine_bundled,
             store_ok,
+            sensors,
+            data_reader: Mutex::new(None),
         }
     }
 
@@ -256,6 +272,78 @@ impl AppState {
         self.engine.request(EngineCmd::RecordingStop)?
     }
 
+    /// Deletes a finished recording: its row and its files.
+    pub fn recording_delete(&self, id: i64) -> Result<String, String> {
+        self.engine
+            .request(|reply| EngineCmd::RecordingDelete { id, reply })?
+    }
+
+    /// Leaves `sensor` (from 0) out of the surface, or takes it back.
+    pub fn sensor_set_aside(&self, sensor: usize, on: bool) -> Result<String, String> {
+        // The engine's reply does not tell a refusal from a success.
+        if sensor >= self.sensors {
+            return Err(format!("S{}: no such sensor", sensor.saturating_add(1)));
+        }
+        self.engine
+            .request(|reply| EngineCmd::SetAside { sensor, on, reply })
+    }
+
+    /// The page of stored rows that `q` asks for (see [`Query::from_json`]): `{columns, rows}`.
+    pub fn data_query(&self, q: Value) -> Result<Value, String> {
+        let q = Query::from_json(&q, self.sensors)?;
+        let page = self.with_reader(|r| r.query(&q).map_err(read_error))?;
+        serde_json::to_value(page).map_err(|e| format!("could not encode the data: {e}"))
+    }
+
+    /// The number of rows of the whole view of `q`.
+    pub fn data_count(&self, q: Value) -> Result<u64, String> {
+        let q = Query::from_json(&q, self.sensors)?;
+        self.with_reader(|r| r.count(&q).map_err(read_error))
+    }
+
+    /// The total of each column over the whole view of `q`, null for a column without one.
+    pub fn data_totals(&self, q: Value) -> Result<Vec<Value>, String> {
+        let q = Query::from_json(&q, self.sensors)?;
+        self.with_reader(|r| r.totals(&q).map_err(read_error))
+    }
+
+    /// Writes every row of the view of `q` to a CSV file in the export folder, named after the
+    /// tab and the days of the time range; the path of the file.
+    pub fn data_export_csv(&self, q: Value) -> Result<String, String> {
+        let q = Query::from_json(&q, self.sensors)?;
+        let day = |t: Option<NaiveDateTime>| {
+            t.map_or_else(|| "all".to_string(), |t| t.format("%Y%m%d").to_string())
+        };
+        let name = format!("data_{}_{}_{}.csv", q.tab.key(), day(q.from), day(q.to));
+        self.with_reader(|r| {
+            let path = export_dir_ready(&self.paths)
+                .map_err(|e| format!("could not create the export folder: {e}"))?
+                .join(name);
+            r.export_csv(&q, &path)?;
+            Ok(path.display().to_string())
+        })
+    }
+
+    /// Calls `f` with the reader of the database, opened if it is not yet; when that fails, the
+    /// next call tries again.
+    fn with_reader<T>(
+        &self,
+        f: impl FnOnce(&DataReader) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut reader = self
+            .data_reader
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let reader = match &mut *reader {
+            Some(reader) => reader,
+            none => none.insert(
+                DataReader::open(&self.paths.db_path(), self.sensors)
+                    .map_err(|e| format!("could not open the database: {e}"))?,
+            ),
+        };
+        f(reader)
+    }
+
     /// Saves a PNG picture, given as a data URL or as bare base64, in the export folder; the
     /// path of the file.
     pub fn save_snapshot_png(&self, base64: &str) -> Result<String, String> {
@@ -305,6 +393,7 @@ impl AppState {
             engine_bundled: self.engine_bundled,
             build: format!("{} {profile}", env!("CARGO_PKG_VERSION")),
             store_ok: self.store_ok,
+            data_bytes: self.paths.data_bytes(),
         }
     }
 
