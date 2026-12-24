@@ -44,8 +44,9 @@ export function Heatmap({ map, vmax }: { map: SpikeHeatmap; vmax: number }) {
 
   return (
     <figure className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
-      <figcaption className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="font-bold" style={{ color: colour }}>
+      <figcaption className="flex items-center justify-between gap-2 text-xs">
+        <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+          <span aria-hidden="true" className="size-2.5 shrink-0 rounded-sm" style={{ background: colour }} />
           {name}
         </span>
         <span className="overflow-hidden whitespace-pre text-muted">{map.max_text}</span>
@@ -59,7 +60,7 @@ export function Heatmap({ map, vmax }: { map: SpikeHeatmap; vmax: number }) {
           style={{ width: side, height: side, borderColor: colour }}
         />
       </div>
-      <p className="overflow-hidden whitespace-pre text-xs leading-5 text-ink">{map.text}</p>
+      <p className="overflow-hidden whitespace-pre text-xs leading-5 text-ink-2">{map.text}</p>
     </figure>
   );
 }

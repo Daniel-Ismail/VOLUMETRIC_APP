@@ -3,7 +3,7 @@
 
 import { create } from "zustand";
 import { decodeSnapshot } from "../backend/decode";
-import type { AppInfo, Backend, DataTab, Settings, Snapshot, Tone } from "../backend/types";
+import type { AppInfo, Backend, DashboardData, DataTab, Settings, Snapshot, Tone } from "../backend/types";
 import type { PageId } from "../shell/pages";
 import { loadPageState, savePageState } from "../shell/persist";
 
@@ -17,6 +17,9 @@ const BELT_HEIGHT_MM = 800;
 export type Theme = "dark" | "light" | "system";
 /** The colours in force: the theme setting with "system" resolved. */
 export type ResolvedTheme = "dark" | "light";
+
+/** The span the History page shows. */
+export type HistoryRange = DashboardData["range"];
 
 export interface Toast {
   id: number;
@@ -50,6 +53,8 @@ export interface AppState {
   maximised: Partial<Record<PageId, string>>;
   /** The tab of the Data page. */
   dataTab: DataTab;
+  /** The range of the History page. */
+  historyRange: HistoryRange;
   /** The sheet open over the page: "connection", "export", "shortcuts", "tare-log", "tare-1" ... */
   sheet: string | null;
   /** The question open over the page. */
@@ -78,6 +83,7 @@ export interface AppState {
   /** Makes `card` fill its page; null restores the page's cards. */
   setMaximised(page: PageId, card: string | null): void;
   setDataTab(tab: DataTab): void;
+  setHistoryRange(range: HistoryRange): void;
   openSheet(id: string): void;
   closeSheet(): void;
   confirm(spec: DialogSpec): void;
@@ -104,6 +110,7 @@ export const useApp = create<AppState>()((set, get) => ({
   toasts: [],
   ...loadPageState(),
   dataTab: "seconds",
+  historyRange: "day",
   sheet: null,
   dialog: null,
   coverage: false,
@@ -133,6 +140,7 @@ export const useApp = create<AppState>()((set, get) => ({
     savePageState(get());
   },
   setDataTab: (tab) => set({ dataTab: tab }),
+  setHistoryRange: (range) => set({ historyRange: range }),
   openSheet: (id) => set({ sheet: id }),
   closeSheet: () => set({ sheet: null }),
   confirm: (spec) => set({ dialog: spec }),

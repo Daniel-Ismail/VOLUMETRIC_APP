@@ -51,3 +51,11 @@ test("a sparkline of one value lies in the middle", () => {
   const { container } = render(<Sparkline values={[7, 7, 7]} colour="red" />);
   expect(container.querySelector("polyline")).toHaveAttribute("points", "0,18 50,18 100,18");
 });
+
+test("a compact figure has no box of its own", () => {
+  const { rerender } = render(<Figure caption="Total" value="12.6" />);
+  expect(screen.getByRole("group", { name: "Total" })).toHaveClass("border", "bg-surface");
+  rerender(<Figure compact caption="Total" value="12.6" />);
+  expect(screen.getByRole("group", { name: "Total" })).not.toHaveClass("border");
+  expect(screen.getByText("12.6")).toHaveClass("text-lg");
+});

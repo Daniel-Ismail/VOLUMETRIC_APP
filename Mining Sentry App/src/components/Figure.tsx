@@ -10,6 +10,8 @@ export interface FigureProps {
   value: string;
   unit?: ReactNode;
   tone?: Tone;
+  /** One of several inside a card: no box of its own, and a smaller value. */
+  compact?: boolean;
   /** The trend below the value, with its colour. */
   spark?: ArrayLike<number> | null;
   sparkColour?: string;
@@ -23,24 +25,26 @@ export interface FigureProps {
 
 /** A key figure on a card of its own: caption and qualifier, the large value with its unit, its trend. */
 export function Figure({
-  caption, qualifier, value, unit, tone = "ink", spark, sparkColour = "currentColor", warning, action, children,
+  caption, qualifier, value, unit, tone = "ink", compact = false, spark, sparkColour = "currentColor", warning, action, children,
 }: FigureProps) {
   return (
     <div
       role="group"
       aria-label={caption}
-      className={`flex min-w-0 flex-col gap-1 rounded-card border px-4 py-3 short:py-2 ${
-        warning ? TONE_BORDER[warning.tone] : "border-line"
-      } bg-surface`}
+      className={`flex min-w-0 flex-col gap-1 ${
+        compact
+          ? ""
+          : `rounded-card border bg-surface px-4 py-3 short:py-2 ${warning ? TONE_BORDER[warning.tone] : "border-line"}`
+      }`}
     >
       <div className="flex items-baseline justify-between gap-2 text-xs text-muted">
         <span className="truncate">{caption}</span>
         {qualifier && <span className="shrink-0">{qualifier}</span>}
       </div>
-      <div className="flex min-h-10 items-center gap-2">
+      <div className={`flex items-center gap-2 ${compact ? "min-h-8" : "min-h-10"}`}>
         <span className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-          <span className={`num text-xl leading-10 font-semibold ${TONE_TEXT[tone]}`}>{value}</span>
-          {unit && <span className="truncate text-md text-muted">{unit}</span>}
+          <span className={`num ${compact ? "text-lg leading-8" : "text-xl leading-10"} font-semibold ${TONE_TEXT[tone]}`}>{value}</span>
+          {unit && <span className={`truncate text-muted ${compact ? "text-sm" : "text-md"}`}>{unit}</span>}
         </span>
         {action && <span className="ml-auto shrink-0">{action}</span>}
       </div>

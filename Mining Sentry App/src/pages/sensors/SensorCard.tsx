@@ -16,7 +16,7 @@ import { SENSOR_FILL, sensorStatus, sensorWarning } from "../../panels/sensors";
 import { ERROR_MS, TOAST_MS } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { shareText } from "./fusionRows";
-import { Waiting } from "./Waiting";
+import { Waiting } from "../../components/Waiting";
 import { ZoneMap } from "./ZoneMap";
 
 type RawView = Settings["raw_view"];

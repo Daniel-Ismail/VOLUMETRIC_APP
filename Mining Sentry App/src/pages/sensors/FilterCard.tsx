@@ -15,7 +15,7 @@ import { ulen, type Unit } from "../../lib/units";
 import { sendSettings } from "../../panels/sendSettings";
 import { ERROR_MS } from "../../shell/actions";
 import { useApp } from "../../state/store";
-import { Waiting } from "./Waiting";
+import { Waiting } from "../../components/Waiting";
 
 /** Fill square: zones each side of a removed zone. */
 const FILL_AROUND_MIN = 1;

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clockText, fmtBytes, fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, liveTimeText, sinceText, withSeparators } from "./format";
+import { clockText, durationText, fmtBytes, fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, liveTimeText, sentenceCase, sinceText, withSeparators } from "./format";
 import {
   fromDisplayLength,
   fromDisplaySpeed,
@@ -117,4 +117,15 @@ test("the counting time takes its two largest units", () => {
 
 test("a wall time is written to the second", () => {
   expect(clockText(new Date(2026, 11, 24, 9, 2, 7).getTime())).toBe("09:02:07");
+});
+
+test("a duration is written to the second, from an hour on to the minute", () => {
+  const texts = ([-1, 0, 12.9, 59.99, 60, 185, 3599, 3600, 3730, 26 * 3600 + 5 * 60] as const).map(durationText);
+  expect(texts).toEqual([
+    "0 s", "0 s", "12 s", "59 s", "1 min 00 s", "3 min 05 s", "59 min 59 s", "1 h 00 min", "1 h 02 min", "26 h 05 min",
+  ]);
+});
+
+test("a caption in capitals is written as a sentence", () => {
+  expect(["LOAD CENTRE", "TOTAL", ""].map(sentenceCase)).toEqual(["Load centre", "Total", ""]);
 });

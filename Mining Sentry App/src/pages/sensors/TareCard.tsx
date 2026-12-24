@@ -13,7 +13,7 @@ import { sendSettings } from "../../panels/sendSettings";
 import { useApp } from "../../state/store";
 import { ConsoleLines } from "./ConsoleLines";
 import { useTareCommands } from "./useTareCommands";
-import { Waiting } from "./Waiting";
+import { Waiting } from "../../components/Waiting";
 
 /** The board sends about this many frames a second: SECONDS ↔ FRAMES converts with it. */
 const FRAMES_PER_S = 15;

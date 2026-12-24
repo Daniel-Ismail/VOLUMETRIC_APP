@@ -3,7 +3,8 @@
 import type uPlot from "uplot";
 import { themeColour } from "./theme";
 
-const FAMILY = "'Source Sans 3 Variable', system-ui, sans-serif";
+/** The font family of every chart. */
+export const FAMILY = "'Source Sans 3 Variable', system-ui, sans-serif";
 
 /** A chart font of `px` pixels, bold or regular. */
 export function chartFont(px: number, bold = false): string {

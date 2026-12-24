@@ -1,6 +1,6 @@
 import { decodeSnapshot } from "./decode";
 import { mockBackend } from "./mock";
-import type { Settings, SettingsReply, Snapshot } from "./types";
+import type { Settings, SettingsReply, Snapshot, SpikeData } from "./types";
 
 const made: { dispose(): void }[] = [];
 
@@ -221,4 +221,14 @@ test("a sensor set aside keeps its own figures and leaves the surface", async ()
   await wait(100);
   expect((await latest(b)).kpis.vol_mm3).toBe(before.kpis.vol_mm3);
   await expect(b.invoke("sensor_set_aside", { sensor: 3, on: true })).rejects.toBe("S4: no such sensor");
+});
+
+test("a reset of the spike counters zeroes them", async () => {
+  const b = mock();
+  await b.invoke("spike_reset");
+  const data = await b.invoke<SpikeData>("spike_data");
+  const [, high, lone, confirmed] = data.tiles;
+  expect([high, lone, confirmed].map((t) => t.value)).toEqual(["0", "0", "0"]);
+  expect(data.note).toBe("counters reset");
+  expect(data.subtitle.endsWith("  ·  counters reset")).toBe(true);
 });

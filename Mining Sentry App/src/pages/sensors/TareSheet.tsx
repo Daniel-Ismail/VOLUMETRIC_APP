@@ -10,7 +10,7 @@ import { Sheet } from "../../shell/Sheet";
 import { useApp } from "../../state/store";
 import { ConsoleLines } from "./ConsoleLines";
 import { useTareCommands } from "./useTareCommands";
-import { Waiting } from "./Waiting";
+import { Waiting } from "../../components/Waiting";
 
 const SUBTITLE = "average distance to the EMPTY belt, per zone  ·  height = tare − distance";
 /** A zone's tare lies within these distances (mm). */

@@ -1,6 +1,7 @@
 // What the toolbar and the keys do through the backend.
 
 import { backend } from "../backend";
+import type { Tone } from "../backend/types";
 import { captureView3D } from "../panels/capture";
 import { useApp } from "../state/store";
 
@@ -43,4 +44,15 @@ export async function saveSnapshot() {
   await backend()
     .invoke("save_snapshot_png", { base64 })
     .catch(() => {});
+}
+
+/** Runs `cmd` and toasts its reply, or `text` when given, in `tone`; a failure is toasted as an error. */
+export async function runAndTell(cmd: string, tone: Tone, text?: string): Promise<void> {
+  const { pushToast } = useApp.getState();
+  try {
+    const reply = await backend().invoke<unknown>(cmd);
+    pushToast(text ?? String(reply), tone, TOAST_MS);
+  } catch (err) {
+    pushToast(String(err), "bad", ERROR_MS);
+  }
 }

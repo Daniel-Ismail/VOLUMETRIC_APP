@@ -168,6 +168,20 @@ export function sinceText(ms: number, nowMs: number): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${time}`;
 }
 
+/** How long something lasted, to the second below an hour: "12 s", "3 min 05 s", "1 h 02 min". */
+export function durationText(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  if (s < 60) return `${s} s`;
+  const min = Math.floor(s / 60);
+  if (min < 60) return `${min} min ${two(s % 60)} s`;
+  return `${Math.floor(min / 60)} h ${two(min % 60)} min`;
+}
+
+/** A caption the engine writes in capitals as a sentence: "LOAD CENTRE" is "Load centre". */
+export function sentenceCase(caption: string): string {
+  return caption.charAt(0).toUpperCase() + caption.substring(1).toLowerCase();
+}
+
 /** A span in its two largest units: "12 s", "41 min", "3 h 41 min", "2 d 3 h". */
 export function liveTimeText(seconds: number): string {
   const s = Math.floor(seconds);

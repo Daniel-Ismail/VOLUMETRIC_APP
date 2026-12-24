@@ -6,7 +6,7 @@ import { UNITS, type Unit } from "../../lib/units";
 import { sensorColor } from "../../panels/sensors";
 import { useApp } from "../../state/store";
 import { fusionRows } from "./fusionRows";
-import { Waiting } from "./Waiting";
+import { Waiting } from "../../components/Waiting";
 import { WeightsDiagram } from "./WeightsDiagram";
 
 const EXPLAINED =

@@ -7,38 +7,36 @@ import { BarChart, LineChart, type BarSeriesOption, type LineSeriesOption } from
 import {
   GridComponent,
   LegendComponent,
-  TitleComponent,
   TooltipComponent,
   type GridComponentOption,
   type LegendComponentOption,
-  type TitleComponentOption,
   type TooltipComponentOption,
 } from "echarts/components";
 import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
 import type { DashboardData } from "../../backend/types";
+import { CHART_FONT_PX, FAMILY } from "../../lib/chartAxes";
 import { finiteMax, fitRange } from "../../lib/fit";
 import { fmtCompact, fmtSig } from "../../lib/format";
 import { themeColour } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
 
-echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, CanvasRenderer, SVGRenderer]);
+echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer, SVGRenderer]);
 
 type Option = echarts.ComposeOption<
   | BarSeriesOption
   | LineSeriesOption
   | GridComponentOption
   | LegendComponentOption
-  | TitleComponentOption
   | TooltipComponentOption
 >;
 
 /** jsdom has no canvas: the chart draws as SVG there, at a fixed size until one is known. */
 const RENDERER = /jsdom/i.test(navigator.userAgent) ? "svg" : "canvas";
 const FALLBACK = { w: 640, h: 320 };
-const FONT = { fontFamily: "'Source Sans 3 Variable', system-ui, sans-serif", fontSize: 11 };
-/** The plot's margins inside the chart (px): room for the title, legend and both axes. */
-const GRID = { left: 64, right: 64, top: 56, bottom: 24 };
+const FONT = { fontFamily: FAMILY, fontSize: CHART_FONT_PX };
+/** The plot's margins inside the chart (px): room for the legend and both axes. */
+const GRID = { left: 64, right: 64, top: 28, bottom: 24 };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** The days of the month that carry a tick on the MONTH range. */
@@ -102,22 +100,11 @@ function chartOption(d: DashboardData, left: [number, number], right: [number, n
   return {
     animation: false,
     textStyle: FONT,
-    title: {
-      left: 0,
-      top: 0,
-      text: `{t|${d.chart_title}}{s|   ${d.chart_sub}}`,
-      textStyle: {
-        rich: {
-          t: { ...FONT, fontWeight: "bold", color: ink },
-          s: { ...FONT, color: muted },
-        },
-      },
-    },
     legend: {
       // A key, as the viewer's: clicking it hides nothing.
       selectedMode: false,
       left: GRID.left,
-      top: 24,
+      top: 0,
       itemWidth: 12,
       itemHeight: 8,
       textStyle: { ...FONT, color: muted },
@@ -219,7 +206,7 @@ export function VolumeChart({ data }: { data: DashboardData }) {
   }, [data, size, theme]);
 
   return (
-    <div ref={box} className="relative h-full min-h-0 w-full overflow-hidden">
+    <div ref={box} className="relative min-h-0 w-full flex-1 overflow-hidden">
       <div ref={holder} role="img" aria-label="VOLUME chart" className="absolute inset-0" />
     </div>
   );

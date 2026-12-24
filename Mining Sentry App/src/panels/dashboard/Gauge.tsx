@@ -34,7 +34,7 @@ export function Gauge({ gauge }: { gauge: DashboardData["gauge"] }) {
   return (
     <div className="flex flex-col gap-1">
       <svg role="img" aria-label="BELT TRACKING gauge" width="100%" height={STRIP_H} className="block overflow-visible">
-        <rect x="0.5" y="0.5" width="100%" height={STRIP_H - 1} className="fill-raised stroke-line" strokeWidth={1} />
+        <rect x="0.5" y="0.5" width="100%" height={STRIP_H - 1} className="fill-chrome stroke-line" strokeWidth={1} />
         <line x1={at(0)} x2={at(0)} y1={0} y2={STRIP_H} className="stroke-muted" strokeWidth={1} />
         {[lim, -lim].map((v, i) => (
           <line key={i} data-part="limit" x1={at(v)} x2={at(v)} y1={0} y2={STRIP_H} className="stroke-bad" strokeWidth={1} strokeDasharray="4 3" />
@@ -57,13 +57,13 @@ export function Gauge({ gauge }: { gauge: DashboardData["gauge"] }) {
             cy={MARK_Y}
             r={4.5}
             strokeWidth={1}
-            className={`stroke-white ${TONE_SHAPE[gauge.marker_tone]}`}
+            className={`stroke-surface ${TONE_SHAPE[gauge.marker_tone]}`}
           />
         )}
       </svg>
       <div className="flex items-center justify-between gap-2 text-xs">
         <span className="shrink-0 text-muted">◄ LEFT</span>
-        <span className={`min-w-0 overflow-hidden whitespace-pre font-bold ${TONE_TEXT[gauge.tone]}`}>{gauge.text}</span>
+        <span className={`min-w-0 text-center whitespace-pre-wrap font-semibold ${TONE_TEXT[gauge.tone]}`}>{gauge.text}</span>
         <span className="shrink-0 text-muted">RIGHT ►</span>
       </div>
     </div>

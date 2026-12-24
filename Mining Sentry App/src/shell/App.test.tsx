@@ -101,7 +101,7 @@ test("digits switch pages, ? opens the shortcuts, Escape restores a maximised ca
   press("m");
   expect(screen.getByRole("region", { name: "Spike monitor" })).toBeInTheDocument();
   press("d");
-  expect(screen.getByRole("region", { name: "Belt dashboard" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Belt tracking" })).toBeInTheDocument();
   press("1");
   expect(useApp.getState().page).toBe("live");
 
