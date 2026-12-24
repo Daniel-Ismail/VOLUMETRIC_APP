@@ -575,13 +575,13 @@ fn settings_sheet_has_the_viewer_rows() {
         ["Confirm frames", "3", ""],
         ["Fill", "HOLD  1", ""],
         ["Tare", "ON  ·  set for 4x4, 8x8", ""],
-        ["Palette", "THERMAL", ""],
+        ["Palette", "AUTO", ""],
         ["Colour range", "0.000 .. 0.800", "m"],
         ["Source", "COM3 · 921600", ""],
         ["Settings file", r"C:\ms\data\settings.json", ""],
         ["Volume log", r"C:\ms\data\mining_sentry.db", ""],
         ["Export folder", r"C:\ms\exports", ""],
-        ["Theme", "dark", ""],
+        ["Theme", "system", ""],
         ["Retention (days)", "30", ""],
     ];
     assert_eq!(out[4].1, expected);

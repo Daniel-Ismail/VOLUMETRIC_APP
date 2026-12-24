@@ -1,8 +1,10 @@
 mod common;
 
+use chrono::NaiveDate;
 use mining_sentry_core::filter::FillMode;
 use mining_sentry_core::settings::{
-    DurationMode, Palette, RawView, Settings, SpeedMode, Theme, max_height_default,
+    DurationMode, Palette, RawView, SETTINGS_VERSION, Settings, SpeedMode, Theme,
+    max_height_default,
 };
 use mining_sentry_core::tare::Tare;
 use mining_sentry_core::units::{TimeBase, Unit};
@@ -33,10 +35,37 @@ fn settings_match_the_viewer() {
                 );
                 continue;
             }
+            if key == "palette" {
+                // The default is AUTO, which also replaces the first version's THERMAL.
+                let stored = file.get("palette");
+                let mapped = stored.is_none()
+                    || (stored == Some(&json!("THERMAL"))
+                        && file.get("settings_version").is_none());
+                let auto = json!("AUTO");
+                let want = if mapped { &auto } else { want };
+                assert_eq!(&got[key], want, "{name}: palette");
+                continue;
+            }
             assert_eq!(got.get(key), Some(want), "{name}: {key}");
         }
-        assert_eq!(got["theme"], json!("dark"), "{name}: theme");
+        assert_eq!(got["theme"], json!("system"), "{name}: theme");
         assert_eq!(got["retention_days"], json!(30), "{name}: retention_days");
+        assert_eq!(got["site_name"], json!(""), "{name}: site_name");
+        assert_eq!(
+            got.get("total_since"),
+            Some(&Value::Null),
+            "{name}: total_since"
+        );
+        assert_eq!(
+            got.get("daily_reset"),
+            Some(&Value::Null),
+            "{name}: daily_reset"
+        );
+        assert_eq!(
+            got["settings_version"],
+            json!(2),
+            "{name}: settings_version"
+        );
     }
 }
 
@@ -66,7 +95,7 @@ fn clamps_and_truthiness() {
         from(json!({"speed_mode": "auto"})).speed_mode,
         SpeedMode::Manual
     );
-    assert_eq!(from(json!({"theme": "blue"})).theme, Theme::Dark);
+    assert_eq!(from(json!({"theme": "blue"})).theme, Theme::System);
     assert_eq!(from(json!({"retention_days": 0})).retention_days, 30);
     assert_eq!(from(json!({"retention_days": 365})).retention_days, 365);
 }
@@ -111,7 +140,134 @@ fn json_roundtrips() {
         tare: tare.to_json(),
         theme: Theme::System,
         retention_days: 90,
+        site_name: "Mine A".into(),
+        total_since: NaiveDate::from_ymd_opt(2026, 12, 24).and_then(|d| d.and_hms_opt(6, 0, 0)),
+        daily_reset: Some((6, 30)),
+        settings_version: SETTINGS_VERSION,
     };
     let json = s.to_json();
     assert_eq!(Settings::from_json(Some(&json)).to_json(), json);
+}
+
+#[test]
+fn first_version_defaults_are_mapped_once() {
+    let s = from(json!({"theme": "dark", "palette": "THERMAL"}));
+    assert_eq!(
+        (s.theme, s.palette, s.settings_version),
+        (Theme::System, Palette::Auto, 2)
+    );
+    let s = from(json!({"theme": "light", "palette": "CLASSIC"}));
+    assert_eq!((s.theme, s.palette), (Theme::Light, Palette::Classic));
+    let s = from(json!({"theme": "dark", "palette": "THERMAL", "settings_version": 2}));
+    assert_eq!((s.theme, s.palette), (Theme::Dark, Palette::Thermal));
+
+    // A version below 2 is mapped; a later one is taken as is and written back as 2.
+    let s = from(json!({"settings_version": 1, "theme": "dark", "palette": "THERMAL"}));
+    assert_eq!(
+        (s.theme, s.palette, s.settings_version),
+        (Theme::System, Palette::Auto, 2)
+    );
+    let s = from(json!({"settings_version": 3, "theme": "dark", "palette": "THERMAL"}));
+    assert_eq!(
+        (s.theme, s.palette, s.settings_version),
+        (Theme::Dark, Palette::Thermal, 2)
+    );
+}
+
+#[test]
+fn new_keys_round_trip_and_validate() {
+    let mut s = Settings::default();
+    let none: Vec<String> = Vec::new();
+
+    assert_eq!(s.apply_patch(&json!({"site_name": "  Mine A  "})), none);
+    assert_eq!(s.site_name, "Mine A");
+    assert_eq!(s.apply_patch(&json!({"site_name": 7})), ["site_name"]);
+    assert_eq!(s.site_name, "Mine A");
+    // The cut counts characters, and leaves no blank at the end.
+    assert_eq!(
+        from(json!({"site_name": "é".repeat(100)})).site_name,
+        "é".repeat(64)
+    );
+    let gap = format!("{} {}", "x".repeat(63), "y".repeat(36));
+    assert_eq!(from(json!({"site_name": gap})).site_name, "x".repeat(63));
+
+    let since = json!("2026-12-24T06:00:00");
+    assert_eq!(s.apply_patch(&json!({"total_since": since})), none);
+    let at = NaiveDate::from_ymd_opt(2026, 12, 24).and_then(|d| d.and_hms_opt(6, 0, 0));
+    assert!(at.is_some());
+    assert_eq!(s.total_since, at);
+    assert_eq!(s.to_json()["total_since"], since);
+    for bad in [
+        json!("yesterday"),
+        json!("2026-12-24 06:00:00"),
+        json!("2026-12-24T6:00:00"),
+        json!("2026-02-30T06:00:00"),
+        json!(5),
+    ] {
+        let rejected = s.apply_patch(&json!({"total_since": bad}));
+        assert_eq!(rejected, ["total_since"], "{bad}");
+        assert_eq!(s.total_since, at, "{bad}");
+    }
+    assert_eq!(from(json!({"total_since": "yesterday"})).total_since, None);
+
+    assert_eq!(s.apply_patch(&json!({"daily_reset": "06:30"})), none);
+    assert_eq!(s.daily_reset, Some((6, 30)));
+    assert_eq!(s.to_json()["daily_reset"], json!("06:30"));
+    for bad in [
+        json!("24:00"),
+        json!("6:30"),
+        json!("06:60"),
+        json!("06:30:00"),
+        json!(630),
+    ] {
+        let rejected = s.apply_patch(&json!({"daily_reset": bad}));
+        assert_eq!(rejected, ["daily_reset"], "{bad}");
+        assert_eq!(s.daily_reset, Some((6, 30)), "{bad}");
+    }
+    assert_eq!(from(json!({"daily_reset": "24:00"})).daily_reset, None);
+
+    assert_eq!(s.apply_patch(&json!({"palette": "AUTO"})), none);
+    assert_eq!(s.palette, Palette::Auto);
+    assert_eq!(s.apply_patch(&json!({"palette": "BLUE"})), none);
+    assert_eq!(s.palette, Palette::Blue);
+    assert_eq!(s.apply_patch(&json!({"palette": "blue"})), ["palette"]);
+    assert_eq!(s.palette, Palette::Blue);
+    assert_eq!(Palette::Auto.resolve(true), Palette::Thermal);
+    assert_eq!(Palette::Auto.resolve(false), Palette::Blue);
+    assert_eq!(Palette::Classic.resolve(false), Palette::Classic);
+    assert_eq!(Palette::Thermal.next(), Palette::Classic);
+    assert_eq!(Palette::Classic.next(), Palette::Blue);
+    assert_eq!(Palette::Blue.next(), Palette::Auto);
+    assert_eq!(Palette::Auto.next(), Palette::Thermal);
+
+    // The version belongs to the file, not to a change of the settings.
+    assert_eq!(
+        s.apply_patch(&json!({"settings_version": 3})),
+        ["settings_version"]
+    );
+    assert_eq!(s.settings_version, 2);
+
+    let written = s.to_json();
+    assert_eq!(from(written.clone()), s);
+    let keys: Vec<&str> = written
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        keys[keys.len() - 6..],
+        [
+            "theme",
+            "retention_days",
+            "site_name",
+            "total_since",
+            "daily_reset",
+            "settings_version"
+        ]
+    );
+
+    let cleared = s.apply_patch(&json!({"total_since": null, "daily_reset": null}));
+    assert_eq!(cleared, none);
+    assert_eq!((s.total_since, s.daily_reset), (None, None));
 }

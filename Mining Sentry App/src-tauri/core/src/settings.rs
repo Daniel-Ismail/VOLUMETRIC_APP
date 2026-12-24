@@ -6,10 +6,15 @@
 //! `tare_on` take any value and read it as true or false the way Python does (so the text
 //! "false" reads as true), and a `range` whose upper end is bad still takes its lower end.
 
+use chrono::{NaiveDateTime, NaiveTime, Timelike};
 use serde_json::{Map, Value};
 
 use crate::filter::{FILL_AROUND_MAX, FillMode};
 use crate::units::{TimeBase, Unit};
+
+/// Version of the settings file's layout. Files without a version, or with a lower one, come from
+/// the first version of the app and have its default theme and palette replaced when read.
+pub const SETTINGS_VERSION: u32 = 2;
 
 /// Default distance from the sensors to the empty belt (mm).
 const BELT_HEIGHT_MM: f64 = 800.0;
@@ -37,6 +42,10 @@ const MAX_HEIGHT_FRAC: f64 = 0.85;
 const RETENTION_DAYS: u32 = 30;
 /// Most days the per-second volume rows can be kept.
 const RETENTION_MAX_DAYS: f64 = 365.0;
+/// Longest site name (characters).
+const SITE_NAME_MAX: usize = 64;
+/// Layout of `total_since` in the settings file.
+const TOTAL_SINCE_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Where the belt speed comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -86,19 +95,26 @@ impl SpeedMode {
     }
 }
 
-/// Colour scale of the height views.
+/// Colour scale of the height views; `Auto` follows the theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Palette {
     Thermal,
     Classic,
+    Blue,
+    Auto,
 }
 
 impl Palette {
-    /// The palette stored as "THERMAL" or "CLASSIC".
+    /// The palette stored as "THERMAL", "CLASSIC", "BLUE" or "AUTO".
     pub fn parse(name: &str) -> Option<Palette> {
-        [Palette::Thermal, Palette::Classic]
-            .into_iter()
-            .find(|p| p.name() == name)
+        [
+            Palette::Thermal,
+            Palette::Classic,
+            Palette::Blue,
+            Palette::Auto,
+        ]
+        .into_iter()
+        .find(|p| p.name() == name)
     }
 
     /// The name in the settings file and on the palette button.
@@ -106,6 +122,8 @@ impl Palette {
         match self {
             Palette::Thermal => "THERMAL",
             Palette::Classic => "CLASSIC",
+            Palette::Blue => "BLUE",
+            Palette::Auto => "AUTO",
         }
     }
 
@@ -113,7 +131,19 @@ impl Palette {
     pub fn next(self) -> Palette {
         match self {
             Palette::Thermal => Palette::Classic,
-            Palette::Classic => Palette::Thermal,
+            Palette::Classic => Palette::Blue,
+            Palette::Blue => Palette::Auto,
+            Palette::Auto => Palette::Thermal,
+        }
+    }
+
+    /// The palette to draw with on a dark or light theme: `Auto` is thermal on dark and blue on
+    /// light, the others are themselves.
+    pub fn resolve(self, dark: bool) -> Palette {
+        match self {
+            Palette::Auto if dark => Palette::Thermal,
+            Palette::Auto => Palette::Blue,
+            other => other,
         }
     }
 }
@@ -231,13 +261,21 @@ pub struct Settings {
     pub theme: Theme,
     /// Days the per-second volume rows are kept, 1..365.
     pub retention_days: u32,
+    /// Name of the site, 64 characters at most; empty is not set.
+    pub site_name: String,
+    /// Local time the counted total started from; `None` when it is not known.
+    pub total_since: Option<NaiveDateTime>,
+    /// Local time of day (hour, minute) at which the total starts again; `None` is never.
+    pub daily_reset: Option<(u8, u8)>,
+    /// Version of the file's layout, [`SETTINGS_VERSION`] once read.
+    pub settings_version: u32,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
         Settings {
             units: Unit::Mm,
-            palette: Palette::Thermal,
+            palette: Palette::Auto,
             range_lo_mm: 0.0,
             range_hi_mm: None,
             range_auto: false,
@@ -258,25 +296,42 @@ impl Default for Settings {
             track_wobble_mm: TRACK_WOBBLE_MM,
             track_ref_mm: 0.0,
             tare: Value::Object(Map::new()),
-            theme: Theme::Dark,
+            theme: Theme::System,
             retention_days: RETENTION_DAYS,
+            site_name: String::new(),
+            total_since: None,
+            daily_reset: None,
+            settings_version: SETTINGS_VERSION,
         }
     }
 }
 
 impl Settings {
     /// The settings read from the file's contents; `None` (no file) and a file that is not an
-    /// object give the defaults.
+    /// object give the defaults. In a file older than [`SETTINGS_VERSION`] the first version's
+    /// defaults, theme "dark" and palette "THERMAL", become the present ones.
     pub fn from_json(file: Option<&Value>) -> Settings {
         let mut settings = Settings::default();
         if let Some(file) = file {
             settings.apply_patch(file);
+            let current = file
+                .get("settings_version")
+                .and_then(Value::as_f64)
+                .is_some_and(|v| v >= f64::from(SETTINGS_VERSION));
+            if !current {
+                if settings.theme == Theme::Dark {
+                    settings.theme = Theme::System;
+                }
+                if settings.palette == Palette::Thermal {
+                    settings.palette = Palette::Auto;
+                }
+            }
         }
         settings
     }
 
-    /// The settings file's contents, keys in the viewer's order, then `theme` and
-    /// `retention_days`.
+    /// The settings file's contents, keys in the viewer's order, then `theme`,
+    /// `retention_days`, `site_name`, `total_since`, `daily_reset` and `settings_version`.
     pub fn to_json(&self) -> Value {
         let mut m = Map::new();
         m.insert("units".into(), self.units.name().into());
@@ -313,6 +368,16 @@ impl Settings {
         m.insert("tare".into(), self.tare.clone());
         m.insert("theme".into(), self.theme.name().into());
         m.insert("retention_days".into(), self.retention_days.into());
+        m.insert("site_name".into(), self.site_name.as_str().into());
+        m.insert(
+            "total_since".into(),
+            self.total_since.map(total_since_text).into(),
+        );
+        m.insert(
+            "daily_reset".into(),
+            self.daily_reset.map(daily_reset_text).into(),
+        );
+        m.insert("settings_version".into(), self.settings_version.into());
         Value::Object(m)
     }
 
@@ -397,6 +462,9 @@ impl Settings {
                     .filter(|d| d.fract() == 0.0)
                     .map(|d| d as u32),
             ),
+            "site_name" => set(&mut self.site_name, text.map(site_name)),
+            "total_since" => set(&mut self.total_since, or_null(v, total_since)),
+            "daily_reset" => set(&mut self.daily_reset, or_null(v, daily_reset)),
             _ => false,
         }
     }
@@ -445,6 +513,45 @@ fn set<T>(slot: &mut T, value: Option<T>) -> bool {
         }
         None => false,
     }
+}
+
+/// A value that may be cleared: `null` is `Some(None)`, a text `parse` takes is
+/// `Some(Some(value))` and anything else is `None`.
+fn or_null<T>(v: &Value, parse: fn(&str) -> Option<T>) -> Option<Option<T>> {
+    if v.is_null() {
+        return Some(None);
+    }
+    v.as_str().and_then(parse).map(Some)
+}
+
+/// A site name without blanks around it, cut to [`SITE_NAME_MAX`] characters.
+fn site_name(text: &str) -> String {
+    let cut: String = text.trim().chars().take(SITE_NAME_MAX).collect();
+    cut.trim_end().to_string()
+}
+
+/// The time stored as "YYYY-MM-DDTHH:MM:SS", every part at its full width.
+fn total_since(text: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(text, TOTAL_SINCE_FORMAT)
+        .ok()
+        .filter(|t| total_since_text(*t) == text)
+}
+
+/// The text `total_since` is stored as.
+fn total_since_text(t: NaiveDateTime) -> String {
+    t.format(TOTAL_SINCE_FORMAT).to_string()
+}
+
+/// The hour and minute stored as "HH:MM", both of two digits.
+fn daily_reset(text: &str) -> Option<(u8, u8)> {
+    let t = NaiveTime::parse_from_str(text, "%H:%M").ok()?;
+    let at = (t.hour() as u8, t.minute() as u8);
+    (daily_reset_text(at) == text).then_some(at)
+}
+
+/// The text `daily_reset` is stored as.
+fn daily_reset_text((hour, minute): (u8, u8)) -> String {
+    format!("{hour:02}:{minute:02}")
 }
 
 /// The fill mode stored in lower case ("hold", "avg", "zero").

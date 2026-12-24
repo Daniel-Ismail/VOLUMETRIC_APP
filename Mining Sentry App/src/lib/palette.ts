@@ -35,9 +35,14 @@ function hexRgb(hex: string): Rgb {
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
 
+/** The colour stops of palette `name`; a name the table does not have gives THERMAL's. */
+export function paletteStops(name: string): readonly (readonly [number, string])[] {
+  return PALETTES[name as PaletteName] ?? PALETTES.THERMAL;
+}
+
 /** The colour of palette `name` at `t` (clamped to 0..1), components 0..255. */
-export function colorAt(name: PaletteName, t: number): Rgb {
-  const stops = PALETTES[name];
+export function colorAt(name: string, t: number): Rgb {
+  const stops = paletteStops(name);
   const x = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
   let i = 1;
   while (i < stops.length - 1 && stops[i][0] < x) i++;

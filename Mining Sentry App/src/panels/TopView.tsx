@@ -7,7 +7,7 @@ import { Button } from "../components/Button";
 import { NumberField } from "../components/NumberField";
 import { Toggle } from "../components/Toggle";
 import { g6 } from "../lib/format";
-import { colorAt, PALETTES, type PaletteName } from "../lib/palette";
+import { colorAt, PALETTES, paletteStops, type PaletteName } from "../lib/palette";
 import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
 import { niceTicks } from "../lib/ticks";
 import { usePending } from "../lib/usePending";
@@ -178,7 +178,7 @@ export function drawTopView(
 /** The colour bar: the palette over the applied range with round display-unit ticks. */
 function ColourBar({ palette, lo, hi, unit }: { palette: PaletteName; lo: number; hi: number; unit: Unit }) {
   const f = UNITS[unit].f;
-  const stops = PALETTES[palette].map(([t, c]) => `${c} ${t * 100}%`).join(", ");
+  const stops = paletteStops(palette).map(([t, c]) => `${c} ${t * 100}%`).join(", ");
   const ticks = niceTicks(lo / f, hi / f, 4);
   return (
     <div className="flex w-32 max-w-40 grow flex-col gap-1 px-2">

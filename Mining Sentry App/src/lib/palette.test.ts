@@ -1,4 +1,4 @@
-import { AutoRange, PALETTES, colorAt, niceUp } from "./palette";
+import { AutoRange, PALETTES, colorAt, niceUp, paletteStops } from "./palette";
 
 function rgb(hex: string): [number, number, number] {
   const v = parseInt(hex.substring(1), 16);
@@ -13,6 +13,11 @@ test("colorAt ends on the first and the last stop", () => {
     expect(colorAt(name, -1)).toEqual(rgb(stops[0][1]));
     expect(colorAt(name, 2)).toEqual(rgb(stops[stops.length - 1][1]));
   }
+});
+
+test("unknown palette names fall back to THERMAL", () => {
+  expect(colorAt("AUTO", 0.5)).toEqual(colorAt("THERMAL", 0.5));
+  expect(paletteStops("BLUE")).toBe(PALETTES.THERMAL);
 });
 
 test("halfway between two stops is their mean", () => {
