@@ -15,6 +15,11 @@ export interface MenuProps {
 /** Closes the menu an item stands in. */
 const CloseMenu = createContext<() => void>(() => {});
 
+/** The function that closes the menu around a component, for a form in its box. */
+export function useCloseMenu(): () => void {
+  return useContext(CloseMenu);
+}
+
 /** The box closes on Escape, on a click outside and after a selection; Escape and a selection give the focus back. */
 export function Menu({ label, icon, children, align = "right" }: MenuProps) {
   const [open, setOpen] = useState(false);
@@ -115,7 +120,7 @@ export interface MenuItemProps {
 }
 
 export function MenuItem({ children, onSelect, checked, disabled }: MenuItemProps) {
-  const close = useContext(CloseMenu);
+  const close = useCloseMenu();
   return (
     <button
       type="button"

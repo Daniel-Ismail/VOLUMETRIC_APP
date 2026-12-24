@@ -8,7 +8,7 @@ import type { AppInfo, Settings as SettingsRecord, ToastEvent } from "../backend
 import { bindKeys, type KeyHandlers } from "../lib/keys";
 import { followTheme } from "../lib/theme";
 import { AlertsPage } from "../pages/AlertsPage";
-import { DataPage } from "../pages/DataPage";
+import { DataPage } from "../pages/data/DataPage";
 import { HistoryPage } from "../pages/HistoryPage";
 import { LivePage } from "../pages/live/LivePage";
 import { SensorsPage } from "../pages/sensors/SensorsPage";

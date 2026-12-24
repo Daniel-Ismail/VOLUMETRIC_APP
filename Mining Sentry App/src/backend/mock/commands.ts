@@ -1,11 +1,12 @@
 // The commands of the mock: each answered from the mock's state the way the engine answers
 // it, and the settings file's checks for a settings patch.
 
-import type { AppInfo, PortEntry, Settings, SettingsReply } from "../types";
+import type { AppInfo, DataQuery, PortEntry, Settings, SettingsReply } from "../types";
 import { g6 } from "../../lib/format";
 import { PALETTE_ORDER } from "../../lib/palette";
 import { BAUD } from "../../lib/serial";
 import { fmtIn, ulen } from "../../lib/units";
+import { mockCount, mockQuery, mockTotals } from "./data";
 import { DOT, N, RATE_HZ, RES, SEP, type MockState, localIso, localMs, tareExists } from "./scene";
 import { dashboardData, exportData, spikeData } from "./windows";
 
@@ -70,6 +71,8 @@ function logged(st: MockState, text: string): string {
 /** The command table of the mock, by command name. */
 export function mockCommands(ctx: CommandContext): Record<string, Command> {
   const { st, now, emit, saved, flash } = ctx;
+  /** The recordings deleted since the mock started, by id. */
+  const deleted = new Set<number>();
   return {
     settings_get: () => structuredClone(st.settings),
     settings_set: ({ patch }) => {
@@ -240,6 +243,20 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       if (!st.recording) throw "no recording is running";
       st.recording = false;
       return `recording saved${SEP}tof_rec.csv  +  tof_rec_kpi.csv`;
+    },
+    recording_delete: ({ id }) => {
+      const rows = mockQuery({ tab: "recordings" }, deleted).rows;
+      if (!rows.some((row) => row[0] === id)) throw `no recording ${String(id)}`;
+      deleted.add(Number(id));
+      return `recording ${String(id)} deleted`;
+    },
+    data_query: ({ q }) => mockQuery(q as DataQuery, deleted),
+    data_count: ({ q }) => mockCount(q as DataQuery, deleted),
+    data_totals: ({ q }) => mockTotals(q as DataQuery, deleted),
+    data_export_csv: ({ q }) => {
+      const { tab, from, to } = q as DataQuery;
+      const day = (t?: string) => (t ? t.substring(0, 10).replaceAll("-", "") : "all");
+      return `C:\\MiningSentry\\exports\\data_${tab}_${day(from)}_${day(to)}.csv`;
     },
     save_snapshot_png: () => "C:\\MiningSentry\\exports\\tof_snapshot.png",
     open_folder: ({ kind }) => {

@@ -3,7 +3,7 @@
 
 import { create } from "zustand";
 import { decodeSnapshot } from "../backend/decode";
-import type { AppInfo, Backend, Settings, Snapshot, Tone } from "../backend/types";
+import type { AppInfo, Backend, DataTab, Settings, Snapshot, Tone } from "../backend/types";
 import type { PageId } from "../shell/pages";
 import { loadPageState, savePageState } from "../shell/persist";
 
@@ -48,6 +48,8 @@ export interface AppState {
   page: PageId;
   /** The maximised card of each page that has one. */
   maximised: Partial<Record<PageId, string>>;
+  /** The tab of the Data page. */
+  dataTab: DataTab;
   /** The sheet open over the page: "connection", "export", "shortcuts", "tare-log", "tare-1" ... */
   sheet: string | null;
   /** The question open over the page. */
@@ -75,6 +77,7 @@ export interface AppState {
   setPage(id: PageId): void;
   /** Makes `card` fill its page; null restores the page's cards. */
   setMaximised(page: PageId, card: string | null): void;
+  setDataTab(tab: DataTab): void;
   openSheet(id: string): void;
   closeSheet(): void;
   confirm(spec: DialogSpec): void;
@@ -100,6 +103,7 @@ export const useApp = create<AppState>()((set, get) => ({
   resolvedTheme: "dark",
   toasts: [],
   ...loadPageState(),
+  dataTab: "seconds",
   sheet: null,
   dialog: null,
   coverage: false,
@@ -128,6 +132,7 @@ export const useApp = create<AppState>()((set, get) => ({
     set({ maximised: card === null ? maximised : { ...maximised, [page]: card } });
     savePageState(get());
   },
+  setDataTab: (tab) => set({ dataTab: tab }),
   openSheet: (id) => set({ sheet: id }),
   closeSheet: () => set({ sheet: null }),
   confirm: (spec) => set({ dialog: spec }),
