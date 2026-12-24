@@ -5,7 +5,7 @@
 //! ticks is added to the total and to the running minute; each finished minute becomes
 //! one row.
 
-use chrono::{NaiveDateTime, Timelike};
+use chrono::{NaiveDateTime, NaiveTime, Timelike};
 
 use crate::motion::BeltMotion;
 use crate::settings::SpeedMode;
@@ -267,6 +267,15 @@ impl Integrator {
         self.total_since = wall;
     }
 
+    /// Takes over a total counted earlier: `total_mm3` and `total_live_s` since `since`. A
+    /// negative or non-finite figure becomes 0; the running minute goes on.
+    pub fn restore(&mut self, total_mm3: f64, total_live_s: f64, since: NaiveDateTime) {
+        let counted = |v: f64| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        self.total_mm3 = counted(total_mm3);
+        self.total_live_s = counted(total_live_s);
+        self.total_since = since;
+    }
+
     /// Start of the running minute (local wall time); None before the first step.
     pub fn minute(&self) -> Option<NaiveDateTime> {
         self.minute
@@ -303,6 +312,23 @@ fn floor_minute(wall: NaiveDateTime) -> NaiveDateTime {
     wall.date()
         .and_hms_opt(wall.hour(), wall.minute(), 0)
         .expect("hour and minute of a valid time")
+}
+
+/// The latest daily reset at `hhmm` (hour, minute; local wall time) that is at or before
+/// `now` and after `since`, the start of the total; None when there is none or `hhmm` is
+/// not a time of day.
+pub fn daily_reset_due(
+    hhmm: (u8, u8),
+    since: NaiveDateTime,
+    now: NaiveDateTime,
+) -> Option<NaiveDateTime> {
+    let time = NaiveTime::from_hms_opt(hhmm.0.into(), hhmm.1.into(), 0)?;
+    let day = if time <= now.time() {
+        now.date()
+    } else {
+        now.date().pred_opt()?
+    };
+    Some(day.and_time(time)).filter(|&due| due > since)
 }
 
 /// Material is being counted: not paused, a belt speed, and live sensor data.

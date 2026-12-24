@@ -1,6 +1,6 @@
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{Duration, NaiveDate, NaiveDateTime};
 
-use mining_sentry_core::flow::{Integrator, Speed, fmt_hms};
+use mining_sentry_core::flow::{Integrator, Speed, daily_reset_due, fmt_hms};
 use mining_sentry_core::settings::SpeedMode;
 
 fn close(a: f64, b: f64) -> bool {
@@ -139,4 +139,74 @@ fn integrator_follows_the_viewer() {
 fn hms() {
     assert_eq!(fmt_hms(3661.9), "1:01:01");
     assert_eq!(fmt_hms(59.0), "0:00:59");
+}
+
+#[test]
+fn restore_sets_the_totals_and_keeps_the_minute() {
+    let wall = at(10, 0, 0, 0);
+    let since = wall - Duration::days(3);
+    let mut i = Integrator::new(wall);
+    for s in 0..4 {
+        i.step(f64::from(s), at(10, 0, s, 0), true, 1000.0, 2000.0, None);
+    }
+    i.note_offset(2.0);
+    assert!(close(i.acc.vol, 3000.0));
+    let acc = i.acc.clone();
+
+    i.restore(5e9, 120.0, since);
+    assert_eq!(i.total_mm3, 5e9);
+    assert_eq!(i.total_live_s, 120.0);
+    assert_eq!(i.total_since, since);
+    assert_eq!(i.acc, acc);
+    assert_eq!(i.minute(), Some(wall));
+
+    // The clock goes on too: the next step counts from the previous one.
+    i.step(4.0, at(10, 0, 4, 0), true, 1000.0, 2000.0, None);
+    assert!(close(i.total_mm3, 5e9 + 1000.0));
+    assert!(close(i.total_live_s, 121.0));
+    assert!(close(i.acc.vol, 4000.0));
+
+    i.restore(-1.0, f64::NAN, since);
+    assert_eq!(i.total_mm3, 0.0);
+    assert_eq!(i.total_live_s, 0.0);
+}
+
+#[test]
+fn a_future_since_never_triggers_a_daily_reset() {
+    let wall = at(10, 0, 0, 0);
+    let since = wall + Duration::days(1);
+    let mut i = Integrator::new(wall);
+    i.restore(1e9, 1.0, since);
+    assert_eq!(i.total_mm3, 1e9);
+    assert_eq!(i.total_live_s, 1.0);
+    assert_eq!(i.total_since, since);
+    for hhmm in [(0, 0), (6, 0), (23, 59)] {
+        assert_eq!(daily_reset_due(hhmm, since, wall), None);
+    }
+}
+
+#[test]
+fn daily_reset_is_due_once() {
+    let d = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
+    assert_eq!(
+        daily_reset_due((6, 0), d("2026-12-23 10:00:00"), d("2026-12-24 06:00:30")),
+        Some(d("2026-12-24 06:00:00"))
+    );
+    assert_eq!(
+        daily_reset_due((6, 0), d("2026-12-24 06:00:00"), d("2026-12-24 06:00:30")),
+        None
+    );
+    // Today's 06:00 is ahead, yesterday's is before the start of the total.
+    assert_eq!(
+        daily_reset_due((6, 0), d("2026-12-23 10:00:00"), d("2026-12-24 05:59:59")),
+        None
+    );
+    assert_eq!(
+        daily_reset_due((6, 0), d("2026-12-20 00:00:00"), d("2026-12-24 07:00:00")),
+        Some(d("2026-12-24 06:00:00"))
+    );
+    assert_eq!(
+        daily_reset_due((23, 30), d("2026-12-24 23:00:00"), d("2026-12-25 00:10:00")),
+        Some(d("2026-12-24 23:30:00"))
+    );
 }
