@@ -23,7 +23,8 @@ use crate::logging::Logger;
 
 /// Text layout of `minutes.minute`.
 pub const MINUTE_FORMAT: &str = "%Y-%m-%d %H:%M";
-/// Text layout of `seconds.t`, `events.t`, `recordings.started` and `recordings.stopped`.
+/// Text layout of every other time: `seconds.t`, `sensor_seconds.t`, `events.t`,
+/// `warnings.began` and `ended`, `recordings.started` and `stopped`.
 pub const TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 /// The store thread writes its collected messages at most this often, unless asked to flush.
 pub const APPLY_INTERVAL: Duration = Duration::from_secs(1);
@@ -33,7 +34,7 @@ pub const MAX_FAILURES: u32 = 3;
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a write waits for a reader in another connection.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
-/// Bounds of the retention of the `seconds` table (days).
+/// Bounds of the retention of the seconds and the ended warnings (days).
 pub const RETENTION_DAYS_MIN: u32 = 1;
 pub const RETENTION_DAYS_MAX: u32 = 365;
 
@@ -45,7 +46,26 @@ CREATE TABLE IF NOT EXISTS minutes(minute TEXT PRIMARY KEY, vol_m3 REAL, live_s 
 CREATE TABLE IF NOT EXISTS recordings(id INTEGER PRIMARY KEY, started TEXT, stopped TEXT,
     title TEXT, path TEXT, frames INTEGER);
 CREATE TABLE IF NOT EXISTS events(t TEXT, kind TEXT, text TEXT);
+CREATE TABLE IF NOT EXISTS sensor_seconds(t TEXT, sensor INTEGER, vol_mm3 REAL, peak_mm REAL,
+    blocked INTEGER, rate_hz REAL, PRIMARY KEY(t, sensor));
+CREATE TABLE IF NOT EXISTS warnings(id INTEGER PRIMARY KEY, key TEXT, text TEXT, began TEXT,
+    ended TEXT);
+CREATE INDEX IF NOT EXISTS warnings_began ON warnings(began);
+CREATE INDEX IF NOT EXISTS events_t ON events(t);
 ";
+
+/// Columns that came after the first version of their table: (table, column, type).
+const ADDED_COLUMNS: [(&str, &str, &str); 3] = [
+    ("seconds", "load_mm3", "REAL"),
+    ("seconds", "warn", "TEXT"),
+    ("minutes", "warn_s", "INTEGER"),
+];
+
+/// Ends the warnings a crash left open: at the last second written, never before they began.
+const CLOSE_WARNINGS: &str = "UPDATE warnings
+    SET ended = CASE WHEN (SELECT MAX(t) FROM seconds) > began
+        THEN (SELECT MAX(t) FROM seconds) ELSE began END
+    WHERE ended IS NULL";
 
 /// The figures of one second.
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +88,27 @@ pub struct SecondRow {
     pub mean_mm: f64,
     /// Share of the belt covered by load (%).
     pub occ_pct: f64,
+    /// Volume lying on the belt under the sensors (mm³), None when not known.
+    pub load_mm3: Option<f64>,
+    /// The warnings standing in the second, empty for none.
+    pub warn: String,
+}
+
+/// The figures of one sensor in one second.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SensorSecondRow {
+    /// Local wall time of the second.
+    pub t_wall: NaiveDateTime,
+    /// Number of the sensor as the operator sees it: S1 is 1.
+    pub sensor: u8,
+    /// Volume lying on the belt under the sensor (mm³).
+    pub vol_mm3: f64,
+    /// Highest load height the sensor sees (mm).
+    pub peak_mm: f64,
+    /// Blocked zones.
+    pub blocked: u32,
+    /// Frame rate (Hz).
+    pub rate_hz: f64,
 }
 
 /// One recording: a CSV file of frames written to `exports/`.
@@ -88,14 +129,25 @@ pub struct RecordingRow {
 pub enum StoreMsg {
     /// Insert (or replace) the row of a second.
     Second(SecondRow),
+    /// Insert (or replace) the rows of the sensors in a second.
+    SensorSeconds(Vec<SensorSecondRow>),
     /// Insert (or replace) the row of a minute; the running minute is sent again at each flush.
-    Minute(MinuteRow),
+    /// `warn_s` counts the seconds of the minute with a warning.
+    Minute { row: MinuteRow, warn_s: u32 },
     /// Append an event.
     Event {
         t: NaiveDateTime,
         kind: String,
         text: String,
     },
+    /// Open the span of a warning.
+    WarningBegin {
+        key: String,
+        text: String,
+        began: NaiveDateTime,
+    },
+    /// End the open span of the warning `key`.
+    WarningEnd { key: String, ended: NaiveDateTime },
     /// Insert (or replace) a recording that has just started.
     RecordingStart(RecordingRow),
     /// Set the end time and frame count of a recording.
@@ -104,7 +156,9 @@ pub enum StoreMsg {
         stopped: NaiveDateTime,
         frames: u64,
     },
-    /// Delete the seconds older than the retention.
+    /// Delete the row of a recording; its files stay.
+    RecordingDelete(i64),
+    /// Delete the seconds and the ended warnings older than the retention.
     Trim {
         retention_days: u32,
         now: NaiveDateTime,
@@ -166,23 +220,46 @@ fn clamp_frames(frames: u64) -> i64 {
     i64::try_from(frames).unwrap_or(i64::MAX)
 }
 
-/// `t < now - retention_days` (days clamped to 1..=365) is deleted from `seconds`.
-fn trim_seconds(
+/// Adds the columns a database of the first version lacks; does nothing when they exist.
+fn ensure_columns(conn: &Connection) -> rusqlite::Result<()> {
+    for (table, column, kind) in ADDED_COLUMNS {
+        let present = conn
+            .prepare(&format!("PRAGMA table_info({table})"))?
+            .query_map([], |r| r.get::<_, String>("name"))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !present.iter().any(|name| name == column) {
+            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes what is older than `now - retention_days` (days clamped to 1..=365) from `seconds`,
+/// `sensor_seconds` and the ended `warnings`.
+fn trim_old_rows(
     tx: &Transaction<'_>,
     retention_days: u32,
     now: NaiveDateTime,
 ) -> rusqlite::Result<usize> {
     let days = retention_days.clamp(RETENTION_DAYS_MIN, RETENTION_DAYS_MAX);
-    let cutoff = now - chrono::Duration::days(i64::from(days));
-    tx.execute(
+    let cutoff = (now - chrono::Duration::days(i64::from(days)))
+        .format(TIME_FORMAT)
+        .to_string();
+    let mut deleted = 0;
+    for sql in [
         "DELETE FROM seconds WHERE t < ?1",
-        params![cutoff.format(TIME_FORMAT).to_string()],
-    )
+        "DELETE FROM sensor_seconds WHERE t < ?1",
+        "DELETE FROM warnings WHERE began < ?1 AND ended IS NOT NULL",
+    ] {
+        deleted += tx.execute(sql, params![cutoff])?;
+    }
+    Ok(deleted)
 }
 
 impl Store {
     /// Opens (or creates) the database at `path`, creating its folder when missing, in WAL mode
-    /// with `synchronous=NORMAL` and a 2 s busy timeout, and creates any missing table.
+    /// with `synchronous=NORMAL` and a 2 s busy timeout, creates any missing table, column and
+    /// index, and ends the warnings that were left open.
     pub fn open(path: &Path) -> rusqlite::Result<Store> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -196,6 +273,8 @@ impl Store {
             .to_ascii_lowercase();
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.execute_batch(SCHEMA)?;
+        ensure_columns(&conn)?;
+        conn.execute(CLOSE_WARNINGS, [])?;
         Ok(Store { conn, journal_mode })
     }
 
@@ -230,6 +309,17 @@ impl Store {
         rows.collect()
     }
 
+    /// Volume (m³) and counted seconds of the minutes from `since` (inclusive) on; zeros when
+    /// there are none.
+    pub fn sum_minutes_since(&self, since: NaiveDateTime) -> rusqlite::Result<(f64, f64)> {
+        self.conn.query_row(
+            "SELECT COALESCE(SUM(vol_m3), 0.0), COALESCE(SUM(live_s), 0.0)
+             FROM minutes WHERE minute >= ?1",
+            params![since.format(MINUTE_FORMAT).to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+    }
+
     /// Every recording, ascending by id.
     pub fn recordings(&self) -> rusqlite::Result<Vec<RecordingRow>> {
         let mut stmt = self.conn.prepare(
@@ -262,8 +352,9 @@ impl Store {
         Ok(max.unwrap_or(0) + 1)
     }
 
-    /// Writes `batch` in one transaction: seconds, minutes and recording starts with
-    /// `INSERT OR REPLACE`, events appended, recording stops as updates, trims as deletes.
+    /// Writes `batch` in one transaction: seconds, sensor seconds, minutes and recording starts
+    /// with `INSERT OR REPLACE`, events and warning begins appended, warning ends and recording
+    /// stops as updates, recording deletes and trims as deletes.
     /// Flush and Stop are ignored. On an error nothing of the batch is written. The outcome
     /// names the recording stops that matched no recording.
     pub fn apply(&mut self, batch: &[StoreMsg]) -> rusqlite::Result<ApplyOutcome> {
@@ -274,8 +365,8 @@ impl Store {
                 StoreMsg::Second(s) => {
                     tx.execute(
                         "INSERT OR REPLACE INTO seconds(t, flow_mm3s, speed_mms, vol_mm3, live,
-                         centre_mm, peak_mm, mean_mm, occ_pct)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                         centre_mm, peak_mm, mean_mm, occ_pct, load_mm3, warn)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                         params![
                             s.t_wall.format(TIME_FORMAT).to_string(),
                             s.flow_mm3s,
@@ -286,13 +377,32 @@ impl Store {
                             s.peak_mm,
                             s.mean_mm,
                             s.occ_pct,
+                            s.load_mm3,
+                            s.warn,
                         ],
                     )?;
                 }
-                StoreMsg::Minute(m) => {
+                StoreMsg::SensorSeconds(rows) => {
+                    for s in rows {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO sensor_seconds(t, sensor, vol_mm3, peak_mm,
+                             blocked, rate_hz) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            params![
+                                s.t_wall.format(TIME_FORMAT).to_string(),
+                                s.sensor,
+                                s.vol_mm3,
+                                s.peak_mm,
+                                s.blocked,
+                                s.rate_hz,
+                            ],
+                        )?;
+                    }
+                }
+                StoreMsg::Minute { row: m, warn_s } => {
                     tx.execute(
                         "INSERT OR REPLACE INTO minutes(minute, vol_m3, live_s, mass_t, speed_mms,
-                         centre_mm, wander_mm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                         centre_mm, wander_mm, warn_s)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                         params![
                             m.minute.format(MINUTE_FORMAT).to_string(),
                             m.vol_m3,
@@ -301,6 +411,7 @@ impl Store {
                             m.speed_mms,
                             m.centre_mm,
                             m.wander_mm,
+                            warn_s,
                         ],
                     )?;
                 }
@@ -308,6 +419,18 @@ impl Store {
                     tx.execute(
                         "INSERT INTO events(t, kind, text) VALUES (?1, ?2, ?3)",
                         params![t.format(TIME_FORMAT).to_string(), kind, text],
+                    )?;
+                }
+                StoreMsg::WarningBegin { key, text, began } => {
+                    tx.execute(
+                        "INSERT INTO warnings(key, text, began) VALUES (?1, ?2, ?3)",
+                        params![key, text, began.format(TIME_FORMAT).to_string()],
+                    )?;
+                }
+                StoreMsg::WarningEnd { key, ended } => {
+                    tx.execute(
+                        "UPDATE warnings SET ended = ?2 WHERE key = ?1 AND ended IS NULL",
+                        params![key, ended.format(TIME_FORMAT).to_string()],
                     )?;
                 }
                 StoreMsg::RecordingStart(r) => {
@@ -341,11 +464,14 @@ impl Store {
                         outcome.unknown_recordings.push(*id);
                     }
                 }
+                StoreMsg::RecordingDelete(id) => {
+                    tx.execute("DELETE FROM recordings WHERE id = ?1", params![id])?;
+                }
                 StoreMsg::Trim {
                     retention_days,
                     now,
                 } => {
-                    trim_seconds(&tx, *retention_days, *now)?;
+                    trim_old_rows(&tx, *retention_days, *now)?;
                 }
                 StoreMsg::Flush | StoreMsg::Stop => {}
             }
@@ -354,11 +480,12 @@ impl Store {
         Ok(outcome)
     }
 
-    /// Deletes the seconds older than `retention_days` (clamped to 1..=365) before `now`;
-    /// minutes, events and recordings are kept. Returns the number of rows deleted.
+    /// Deletes the seconds, sensor seconds and ended warnings older than `retention_days`
+    /// (clamped to 1..=365) before `now`; open warnings, minutes, events and recordings are
+    /// kept. Returns the number of rows deleted.
     pub fn trim(&mut self, retention_days: u32, now: NaiveDateTime) -> rusqlite::Result<usize> {
         let tx = self.conn.transaction()?;
-        let n = trim_seconds(&tx, retention_days, now)?;
+        let n = trim_old_rows(&tx, retention_days, now)?;
         tx.commit()?;
         Ok(n)
     }

@@ -5,6 +5,8 @@
 pub mod app_state;
 pub mod args;
 pub mod commands;
+pub mod data_columns;
+pub mod data_reader;
 pub mod engine;
 mod engine_data;
 mod engine_rec;

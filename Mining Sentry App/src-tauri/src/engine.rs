@@ -576,7 +576,10 @@ impl Engine {
 
     /// A finished minute: into the volume history and the store.
     fn minute_row(&mut self, row: MinuteRow) {
-        self.store.send(StoreMsg::Minute(row.clone()));
+        self.store.send(StoreMsg::Minute {
+            row: row.clone(),
+            warn_s: 0,
+        });
         self.vlog.append(row);
     }
 
@@ -604,6 +607,8 @@ impl Engine {
             peak_mm: p.kpis.peak_mm,
             mean_mm: p.kpis.mean_mm,
             occ_pct: p.kpis.occ_pct,
+            load_mm3: None,
+            warn: String::new(),
         }));
         self.record_kpis(now, wall);
         if self.dropped_frames != self.dropped_logged {

@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use chrono::{NaiveDate, NaiveDateTime};
 use mining_sentry_core::flow::MinuteRow;
 use mining_sentry_lib::logging::Logger;
-use mining_sentry_lib::store::{RecordingRow, SecondRow, Store, StoreHandle, StoreMsg};
+use mining_sentry_lib::store::{
+    RecordingRow, SecondRow, SensorSecondRow, Store, StoreHandle, StoreMsg,
+};
 
 fn scratch(name: &str) -> PathBuf {
     let dir =
@@ -47,6 +49,8 @@ fn second(t: NaiveDateTime) -> SecondRow {
         peak_mm: 120.0,
         mean_mm: 40.0,
         occ_pct: 55.0,
+        load_mm3: None,
+        warn: String::new(),
     }
 }
 
@@ -90,13 +94,26 @@ fn wal_and_schema() {
         .map(Result::unwrap)
         .collect();
     tables.sort();
-    assert_eq!(tables, ["events", "minutes", "recordings", "seconds"]);
+    assert_eq!(
+        tables,
+        [
+            "events",
+            "minutes",
+            "recordings",
+            "seconds",
+            "sensor_seconds",
+            "warnings"
+        ]
+    );
 
     // Opening again keeps the tables and their rows.
     drop(store);
     let mut store = Store::open(&path).unwrap();
     store
-        .apply(&[StoreMsg::Minute(minute(1, 8, 0, 1.0, None))])
+        .apply(&[StoreMsg::Minute {
+            row: minute(1, 8, 0, 1.0, None),
+            warn_s: 0,
+        }])
         .unwrap();
     drop(store);
     let store = Store::open(&path).unwrap();
@@ -111,11 +128,23 @@ fn batches_persist_and_reload() {
     let log = Logger::open(&dir.join("mining_sentry.log"));
     let handle = StoreHandle::spawn(Store::open(&path).unwrap(), log);
 
-    handle.send(StoreMsg::Minute(minute(2, 10, 1, 2.0, Some(3.0))));
-    handle.send(StoreMsg::Minute(minute(2, 10, 0, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(2, 10, 1, 2.0, Some(3.0)),
+        warn_s: 0,
+    });
+    handle.send(StoreMsg::Minute {
+        row: minute(2, 10, 0, 1.0, None),
+        warn_s: 0,
+    });
     // The running minute is sent again: the later row replaces the earlier one.
-    handle.send(StoreMsg::Minute(minute(2, 10, 2, 0.5, Some(0.75))));
-    handle.send(StoreMsg::Minute(minute(2, 10, 2, 3.0, Some(4.5))));
+    handle.send(StoreMsg::Minute {
+        row: minute(2, 10, 2, 0.5, Some(0.75)),
+        warn_s: 0,
+    });
+    handle.send(StoreMsg::Minute {
+        row: minute(2, 10, 2, 3.0, Some(4.5)),
+        warn_s: 0,
+    });
     handle.send(StoreMsg::Second(second(at(2, 10, 2, 0))));
     handle.send(StoreMsg::Second(second(at(2, 10, 2, 1))));
     handle.send(StoreMsg::Event {
@@ -188,8 +217,14 @@ fn trim_keeps_minutes() {
                 StoreMsg::Second(second(at(1, 11, 59, 59))), // older than 30 days
                 StoreMsg::Second(second(at(1, 12, 0, 0))),   // exactly 30 days: kept
                 StoreMsg::Second(second(at(30, 13, 0, 0))),  // within one day
-                StoreMsg::Minute(minute(1, 0, 0, 1.0, None)),
-                StoreMsg::Minute(minute(1, 11, 0, 1.0, None)),
+                StoreMsg::Minute {
+                    row: minute(1, 0, 0, 1.0, None),
+                    warn_s: 0,
+                },
+                StoreMsg::Minute {
+                    row: minute(1, 11, 0, 1.0, None),
+                    warn_s: 0,
+                },
             ])
             .unwrap();
     }
@@ -221,7 +256,10 @@ fn disabled_handle_writes_nothing() {
     let path = dir.join("mining_sentry.db");
     let handle = StoreHandle::disabled();
     let copy = handle.clone();
-    copy.send(StoreMsg::Minute(minute(3, 9, 0, 1.0, None)));
+    copy.send(StoreMsg::Minute {
+        row: minute(3, 9, 0, 1.0, None),
+        warn_s: 0,
+    });
     handle.send(StoreMsg::Second(second(at(3, 9, 0, 0))));
     handle.send(StoreMsg::Flush);
     assert_eq!(handle.dropped(), 0);
@@ -321,7 +359,10 @@ fn failed_batches_are_dropped_after_three_tries() {
         .execute_batch("DROP TABLE minutes")
         .unwrap();
 
-    handle.send(StoreMsg::Minute(minute(5, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(5, 9, 0, 1.0, None),
+        warn_s: 0,
+    });
     handle.send(StoreMsg::Second(second(at(5, 9, 0, 0))));
     // Flushes queued together are taken as one write, so each one waits for the error line of
     // the try before; the third failure drops both messages.
@@ -362,9 +403,15 @@ fn rows_are_written_within_a_second_without_flush() {
         Logger::open(&dir.join("mining_sentry.log")),
     );
     // A first row, then a second one that waits for the 1 s timer.
-    handle.send(StoreMsg::Minute(minute(6, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(6, 9, 0, 1.0, None),
+        warn_s: 0,
+    });
     std::thread::sleep(Duration::from_millis(100));
-    handle.send(StoreMsg::Minute(minute(6, 9, 1, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(6, 9, 1, 1.0, None),
+        warn_s: 0,
+    });
     let started = Instant::now();
     while count(&path, "minutes") < 2 {
         assert!(
@@ -385,7 +432,10 @@ fn stop_gives_up_after_two_seconds_when_the_disk_is_stuck() {
     let handle = StoreHandle::spawn(Store::open(&path).unwrap(), Logger::open(&log_path));
     let lock = lock_writes(&path);
     // The thread waits on the lock (2 s busy timeout) with this row...
-    handle.send(StoreMsg::Minute(minute(7, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(7, 9, 0, 1.0, None),
+        warn_s: 0,
+    });
     handle.send(StoreMsg::Flush);
     std::thread::sleep(Duration::from_millis(300));
     let counter = handle.clone();
@@ -451,9 +501,15 @@ fn messages_behind_stop_are_counted() {
         Store::open(&path).unwrap(),
         Logger::open(&dir.join("mining_sentry.log")),
     );
-    handle.send(StoreMsg::Minute(minute(9, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(9, 9, 0, 1.0, None),
+        warn_s: 0,
+    });
     handle.send(StoreMsg::Stop);
-    handle.send(StoreMsg::Minute(minute(9, 9, 1, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(9, 9, 1, 1.0, None),
+        warn_s: 0,
+    });
     let counter = handle.clone();
     handle.flush_and_stop();
     assert_eq!(counter.dropped(), 1);
@@ -471,7 +527,10 @@ fn a_failing_trim_costs_only_the_trim() {
         .unwrap()
         .execute_batch("DROP TABLE seconds")
         .unwrap();
-    handle.send(StoreMsg::Minute(minute(10, 9, 0, 1.0, None)));
+    handle.send(StoreMsg::Minute {
+        row: minute(10, 9, 0, 1.0, None),
+        warn_s: 0,
+    });
     handle.send(StoreMsg::Trim {
         retention_days: 30,
         now: at(10, 9, 0, 0),
@@ -488,5 +547,336 @@ fn a_failing_trim_costs_only_the_trim() {
     assert_eq!(counter.dropped(), 1);
     let text = fs::read_to_string(&log_path).unwrap();
     assert!(text.contains("could not trim"), "{text}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// The columns of `table` as the database reports them.
+fn table_columns(conn: &rusqlite::Connection, table: &str) -> Vec<String> {
+    conn.prepare(&format!("PRAGMA table_info({table})"))
+        .unwrap()
+        .query_map([], |r| r.get(1))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+fn sensor_second(t: NaiveDateTime, sensor: u8) -> SensorSecondRow {
+    SensorSecondRow {
+        t_wall: t,
+        sensor,
+        vol_mm3: 1000.0 * f64::from(sensor),
+        peak_mm: 80.0,
+        blocked: 2,
+        rate_hz: 14.5,
+    }
+}
+
+fn warning_begin(key: &str, began: NaiveDateTime) -> StoreMsg {
+    StoreMsg::WarningBegin {
+        key: key.to_string(),
+        text: format!("{key} text"),
+        began,
+    }
+}
+
+/// Every warning as (key, text, began, ended), in the order they were written.
+fn warnings(path: &std::path::Path) -> Vec<(String, String, String, Option<String>)> {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .prepare("SELECT key, text, began, ended FROM warnings ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn an_old_database_gains_the_new_columns() {
+    let dir = scratch("old-schema");
+    let path = dir.join("mining_sentry.db");
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    // The tables as the first version created them.
+    conn.execute_batch(
+        "
+CREATE TABLE IF NOT EXISTS seconds(t TEXT PRIMARY KEY, flow_mm3s REAL, speed_mms REAL,
+    vol_mm3 REAL, live INTEGER, centre_mm REAL, peak_mm REAL, mean_mm REAL, occ_pct REAL);
+CREATE TABLE IF NOT EXISTS minutes(minute TEXT PRIMARY KEY, vol_m3 REAL, live_s REAL,
+    mass_t REAL, speed_mms REAL, centre_mm REAL, wander_mm REAL);
+CREATE TABLE IF NOT EXISTS recordings(id INTEGER PRIMARY KEY, started TEXT, stopped TEXT,
+    title TEXT, path TEXT, frames INTEGER);
+CREATE TABLE IF NOT EXISTS events(t TEXT, kind TEXT, text TEXT);
+INSERT INTO seconds VALUES ('2026-03-01 08:00:00', 1.0, 1500.0, 2.0, 1, NULL, 3.0, 4.0, 5.0);
+INSERT INTO minutes VALUES ('2026-03-01 08:00', 1.25, 42.5, NULL, 1500.0, -12.5, NULL);
+",
+    )
+    .unwrap();
+    drop(conn);
+
+    // The second open finds the columns in place.
+    for _ in 0..2 {
+        let store = Store::open(&path).unwrap();
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let seconds = table_columns(&conn, "seconds");
+        assert_eq!(seconds.len(), 11);
+        assert_eq!(seconds[9..], ["load_mm3", "warn"]);
+        let minutes = table_columns(&conn, "minutes");
+        assert_eq!(minutes.len(), 8);
+        assert_eq!(minutes[7], "warn_s");
+        assert_eq!(
+            table_columns(&conn, "sensor_seconds"),
+            ["t", "sensor", "vol_mm3", "peak_mm", "blocked", "rate_hz"]
+        );
+        assert_eq!(
+            table_columns(&conn, "warnings"),
+            ["id", "key", "text", "began", "ended"]
+        );
+
+        let old: (String, f64, Option<f64>, Option<String>) = conn
+            .query_row("SELECT t, vol_mm3, load_mm3, warn FROM seconds", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .unwrap();
+        assert_eq!(old, ("2026-03-01 08:00:00".to_string(), 2.0, None, None));
+        let warn_s: Option<i64> = conn
+            .query_row("SELECT warn_s FROM minutes", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(warn_s, None);
+        assert_eq!(
+            store.load_minutes(at(1, 0, 0, 0)).unwrap(),
+            vec![minute(1, 8, 0, 1.25, None)]
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sensor_seconds_warnings_and_events_persist() {
+    let dir = scratch("new-messages");
+    let path = dir.join("mining_sentry.db");
+    let t = at(11, 9, 0, 0);
+    let recording = |id| {
+        StoreMsg::RecordingStart(RecordingRow {
+            id,
+            started: t,
+            stopped: None,
+            title: format!("Recording {id}"),
+            path: format!("exports/recording_{id}.csv"),
+            frames: 0,
+        })
+    };
+    let mut store = Store::open(&path).unwrap();
+    store
+        .apply(&[
+            StoreMsg::SensorSeconds((1..=3).map(|k| sensor_second(t, k)).collect()),
+            // The same second again replaces the row.
+            StoreMsg::SensorSeconds(vec![SensorSecondRow {
+                vol_mm3: 7.5,
+                ..sensor_second(t, 2)
+            }]),
+            warning_begin("wander", t),
+            warning_begin("blocked", t),
+            StoreMsg::Second(SecondRow {
+                load_mm3: Some(2.5e6),
+                warn: "wander".to_string(),
+                ..second(t)
+            }),
+            StoreMsg::WarningEnd {
+                key: "wander".to_string(),
+                ended: at(11, 9, 0, 5),
+            },
+            StoreMsg::Event {
+                t,
+                kind: "tare".to_string(),
+                text: "tare done".to_string(),
+            },
+            recording(1),
+            recording(2),
+            StoreMsg::RecordingDelete(1),
+        ])
+        .unwrap();
+
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    let rows: Vec<(String, i64, f64, f64, i64, f64)> = conn
+        .prepare(
+            "SELECT t, sensor, vol_mm3, peak_mm, blocked, rate_hz FROM sensor_seconds
+             ORDER BY sensor",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    let key = "2026-03-11 09:00:00".to_string();
+    assert_eq!(
+        rows,
+        vec![
+            (key.clone(), 1, 1000.0, 80.0, 2, 14.5),
+            (key.clone(), 2, 7.5, 80.0, 2, 14.5),
+            (key.clone(), 3, 3000.0, 80.0, 2, 14.5),
+        ]
+    );
+    let (load, warn): (Option<f64>, String) = conn
+        .query_row("SELECT load_mm3, warn FROM seconds", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(load, Some(2.5e6));
+    assert_eq!(warn, "wander");
+    // Only the warning that ended has an end.
+    assert_eq!(
+        warnings(&path),
+        vec![
+            (
+                "wander".to_string(),
+                "wander text".to_string(),
+                key.clone(),
+                Some("2026-03-11 09:00:05".to_string())
+            ),
+            ("blocked".to_string(), "blocked text".to_string(), key, None),
+        ]
+    );
+    assert_eq!(count(&path, "events"), 1);
+    let left = store.recordings().unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, 2);
+
+    // A warning that begins again is a new row; its end leaves the first span alone.
+    store
+        .apply(&[
+            warning_begin("wander", at(11, 9, 1, 0)),
+            StoreMsg::WarningEnd {
+                key: "wander".to_string(),
+                ended: at(11, 9, 1, 9),
+            },
+        ])
+        .unwrap();
+    let ends: Vec<Option<String>> = warnings(&path).into_iter().map(|w| w.3).collect();
+    assert_eq!(
+        ends,
+        [
+            Some("2026-03-11 09:00:05".to_string()),
+            None,
+            Some("2026-03-11 09:01:09".to_string())
+        ]
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn open_closes_dangling_warnings() {
+    let dir = scratch("dangling");
+    let ended_after_open = |name: &str, rows: &[StoreMsg]| {
+        let path = dir.join(name);
+        Store::open(&path).unwrap().apply(rows).unwrap();
+        drop(Store::open(&path).unwrap());
+        warnings(&path)[0].3.clone()
+    };
+    let began = at(12, 9, 0, 0);
+    // The last second written is the best known end.
+    assert_eq!(
+        ended_after_open(
+            "with-seconds.db",
+            &[
+                warning_begin("wander", began),
+                StoreMsg::Second(second(at(12, 9, 0, 29))),
+                StoreMsg::Second(second(at(12, 9, 0, 30))),
+            ]
+        ),
+        Some("2026-03-12 09:00:30".to_string())
+    );
+    // A second from before the warning is no end for it: the span is empty.
+    assert_eq!(
+        ended_after_open(
+            "older-seconds.db",
+            &[
+                StoreMsg::Second(second(at(12, 8, 59, 59))),
+                warning_begin("wander", began),
+            ]
+        ),
+        Some("2026-03-12 09:00:00".to_string())
+    );
+    // So it is without any second.
+    assert_eq!(
+        ended_after_open("without-seconds.db", &[warning_begin("wander", began)]),
+        Some("2026-03-12 09:00:00".to_string())
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sum_minutes_since_and_trim_cover_the_new_tables() {
+    let dir = scratch("sum-trim");
+    let path = dir.join("mining_sentry.db");
+    let mut store = Store::open(&path).unwrap();
+    let minute_msg = |m, vol, live_s, warn_s| StoreMsg::Minute {
+        row: MinuteRow {
+            live_s,
+            ..minute(13, 10, m, vol, None)
+        },
+        warn_s,
+    };
+    let old = at(13, 10, 0, 0);
+    let new = at(20, 10, 0, 0);
+    let mut batch = vec![minute_msg(0, 1.0, 60.0, 7), minute_msg(1, 2.0, 30.0, 0)];
+    for t in [old, new] {
+        batch.push(StoreMsg::Second(second(t)));
+        batch.push(StoreMsg::SensorSeconds(vec![
+            sensor_second(t, 1),
+            sensor_second(t, 2),
+        ]));
+        batch.push(warning_begin("wander", t));
+        batch.push(StoreMsg::WarningEnd {
+            key: "wander".to_string(),
+            ended: t,
+        });
+    }
+    batch.push(warning_begin("blocked", old));
+    store.apply(&batch).unwrap();
+
+    let sum = |h, m| store.sum_minutes_since(at(13, h, m, 0)).unwrap();
+    assert_eq!(sum(10, 1), (2.0, 30.0));
+    assert_eq!(sum(9, 0), (3.0, 90.0));
+    assert_eq!(sum(11, 0), (0.0, 0.0));
+    let warn_s: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT warn_s FROM minutes WHERE minute = '2026-03-13 10:00'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(warn_s, 7);
+
+    // One second, two sensor rows and one ended warning are older than a day.
+    assert_eq!(store.trim(1, at(20, 12, 0, 0)).unwrap(), 4);
+    assert_eq!(count(&path, "seconds"), 1);
+    assert_eq!(count(&path, "sensor_seconds"), 2);
+    assert_eq!(count(&path, "minutes"), 2);
+    let left: Vec<(String, String, Option<String>)> = warnings(&path)
+        .into_iter()
+        .map(|w| (w.0, w.2, w.3))
+        .collect();
+    let new = "2026-03-20 10:00:00".to_string();
+    assert_eq!(
+        left,
+        vec![
+            ("wander".to_string(), new.clone(), Some(new)),
+            (
+                "blocked".to_string(),
+                "2026-03-13 10:00:00".to_string(),
+                None
+            ),
+        ]
+    );
     let _ = fs::remove_dir_all(&dir);
 }

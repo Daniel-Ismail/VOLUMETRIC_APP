@@ -477,7 +477,11 @@ fn the_history_never_mixes_sources() {
     let real = minute_row(wall - TimeDelta::hours(2), 1.5);
     {
         let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
-        db.apply(&[StoreMsg::Minute(real.clone())]).unwrap();
+        db.apply(&[StoreMsg::Minute {
+            row: real.clone(),
+            warn_s: 0,
+        }])
+        .unwrap();
     }
     let mut engine = bare_engine(&dir.0);
     let serial = || {
