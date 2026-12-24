@@ -1,5 +1,7 @@
 @import "tailwindcss";
-@import "dockview-react/dist/styles/dockview.css";
+
+/* Below 1360 px of window width the sidebar is a rail of icons. */
+@custom-variant rail (@media (max-width: 1359px));
 
 /* The colours of both themes; `data-theme` on <html> picks one. lib/theme.ts carries the same
    values for drawings that cannot take a class. */
@@ -36,7 +38,7 @@
   --ms-s3: #ff6fb5;
   --ms-s4: #7fb0ff;
   --ms-s5: #ffc14d;
-  /* The names the dock's panels use, until those panels are gone. */
+  /* The names the first version's panels use, until those panels are gone. */
   --ms-panel: var(--ms-surface);
   --ms-raised: var(--ms-chrome);
   --ms-hover: var(--ms-line-soft);
@@ -74,7 +76,7 @@
   --ms-s3: #c92c77;
   --ms-s4: #0b63f4;
   --ms-s5: #996206;
-  /* The names the dock's panels use, until those panels are gone. */
+  /* The names the first version's panels use, until those panels are gone. */
   --ms-panel: var(--ms-surface);
   --ms-raised: var(--ms-chrome);
   --ms-hover: var(--ms-line-soft);
@@ -140,11 +142,25 @@
 
   --ease: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
   --animate-toast-in: toast-in var(--ease);
+  --animate-sheet-in: sheet-in var(--ease);
+  --animate-dim-in: dim-in var(--ease);
 
   @keyframes toast-in {
     from {
       opacity: 0;
       transform: translateY(8px);
+    }
+  }
+
+  @keyframes sheet-in {
+    from {
+      transform: translateX(100%);
+    }
+  }
+
+  @keyframes dim-in {
+    from {
+      opacity: 0;
     }
   }
 }
@@ -173,31 +189,19 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* The dock follows the theme's tokens. */
-.dockview-theme-dark,
-.dockview-theme-light {
-  --dv-group-view-background-color: var(--ms-panel);
-  --dv-tabs-and-actions-container-background-color: var(--ms-bg);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--ms-panel);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--ms-bg);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--ms-panel);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--ms-bg);
-  --dv-tab-divider-color: var(--ms-line);
-  --dv-activegroup-visiblepanel-tab-color: var(--ms-ink);
-  --dv-activegroup-hiddenpanel-tab-color: var(--ms-muted);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--ms-ink);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--ms-muted);
-  --dv-separator-border: var(--ms-line);
-  --dv-paneview-header-border-color: var(--ms-line);
-  --dv-tabs-and-actions-container-font-size: 11px;
-  --dv-tabs-and-actions-container-height: 32px;
-  --dv-floating-border: 1px solid var(--ms-line);
-  --dv-border-radius: 8px;
-  --dv-active-sash-color: var(--ms-accent);
-  font-family: var(--font-sans);
+/* Every control shows where the focus is. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--ms-accent);
+    outline-offset: 2px;
+  }
 }
 
-.dv-tab {
-  font-weight: 600;
-  letter-spacing: 0.04em;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

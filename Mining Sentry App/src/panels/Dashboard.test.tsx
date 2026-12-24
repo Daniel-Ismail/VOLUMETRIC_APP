@@ -106,3 +106,11 @@ test("polls once a second and stops when closed", async () => {
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(polls()).toBe(4);
 });
+
+test("EXPORT opens the export sheet", async () => {
+  useApp.setState({ sheet: null });
+  render(<Dashboard />);
+  await screen.findByText("since midnight");
+  fireEvent.click(screen.getByRole("button", { name: "EXPORT" }));
+  expect(useApp.getState().sheet).toBe("export");
+});

@@ -85,21 +85,12 @@ test("polling fills the store and toasts a new warning", async () => {
   expect(asked.at(-1)).toBe(4);
 });
 
-test("toasts and panels are managed by their actions", () => {
+test("toasts, the camera reset and the range are managed by their actions", () => {
   const app = useApp.getState();
   const id = app.pushToast("saved", "ok", 3000);
   expect(useApp.getState().toasts.some((t) => t.id === id)).toBe(true);
   useApp.getState().dismissToast(id);
   expect(useApp.getState().toasts.some((t) => t.id === id)).toBe(false);
-
-  useApp.getState().openPanel("dashboard");
-  useApp.getState().openPanel("dashboard");
-  expect(useApp.getState().openPanels).toEqual(["dashboard"]);
-  useApp.getState().closePanel("dashboard");
-  expect(useApp.getState().openPanels).toEqual([]);
-  useApp.getState().openPanel("export");
-  useApp.getState().closePanel("export");
-  expect(useApp.getState().openPanels).toEqual([]);
 
   const before = useApp.getState().resetViewRequested;
   useApp.getState().requestResetView();
@@ -139,4 +130,38 @@ test("settings records leave the applied range alone", () => {
   expect(useApp.getState().range).toEqual([0, 800]);
   useApp.getState().patchSettings({ speed: 100 });
   expect(useApp.getState().settings?.speed).toBe(100);
+});
+
+test("page and maximised card persist", () => {
+  localStorage.clear();
+  useApp.getState().setPage("data");
+  useApp.getState().setMaximised("live", "view3d");
+  expect(JSON.parse(localStorage.getItem("page.v2")!)).toEqual({ page: "data", maximised: { live: "view3d" } });
+  useApp.getState().setMaximised("live", null);
+  expect(useApp.getState().maximised).toEqual({});
+  expect(JSON.parse(localStorage.getItem("page.v2")!)).toEqual({ page: "data", maximised: {} });
+});
+
+test("the store starts on the page kept", async () => {
+  localStorage.setItem("page.v2", JSON.stringify({ page: "history", maximised: { live: "topview" } }));
+  vi.resetModules();
+  const fresh = await import("./store");
+  expect(fresh.useApp.getState()).toMatchObject({ page: "history", maximised: { live: "topview" } });
+  localStorage.clear();
+});
+
+test("one sheet and one dialog are open at a time", () => {
+  const app = useApp.getState();
+  app.openSheet("export");
+  app.openSheet("connection");
+  expect(useApp.getState().sheet).toBe("connection");
+  app.closeSheet();
+  expect(useApp.getState().sheet).toBeNull();
+
+  const spec = { title: "Clear the tare", text: "", action: "Clear", tone: "bad", onConfirm: vi.fn() } as const;
+  app.confirm(spec);
+  expect(useApp.getState().dialog).toBe(spec);
+  app.closeDialog();
+  expect(useApp.getState().dialog).toBeNull();
+  expect(spec.onConfirm).not.toHaveBeenCalled();
 });

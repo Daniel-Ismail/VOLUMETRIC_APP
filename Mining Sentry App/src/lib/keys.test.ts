@@ -1,14 +1,15 @@
-import { bindKeys, type KeyHandlers } from "./keys";
+import { bindKeys, KEY_TABLE, type KeyHandlers } from "./keys";
 
 function handlers(): KeyHandlers {
   return {
     pause: vi.fn(),
     resetView: vi.fn(),
-    spikeMonitor: vi.fn(),
-    dashboard: vi.fn(),
-    exportPanel: vi.fn(),
+    page: vi.fn(),
+    alerts: vi.fn(),
+    history: vi.fn(),
+    exportSheet: vi.fn(),
     shortcuts: vi.fn(),
-    close: vi.fn(),
+    escape: vi.fn(),
   };
 }
 
@@ -25,6 +26,8 @@ test("keys are ignored in inputs", () => {
     press(input, " ");
     press(input, "r");
     press(input, "?");
+    press(input, "1");
+    press(input, "Escape");
     for (const fn of Object.values(h)) expect(fn).not.toHaveBeenCalled();
   } finally {
     unbind();
@@ -48,11 +51,32 @@ test("each key calls its handler", () => {
   press(document, " ");
   expect(h.pause).toHaveBeenCalledTimes(1);
   expect(h.resetView).toHaveBeenCalledTimes(2);
-  expect(h.spikeMonitor).toHaveBeenCalledTimes(1);
-  expect(h.dashboard).toHaveBeenCalledTimes(1);
-  expect(h.exportPanel).toHaveBeenCalledTimes(1);
+  expect(h.alerts).toHaveBeenCalledTimes(1);
+  expect(h.history).toHaveBeenCalledTimes(1);
+  expect(h.exportSheet).toHaveBeenCalledTimes(1);
   expect(h.shortcuts).toHaveBeenCalledTimes(1);
-  expect(h.close).toHaveBeenCalledTimes(1);
+  expect(h.escape).toHaveBeenCalledTimes(1);
+});
+
+test("digits name the pages in the sidebar's order", () => {
+  const h = handlers();
+  const unbind = bindKeys(h);
+  for (const key of ["1", "2", "3", "4", "5", "6", "7", "0"]) press(document, key);
+  unbind();
+  expect(vi.mocked(h.page).mock.calls.flat()).toEqual(["live", "sensors", "data", "history", "alerts", "settings"]);
+});
+
+test("the key reference lists every key", () => {
+  expect(KEY_TABLE).toEqual([
+    ["Space", "Pause / resume"],
+    ["R", "Reset the 3D view"],
+    ["1 … 6", "Pages"],
+    ["M", "Alerts"],
+    ["D", "History"],
+    ["E", "Export"],
+    ["?", "This sheet"],
+    ["Esc", "Close a sheet or restore a card"],
+  ]);
 });
 
 test("Escape is left alone when there is nothing to close", () => {
@@ -60,11 +84,26 @@ test("Escape is left alone when there is nothing to close", () => {
   const unbind = bindKeys(h);
   const free = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   document.dispatchEvent(free);
-  expect(h.close).toHaveBeenCalledTimes(1);
+  expect(h.escape).toHaveBeenCalledTimes(1);
   expect(free.defaultPrevented).toBe(false);
-  vi.mocked(h.close).mockReturnValue(true);
+  vi.mocked(h.escape).mockReturnValue(true);
   const used = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
   document.dispatchEvent(used);
   expect(used.defaultPrevented).toBe(true);
   unbind();
+});
+
+test("while the keys rest only Escape is heard", () => {
+  const h = handlers();
+  let resting = true;
+  const unbind = bindKeys(h, () => resting);
+  for (const key of [" ", "e", "1", "Escape"]) press(document, key);
+  expect(h.pause).not.toHaveBeenCalled();
+  expect(h.exportSheet).not.toHaveBeenCalled();
+  expect(h.page).not.toHaveBeenCalled();
+  expect(h.escape).toHaveBeenCalledTimes(1);
+  resting = false;
+  press(document, " ");
+  unbind();
+  expect(h.pause).toHaveBeenCalledTimes(1);
 });

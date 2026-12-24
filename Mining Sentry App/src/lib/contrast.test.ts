@@ -19,5 +19,12 @@ test.each(["light", "dark"] as const)("%s theme text meets 4.5:1", (t) => {
   expect(contrastRatio(c.bad, c["bad-face"])).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(c["accent-strong-ink"], c["accent-strong"])).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(c["badge-ink"], c.badge)).toBeGreaterThanOrEqual(4.5);
+  // The page in view in the sidebar, and what is hovered or carries a quiet tone.
+  expect(contrastRatio(c.accent, c["accent-soft"])).toBeGreaterThanOrEqual(4.5);
+  for (const fg of [c.ink, c["ink-2"], c.muted]) {
+    expect(contrastRatio(fg, c["line-soft"])).toBeGreaterThanOrEqual(4.5);
+  }
+  // The status line writes the warnings in their tones on the chrome.
+  for (const fg of [c.ok, c.warn, c.bad, c.accent]) expect(contrastRatio(fg, c.chrome)).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(c["console-ink"], c.console)).toBeGreaterThanOrEqual(4.5);
 });

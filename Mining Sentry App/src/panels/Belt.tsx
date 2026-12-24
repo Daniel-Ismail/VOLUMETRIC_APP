@@ -12,7 +12,6 @@ import { fmtPlain } from "../lib/format";
 import { fmtIn, fromDisplayLength, fromDisplaySpeed, speedText, UNITS } from "../lib/units";
 import { usePending } from "../lib/usePending";
 import { useSize } from "../lib/useSize";
-import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
 import { warningOf } from "./sensors";
@@ -210,8 +209,8 @@ export function Belt() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" onClick={() => openPanel("dashboard")}>DASHBOARD</Button>
-        <Button variant="primary" onClick={() => openPanel("export")}>EXPORT</Button>
+        <Button variant="primary" onClick={() => useApp.getState().setPage("history")}>DASHBOARD</Button>
+        <Button variant="primary" onClick={() => useApp.getState().openSheet("export")}>EXPORT</Button>
       </div>
     </div>
   );

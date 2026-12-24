@@ -108,3 +108,11 @@ test("RESET COUNTERS says so", async () => {
   await act(async () => release());
   expect(useApp.getState().toasts.map((t) => [t.text, t.tone])).toEqual([["counters reset", "ok"]]);
 });
+
+test("SPIKE MONITOR shows the Alerts page", async () => {
+  useApp.getState().setSettings(await mockSettings());
+  useApp.setState({ page: "sensors" });
+  render(<Filter />);
+  fireEvent.click(screen.getByRole("button", { name: "SPIKE MONITOR" }));
+  expect(useApp.getState().page).toBe("alerts");
+});

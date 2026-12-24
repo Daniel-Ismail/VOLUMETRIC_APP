@@ -1,90 +1,150 @@
-// The window: title bar, toolbar, the dock of panels, the status line, toasts and the
-// shortcuts sheet. It starts the snapshot polling, reads the app's facts and settings,
-// follows the settings and toast events, binds the keys and applies the theme.
+// The window: title bar, sidebar, the page in view, the status line, and what opens over them.
+// It starts the snapshot polling, reads the app's facts and settings, follows the settings and
+// toast events, binds the keys and applies the theme.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, type ComponentType } from "react";
 import { backend } from "../backend";
-import type { AppInfo, Settings, ToastEvent } from "../backend/types";
-import { bindKeys } from "../lib/keys";
+import type { AppInfo, Settings as SettingsRecord, ToastEvent } from "../backend/types";
+import { bindKeys, type KeyHandlers } from "../lib/keys";
 import { followTheme } from "../lib/theme";
+import { AlertsPage } from "../pages/AlertsPage";
+import { DataPage } from "../pages/DataPage";
+import { HistoryPage } from "../pages/HistoryPage";
+import { LivePage } from "../pages/LivePage";
+import { SensorsPage } from "../pages/SensorsPage";
+import { SettingsPage } from "../pages/SettingsPage";
+import { Connection } from "../panels/Connection";
+import { Export } from "../panels/Export";
 import { followAppliedRange } from "../state/appliedRange";
 import { startPolling, useApp } from "../state/store";
 import { ERROR_MS, STORE_FAILED, TOAST_MS, togglePause } from "./actions";
-import { Footer } from "./Footer";
-import { Layout } from "./Layout";
-import { togglePanel } from "./panels";
+import { Dialog } from "./Dialog";
+import type { PageId } from "./pages";
+import { forgetOldLayout, loadPageState } from "./persist";
+import { Sheet } from "./Sheet";
 import { Shortcuts } from "./Shortcuts";
+import { Sidebar } from "./Sidebar";
+import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
 import { Toasts } from "./Toasts";
-import { Toolbar } from "./Toolbar";
+
+/** How often the app's facts (the size of the data folder) are read again (ms). */
+const INFO_MS = 60_000;
+
+const PAGE_VIEWS: Record<PageId, ComponentType> = {
+  live: LivePage,
+  sensors: SensorsPage,
+  data: DataPage,
+  history: HistoryPage,
+  alerts: AlertsPage,
+  settings: SettingsPage,
+};
+
+/** Escape: closes the dialog, which lies on top, else the sheet, else restores the page's maximised card. */
+function escape(): boolean {
+  const app = useApp.getState();
+  if (app.dialog !== null) app.closeDialog();
+  else if (app.sheet !== null) app.closeSheet();
+  else if (app.maximised[app.page] !== undefined) app.setMaximised(app.page, null);
+  else return false;
+  return true;
+}
 
 export default function App() {
-  const dark = useApp((s) => s.resolvedTheme === "dark");
-  const [sheet, setSheet] = useState(false);
-  const sheetOpen = useRef(false);
-  sheetOpen.current = sheet;
+  const page = useApp((s) => s.page);
+  const maximised = useApp((s) => s.maximised[s.page]);
+  const main = useRef<HTMLElement>(null);
+  const Page = PAGE_VIEWS[page];
 
   useLayoutEffect(() => followTheme(), []);
+
+  useLayoutEffect(() => {
+    forgetOldLayout();
+    useApp.setState(loadPageState());
+  }, []);
+
+  // A card kept as maximised that the page does not have would hide all the others.
+  useLayoutEffect(() => {
+    if (maximised !== undefined && !main.current?.querySelector("[data-maximised]")) {
+      useApp.getState().setMaximised(page, null);
+    }
+  }, [page, maximised]);
 
   useEffect(() => {
     const b = backend();
     const app = useApp.getState();
     let live = true;
     const unlisten = [
-      b.listen("settings-changed", (record) => app.setSettings(record as Settings)),
+      b.listen("settings-changed", (record) => app.setSettings(record as SettingsRecord)),
       b.listen("toast", (payload) => {
         const t = payload as ToastEvent;
         app.pushToast(t.text, t.tone, t.ms > 0 ? t.ms : TOAST_MS);
       }),
     ];
-    b.invoke<AppInfo>("app_info")
-      .then((info) => {
-        if (!live) return;
+    async function readInfo(): Promise<AppInfo | null> {
+      try {
+        const info = await b.invoke<AppInfo>("app_info");
+        if (!live) return null;
         useApp.setState({ appInfo: info });
-        if (!info.store_ok) app.pushToast(STORE_FAILED, "bad", ERROR_MS);
-      })
-      .catch(() => {});
-    b.invoke<Settings>("settings_get")
+        return info;
+      } catch {
+        return null;
+      }
+    }
+    void readInfo().then((info) => {
+      if (info && !info.store_ok) app.pushToast(STORE_FAILED, "bad", ERROR_MS);
+    });
+    const infoTimer = setInterval(() => void readInfo(), INFO_MS);
+    b.invoke<SettingsRecord>("settings_get")
       .then((record) => live && app.setSettings(record))
       .catch(() => {});
     const stopRange = followAppliedRange();
     const stop = startPolling(b);
     return () => {
       live = false;
+      clearInterval(infoTimer);
       stop();
       stopRange();
       for (const off of unlisten) off();
     };
   }, []);
 
-  useEffect(
-    () =>
-      bindKeys({
-        pause: togglePause,
-        resetView: () => useApp.getState().requestResetView(),
-        spikeMonitor: () => togglePanel("spike"),
-        dashboard: () => togglePanel("dashboard"),
-        exportPanel: () => togglePanel("export"),
-        shortcuts: () => setSheet(true),
-        close: () => {
-          if (!sheetOpen.current) return false;
-          setSheet(false);
-          return true;
-        },
-      }),
-    [],
-  );
+  useEffect(() => {
+    const app = useApp.getState();
+    const handlers: KeyHandlers = {
+      pause: togglePause,
+      resetView: app.requestResetView,
+      page: app.setPage,
+      alerts: () => app.setPage("alerts"),
+      history: () => app.setPage("history"),
+      exportSheet: () => app.openSheet("export"),
+      shortcuts: () => app.openSheet("shortcuts"),
+      escape,
+    };
+    // Behind an open dialog the keys rest, wherever the focus is.
+    return bindKeys(handlers, () => useApp.getState().dialog !== null);
+  }, []);
 
   return (
     <div className="flex h-full min-h-[720px] min-w-[1280px] flex-col bg-bg text-ink">
       <TitleBar />
-      <Toolbar onShortcuts={() => setSheet(true)} />
-      <main className="min-h-0 flex-1">
-        <Layout dark={dark} />
-      </main>
-      <Footer />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar />
+        <main ref={main} className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
+          <Page />
+        </main>
+      </div>
+      <StatusBar />
+      <Sheet id="connection" title="Connection">
+        <Connection />
+      </Sheet>
+      {/* The panel in it is at least 640 px wide. */}
+      <Sheet id="export" title="Export" width={672}>
+        <Export />
+      </Sheet>
+      <Shortcuts />
+      <Dialog />
       <Toasts />
-      <Shortcuts open={sheet} onClose={() => setSheet(false)} />
     </div>
   );
 }

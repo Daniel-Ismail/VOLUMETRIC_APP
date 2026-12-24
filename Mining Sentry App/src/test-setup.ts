@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 
-// jsdom has no ResizeObserver; the dock only needs one to exist.
+// jsdom has no ResizeObserver; the drawings only need one to exist.
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}

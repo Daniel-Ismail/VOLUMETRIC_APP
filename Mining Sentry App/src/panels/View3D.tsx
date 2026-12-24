@@ -24,7 +24,7 @@ THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 const ELEV_DEG = 26;
 const AZIM_DEG = -62;
 const FOV_DEG = 30;
-/** Labels stay under the dock's floating panels and the toasts. */
+/** Labels stay under the sheets and the toasts. */
 const LABEL_Z: [number, number] = [10, 0];
 
 /** The shape of the scene: what changes it only with the geometry, not with the data. */
@@ -331,7 +331,7 @@ export default function View3D() {
   const unit = (settings?.units ?? snap.unit) as Unit;
 
   return (
-    // Its own stacking context keeps the labels under the dock's floating panels and sheets.
+    // Its own stacking context keeps the labels under the sheets and the toasts.
     <div className="relative isolate h-full min-h-0 overflow-hidden">
       <Canvas
         frameloop="demand"

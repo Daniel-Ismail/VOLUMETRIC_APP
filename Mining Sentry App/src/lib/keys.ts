@@ -1,52 +1,61 @@
-// The window's keys: Space pause, R reset view, M spike monitor, D dashboard, E export,
-// ? the shortcuts sheet, Escape closes a sheet (and is left alone when none is open).
-// Keys typed into a field are the field's.
+// The window's keys: Space pause, R reset view, the digits the pages, M alerts, D history,
+// E export, ? the shortcuts sheet, Escape closes a sheet or restores a card (and is left alone
+// when there is neither). Keys typed into a field are the field's.
+
+import { PAGES, type PageId } from "../shell/pages";
 
 export interface KeyHandlers {
   /** Space: pause or resume. */
   pause(): void;
   /** R: reset the 3D camera. */
   resetView(): void;
-  /** M: the spike monitor. */
-  spikeMonitor(): void;
-  /** D: the belt dashboard. */
-  dashboard(): void;
-  /** E: the export panel. */
-  exportPanel(): void;
+  /** 1 to 6: the page of that number. */
+  page(id: PageId): void;
+  /** M: the Alerts page, where the spike monitor is. */
+  alerts(): void;
+  /** D: the History page, where the belt dashboard is. */
+  history(): void;
+  /** E: the export sheet. */
+  exportSheet(): void;
   /** ?: the shortcuts sheet. */
   shortcuts(): void;
-  /** Escape: close the sheet that is open; true when one was. */
-  close(): boolean;
+  /** Escape: close what is open over the page or restore its card; true when something was. */
+  escape(): boolean;
 }
 
 /** The key reference shown in the shortcuts sheet, in this order. */
 export const KEY_TABLE: readonly (readonly [key: string, action: string])[] = [
   ["Space", "Pause / resume"],
   ["R", "Reset the 3D view"],
-  ["M", "Spike monitor"],
-  ["D", "Belt dashboard"],
+  ["1 … 6", "Pages"],
+  ["M", "Alerts"],
+  ["D", "History"],
   ["E", "Export"],
   ["?", "This sheet"],
-  ["Esc", "Close the sheet"],
+  ["Esc", "Close a sheet or restore a card"],
 ];
 
 /** The event comes from a place where keys are typed. */
-function typing(target: EventTarget | null): boolean {
+export function typing(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName;
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
-/** Listens for the window's keys on the document; returns the function that stops it. */
-export function bindKeys(h: KeyHandlers): () => void {
+/**
+ * Listens for the window's keys on the document; returns the function that stops it. While
+ * `resting` is true (a question is open) every key but Escape is left alone.
+ */
+export function bindKeys(h: KeyHandlers, resting: () => boolean = () => false): () => void {
   const actions: Record<string, () => void> = {
     " ": h.pause,
     r: h.resetView,
-    m: h.spikeMonitor,
-    d: h.dashboard,
-    e: h.exportPanel,
+    m: h.alerts,
+    d: h.history,
+    e: h.exportSheet,
     "?": h.shortcuts,
+    ...Object.fromEntries(PAGES.map((p) => [p.key, () => h.page(p.id)])),
   };
 
   function onKey(e: KeyboardEvent) {
@@ -54,9 +63,10 @@ export function bindKeys(h: KeyHandlers): () => void {
     if (typing(e.target)) return;
     // Escape belongs to the shell only while it has something to close.
     if (e.key === "Escape") {
-      if (h.close() === true) e.preventDefault();
+      if (h.escape() === true) e.preventDefault();
       return;
     }
+    if (resting()) return;
     const action = actions[e.key.toLowerCase()];
     if (!action) return;
     e.preventDefault();

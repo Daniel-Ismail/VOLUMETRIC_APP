@@ -137,3 +137,10 @@ export function fmtGeneral(x: number, sig: number): string {
 export function g6(x: number): string {
   return fmtGeneral(x, 6);
 }
+
+/** A size in bytes for the screen: "12 kB", "340 MB", "1.2 GB" (powers of ten; at least 1 kB when not 0). */
+export function fmtBytes(bytes: number): string {
+  if (bytes < 999_500) return `${bytes > 0 ? Math.max(1, Math.round(bytes / 1e3)) : 0} kB`;
+  if (bytes < 999_500_000) return `${Math.round(bytes / 1e6)} MB`;
+  return `${withSeparators((bytes / 1e9).toFixed(1))} GB`;
+}

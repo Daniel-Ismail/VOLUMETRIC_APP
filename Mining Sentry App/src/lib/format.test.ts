@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, withSeparators } from "./format";
+import { fmtBytes, fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, withSeparators } from "./format";
 import {
   fromDisplayLength,
   fromDisplaySpeed,
@@ -85,4 +85,15 @@ test("exact cases checked against Python's own output", () => {
   expect(fmtFixed(1e21, 0)).toBe("1000000000000000000000");
   // format(-1234567.891, ",.3f")
   expect(withSeparators("-1234567.891")).toBe("-1,234,567.891");
+});
+
+test("a size is written in whole units, gigabytes with one decimal", () => {
+  expect(fmtBytes(0)).toBe("0 kB");
+  expect(fmtBytes(400)).toBe("1 kB");
+  expect(fmtBytes(12_300)).toBe("12 kB");
+  expect(fmtBytes(999_600)).toBe("1 MB");
+  expect(fmtBytes(340_000_000)).toBe("340 MB");
+  expect(fmtBytes(999_600_000)).toBe("1.0 GB");
+  expect(fmtBytes(1_200_000_000)).toBe("1.2 GB");
+  expect(fmtBytes(1_234_500_000_000)).toBe("1,234.5 GB");
 });

@@ -1,8 +1,8 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ComponentProps } from "react";
 
 export type ButtonVariant = "normal" | "primary" | "warn" | "bad" | "quiet";
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ComponentProps<"button"> {
   /** normal: panel face; primary: accent face; warn: warning face; bad: alarm face; quiet: no face. */
   variant?: ButtonVariant;
 }

@@ -2,8 +2,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { backend } from "../backend";
 import type { AppInfo, Settings as SettingsRecord, SettingsReply } from "../backend/types";
 import { followTheme } from "../lib/theme";
-import type { DockviewApi } from "dockview-react";
-import { DEFAULT_PANELS, LAYOUT_KEY, setDock } from "../shell/panels";
 import { useApp } from "../state/store";
 import { Settings } from "./Settings";
 import { mockSettings } from "./testing";
@@ -253,24 +251,4 @@ test("retention days out of range or not whole are refused", async () => {
 
   fireEvent.keyDown(typeInto(/^RETENTION/, "90"), { key: "Enter" });
   expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { retention_days: 90 } });
-});
-
-test("Reset layout puts the default layout back", async () => {
-  useApp.getState().setSettings(await mockSettings());
-  const dock = { width: 1440, height: 900, getPanel: () => undefined, addPanel: vi.fn(), clear: vi.fn() };
-  setDock(dock as unknown as DockviewApi);
-  localStorage.setItem(LAYOUT_KEY, "{}");
-  const invoke = vi.spyOn(backend(), "invoke");
-  try {
-    render(<Settings />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Reset layout" }));
-
-    expect(localStorage.getItem(LAYOUT_KEY)).toBeNull();
-    expect(dock.clear).toHaveBeenCalledTimes(1);
-    expect(dock.addPanel.mock.calls.map(([opts]) => opts.id)).toEqual(DEFAULT_PANELS);
-    expect(invoke).not.toHaveBeenCalled();
-  } finally {
-    setDock(null);
-  }
 });

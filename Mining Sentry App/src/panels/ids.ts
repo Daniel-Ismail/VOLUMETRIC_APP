@@ -17,9 +17,3 @@ export const PANEL_TITLES = {
 } as const;
 
 export type PanelId = keyof typeof PANEL_TITLES;
-
-export const PANEL_IDS = Object.keys(PANEL_TITLES) as PanelId[];
-
-export function isPanelId(id: string): id is PanelId {
-  return Object.hasOwn(PANEL_TITLES, id);
-}

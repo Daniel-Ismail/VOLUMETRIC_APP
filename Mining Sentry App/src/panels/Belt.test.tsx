@@ -158,3 +158,13 @@ test("the buttons take no second click until the app has answered", async () => 
     ["set_centre"],
   ]);
 });
+
+test("DASHBOARD shows the History page and EXPORT the export sheet", async () => {
+  useApp.getState().setSettings(await mockSettings());
+  useApp.setState({ page: "live", sheet: null });
+  render(<Belt />);
+  fireEvent.click(screen.getByRole("button", { name: "DASHBOARD" }));
+  expect(useApp.getState().page).toBe("history");
+  fireEvent.click(screen.getByRole("button", { name: "EXPORT" }));
+  expect(useApp.getState().sheet).toBe("export");
+});

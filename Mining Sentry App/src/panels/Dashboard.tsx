@@ -11,7 +11,6 @@ import { Tile } from "../components/Tile";
 import { TONE_TEXT } from "../components/tone";
 import { finiteMax } from "../lib/fit";
 import { themeColour } from "../lib/theme";
-import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
 import { Gauge } from "./dashboard/Gauge";
 import { Trend } from "./dashboard/Trend";
@@ -135,7 +134,7 @@ export function Dashboard() {
     <div className="flex h-full min-h-[520px] min-w-[960px] flex-col gap-2 p-2">
       <header className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="shrink-0 text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--ms-console)] [paint-order:stroke_fill]">
+          <h2 className="shrink-0 text-lg font-bold leading-7 tracking-wide text-ink">
             BELT DASHBOARD
           </h2>
           <div className="flex flex-wrap justify-end gap-2">
@@ -149,7 +148,7 @@ export function Dashboard() {
                 {text}
               </Button>
             ))}
-            <Button onClick={() => openPanel("export")}>EXPORT</Button>
+            <Button onClick={() => useApp.getState().openSheet("export")}>EXPORT</Button>
             {(
               [
                 ["reset_total", "RESET TOTAL"],

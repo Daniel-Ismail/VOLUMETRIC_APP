@@ -111,7 +111,7 @@ export function Export() {
 
   return (
     <div className="flex min-h-full min-w-[640px] flex-col gap-2 p-2">
-      <h2 className="text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--ms-console)] [paint-order:stroke_fill]">
+      <h2 className="text-lg font-bold leading-7 tracking-wide text-ink">
         EXPORT
       </h2>
 

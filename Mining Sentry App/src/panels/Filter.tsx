@@ -11,7 +11,6 @@ import { Slider } from "../components/Slider";
 import { Toggle } from "../components/Toggle";
 import { TONE_TEXT } from "../components/tone";
 import { ulen, type Unit } from "../lib/units";
-import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
 
@@ -153,7 +152,7 @@ export function Filter() {
         )}
         <p className={`num whitespace-pre-wrap text-xs ${TONE_TEXT[f.counter[1]]}`}>{f.counter[0]}</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" onClick={() => openPanel("spike")}>
+          <Button variant="quiet" onClick={() => useApp.getState().setPage("alerts")}>
             <span className="text-accent">SPIKE MONITOR</span>
           </Button>
           <Button disabled={busy} onClick={() => void command("spike_reset")}>RESET COUNTERS</Button>

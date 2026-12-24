@@ -1,5 +1,5 @@
 // SETTINGS: the belt geometry, how figures are shown, where the data is kept and for how long,
-// what this build is, and the way back to the default layout.
+// and what this build is.
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { backend } from "../backend";
@@ -10,7 +10,6 @@ import { NumberField, parseNumber } from "../components/NumberField";
 import { PALETTE_ORDER } from "../lib/palette";
 import { fmtIn, UNIT_ORDER, UNITS, type Unit } from "../lib/units";
 import { STORE_FAILED } from "../shell/actions";
-import { resetLayout } from "../shell/panels";
 import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
 
@@ -261,10 +260,6 @@ export function Settings() {
             disabled={!!pending.palette}
             onChange={(palette) => void write("palette", { palette })}
           />
-          <div className="flex flex-col gap-1">
-            <span className="text-xs font-semibold tracking-wide text-muted">LAYOUT</span>
-            <Button onClick={resetLayout}>Reset layout</Button>
-          </div>
         </div>
       </Card>
 

@@ -4,6 +4,8 @@
 import { create } from "zustand";
 import { decodeSnapshot } from "../backend/decode";
 import type { AppInfo, Backend, Settings, Snapshot, Tone } from "../backend/types";
+import type { PageId } from "../shell/pages";
+import { loadPageState, savePageState } from "../shell/persist";
 
 /** At most this many snapshots a second. */
 const POLL_HZ = 15;
@@ -24,6 +26,16 @@ export interface Toast {
   until: number;
 }
 
+/** A question before something that cannot be undone. */
+export interface DialogSpec {
+  title: string;
+  text: string;
+  /** The name of the action, on its button. */
+  action: string;
+  tone: "accent" | "bad";
+  onConfirm(): void | Promise<unknown>;
+}
+
 export interface AppState {
   snapshot: Snapshot | null;
   settings: Settings | null;
@@ -32,7 +44,14 @@ export interface AppState {
   /** The theme in force on the document, written by lib/theme.ts `followTheme`. */
   resolvedTheme: ResolvedTheme;
   toasts: Toast[];
-  openPanels: string[];
+  /** The page in view. */
+  page: PageId;
+  /** The maximised card of each page that has one. */
+  maximised: Partial<Record<PageId, string>>;
+  /** The sheet open over the page: "connection", "export", "shortcuts", "tare-log", "tare-1" ... */
+  sheet: string | null;
+  /** The question open over the page. */
+  dialog: DialogSpec | null;
   /** The 3D view shows which zones the sensors cover. */
   coverage: boolean;
   /** The 3D view draws the surface as a wire mesh. */
@@ -52,8 +71,14 @@ export interface AppState {
   /** Shows `text` for `ms` milliseconds; returns the toast's id. */
   pushToast(text: string, tone: Tone, ms: number): number;
   dismissToast(id: number): void;
-  openPanel(id: string): void;
-  closePanel(id: string): void;
+  /** Shows a page; the page is kept between runs, as is the maximised card. */
+  setPage(id: PageId): void;
+  /** Makes `card` fill its page; null restores the page's cards. */
+  setMaximised(page: PageId, card: string | null): void;
+  openSheet(id: string): void;
+  closeSheet(): void;
+  confirm(spec: DialogSpec): void;
+  closeDialog(): void;
   requestResetView(): void;
 }
 
@@ -74,7 +99,9 @@ export const useApp = create<AppState>()((set, get) => ({
   theme: "dark",
   resolvedTheme: "dark",
   toasts: [],
-  openPanels: [],
+  ...loadPageState(),
+  sheet: null,
+  dialog: null,
   coverage: false,
   mesh: false,
   range: [0, BELT_HEIGHT_MM],
@@ -92,10 +119,19 @@ export const useApp = create<AppState>()((set, get) => ({
     return id;
   },
   dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
-  openPanel: (id) => {
-    if (!get().openPanels.includes(id)) set({ openPanels: [...get().openPanels, id] });
+  setPage: (id) => {
+    set({ page: id });
+    savePageState(get());
   },
-  closePanel: (id) => set({ openPanels: get().openPanels.filter((p) => p !== id) }),
+  setMaximised: (page, card) => {
+    const { [page]: _, ...maximised } = get().maximised;
+    set({ maximised: card === null ? maximised : { ...maximised, [page]: card } });
+    savePageState(get());
+  },
+  openSheet: (id) => set({ sheet: id }),
+  closeSheet: () => set({ sheet: null }),
+  confirm: (spec) => set({ dialog: spec }),
+  closeDialog: () => set({ dialog: null }),
   requestResetView: () => set({ resetViewRequested: get().resetViewRequested + 1 }),
 }));
 

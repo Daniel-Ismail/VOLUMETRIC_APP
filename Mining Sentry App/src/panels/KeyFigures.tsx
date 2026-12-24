@@ -88,7 +88,7 @@ export function KeyFigures() {
             <Card
               key={i}
               title={`S${i + 1}`}
-              aside={<span className={`num whitespace-pre font-semibold ${TONE_TEXT[tone]}`}>{text}</span>}
+              actions={<span className={`num whitespace-pre font-semibold ${TONE_TEXT[tone]}`}>{text}</span>}
               warning={sensorWarning(snap.warnings.active, i + 1)}
               className={`border-l-4 ${SENSOR_EDGE[i] ?? ""}`}
             />
