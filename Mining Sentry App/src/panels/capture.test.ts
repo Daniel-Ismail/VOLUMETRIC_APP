@@ -24,15 +24,15 @@ const picture: View3DPicture = {
   width: 1600,
   height: 800,
   dpr: 2,
-  background: "#122233",
+  background: "#171d26",
   title: "3D HEIGHT MAP",
   subtitle: "belt 800 mm  ·  spacing 300 mm",
   overlay: "Board is SILENT - nothing is printed.\nPress the blue USER button 1×.",
   labels: [
-    { text: "▲ BELT TRAVEL", x: 120, y: 90, colour: "#0091d5", font: "700 11px Inter" },
-    { text: "S1", x: 300, y: 40, colour: "#6d5df6", font: "700 13px Inter" },
+    { text: "▲ BELT TRAVEL", x: 120, y: 90, colour: "#6fa8ff", font: "700 11px Source Sans 3" },
+    { text: "S1", x: 300, y: 40, colour: "#9b8cff", font: "700 13px Source Sans 3" },
   ],
-  colours: { ink: "#e6edf5", muted: "#8a9bb0", raised: "#1a2d41", warn: "#e08600" },
+  colours: { ink: "#e8eef6", muted: "#94a1b2", raised: "#121820", warn: "#ffd27a" },
 };
 
 test("composeView3D paints the background, the image and every text of the panel", () => {
@@ -43,18 +43,18 @@ test("composeView3D paints the background, the image and every text of the panel
 
   const fillRect = calls.find((c) => c.name === "fillRect")!;
   expect(fillRect.args).toEqual([0, 0, 1600, 800]);
-  expect(fillRect.fill).toBe("#122233");
+  expect(fillRect.fill).toBe("#171d26");
   expect(calls.find((c) => c.name === "drawImage")!.args).toEqual([image, 0, 0, 1600, 800]);
   expect(calls.filter((c) => c.name === "setTransform").at(-1)!.args).toEqual([2, 0, 0, 2, 0, 0]);
   // The box is centred across the 800 × 400 CSS px view and at 0.55 of its height from the
   // bottom (y 180): 2 lines of 16 px and 12 px padding.
   expect(calls.filter((c) => c.name === "fillText").map((c) => [...c.args, c.fill])).toEqual([
-    ["▲ BELT TRAVEL", 120, 90, "#0091d5"],
-    ["S1", 300, 40, "#6d5df6"],
-    ["3D HEIGHT MAP", 8, 8, "#e6edf5"],
-    ["belt 800 mm  ·  spacing 300 mm", 8, 28, "#8a9bb0"],
-    ["Board is SILENT - nothing is printed.", 400, 164, "#e6edf5"],
-    ["Press the blue USER button 1×.", 400, 180, "#e6edf5"],
+    ["▲ BELT TRAVEL", 120, 90, "#6fa8ff"],
+    ["S1", 300, 40, "#9b8cff"],
+    ["3D HEIGHT MAP", 8, 8, "#e8eef6"],
+    ["belt 800 mm  ·  spacing 300 mm", 8, 28, "#94a1b2"],
+    ["Board is SILENT - nothing is printed.", 400, 164, "#e8eef6"],
+    ["Press the blue USER button 1×.", 400, 180, "#e8eef6"],
   ]);
   expect(calls.find((c) => c.name === "roundRect")!.args).toEqual([400 - 123, 152, 246, 56, 8]);
 });

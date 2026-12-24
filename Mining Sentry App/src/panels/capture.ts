@@ -1,7 +1,7 @@
 // The picture of the 3D view for SNAPSHOT: the WebGL image with the title, the subtitle, the
 // overlay box and every label drawn over it, as the panel shows them.
 
-export const LABEL_FAMILY = "'Inter Variable', system-ui, sans-serif";
+export const LABEL_FAMILY = "'Source Sans 3 Variable', system-ui, sans-serif";
 const TITLE_FONT = `700 13px ${LABEL_FAMILY}`;
 const SUBTITLE_FONT = `11px ${LABEL_FAMILY}`;
 const OVERLAY_FONT = `13px ${LABEL_FAMILY}`;

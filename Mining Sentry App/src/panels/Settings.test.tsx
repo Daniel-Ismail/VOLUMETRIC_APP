@@ -19,6 +19,7 @@ const INFO: AppInfo = {
   engine_bundled: false,
   build: "0.1.0 release",
   store_ok: true,
+  data_bytes: 0,
 };
 
 beforeEach(() => {

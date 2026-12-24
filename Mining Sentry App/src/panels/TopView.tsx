@@ -7,13 +7,13 @@ import { Button } from "../components/Button";
 import { NumberField } from "../components/NumberField";
 import { Toggle } from "../components/Toggle";
 import { g6 } from "../lib/format";
-import { colorAt, PALETTES, paletteStops, type PaletteName } from "../lib/palette";
-import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
+import { colorAt, PALETTE_ORDER, paletteStops, resolvePalette, type PaletteName } from "../lib/palette";
+import { themeColour } from "../lib/theme";
 import { niceTicks } from "../lib/ticks";
 import { usePending } from "../lib/usePending";
 import { fmtIn, fromDisplayLength, UNITS, type Unit } from "../lib/units";
 import { useSize } from "../lib/useSize";
-import { useApp } from "../state/store";
+import { useApp, type ResolvedTheme } from "../state/store";
 import { sendSettings } from "./sendSettings";
 import { sensorColor } from "./sensors";
 
@@ -22,8 +22,8 @@ const BLOCKED_COLOUR = "#00e5ff";
 /** How long the message about a bad range stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;
 const RANGE_MESSAGE = "colour range: TO must be above FROM";
-const FONT = "11px 'Inter Variable', system-ui, sans-serif";
-const BOLD = "700 11px 'Inter Variable', system-ui, sans-serif";
+const FONT = "11px 'Source Sans 3 Variable', system-ui, sans-serif";
+const BOLD = "700 11px 'Source Sans 3 Variable', system-ui, sans-serif";
 /** Room for the tick labels around the map (px). */
 const MARGIN = { left: 56, right: 16, top: 8, bottom: 20 };
 
@@ -39,7 +39,7 @@ function lut(palette: PaletteName): string[] {
  * Draws the top view of `snap` on `ctx`, filling the canvas: one rectangle per covered mesh
  * cell in `palette` over the colour range `lo`..`hi` (mm), the footprint of each sensor
  * dashed in its colour, the blocked zones outlined and the load centre marked. Ticks and
- * the axis name are in `unit`.
+ * the axis name are in `unit`; the sensors take their colours of `theme`.
  */
 export function drawTopView(
   ctx: CanvasRenderingContext2D,
@@ -48,6 +48,7 @@ export function drawTopView(
   lo: number,
   hi: number,
   unit: Unit = snap.unit as Unit,
+  theme: ResolvedTheme = useApp.getState().resolvedTheme,
 ): void {
   const canvas = ctx.canvas;
   const w = canvas.clientWidth || canvas.width;
@@ -129,7 +130,7 @@ export function drawTopView(
   ctx.textBaseline = "top";
   for (let s = 0; s < n; s++) {
     const sx = centre(s);
-    const colour = sensorColor(s);
+    const colour = sensorColor(s, theme);
     ctx.globalAlpha = 0.85;
     ctx.strokeStyle = colour;
     ctx.lineWidth = 1.1;
@@ -170,7 +171,7 @@ export function drawTopView(
   const { offset_mm: offset, ref_mm: ref, state } = snap.track;
   if (offset !== null) {
     const bad = state === "wander" || state === "wobble";
-    ctx.fillStyle = bad ? SIGNAL_COLOURS.bad : themeColour("ink");
+    ctx.fillStyle = bad ? themeColour("bad") : themeColour("ink");
     ctx.fillRect(px(offset + ref) - 1, py(vy1), 2, ph);
   }
 }
@@ -199,8 +200,6 @@ function ColourBar({ palette, lo, hi, unit }: { palette: PaletteName; lo: number
   );
 }
 
-const PALETTE_ORDER = Object.keys(PALETTES) as PaletteName[];
-
 export function TopView() {
   const snap = useApp((s) => s.snapshot);
   const settings = useApp((s) => s.settings);
@@ -213,6 +212,8 @@ export function TopView() {
   const [pending, run] = usePending<"palette" | "auto">();
   // One unit for the whole panel: the map, the colour bar and the range fields.
   const unit = (settings?.units ?? snap?.unit ?? "mm") as Unit;
+  const setting = snap?.palette ?? settings?.palette ?? "AUTO";
+  const palette = resolvePalette(setting, theme === "dark");
 
   useEffect(() => {
     const el = canvas.current;
@@ -227,10 +228,9 @@ export function TopView() {
     const ctx = el.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawTopView(ctx, snap, snap.palette, range[0], range[1], unit);
-  }, [snap, range, size, theme, unit]);
+    drawTopView(ctx, snap, palette, range[0], range[1], unit, theme);
+  }, [snap, palette, range, size, theme, unit]);
 
-  const palette = snap?.palette ?? settings?.palette ?? "THERMAL";
   const [lo, hi] = range;
 
   /** The viewer's rule for a typed range: TO above FROM + 1, else a message and no change. */
@@ -262,7 +262,7 @@ export function TopView() {
     void run("auto", () => sendSettings(patch));
   }
 
-  const next = PALETTE_ORDER[(PALETTE_ORDER.indexOf(palette) + 1) % PALETTE_ORDER.length];
+  const next = PALETTE_ORDER[(PALETTE_ORDER.indexOf(setting) + 1) % PALETTE_ORDER.length];
   const maxMm = 10 * (settings?.belt_height ?? snap?.h_mm ?? 800);
   const f = UNITS[unit].f;
 
@@ -271,8 +271,12 @@ export function TopView() {
       <div className="flex flex-wrap items-end gap-2">
         <div className="flex flex-col gap-1">
           <span className="text-xs text-muted">height map, looking down</span>
-          <Button disabled={pending.has("palette")} onClick={() => void run("palette", () => sendSettings({ palette: next }))}>
-            {palette}
+          <Button
+            title={setting === "AUTO" ? `follows the theme: ${palette}` : undefined}
+            disabled={pending.has("palette")}
+            onClick={() => void run("palette", () => sendSettings({ palette: next }))}
+          >
+            {setting}
           </Button>
         </div>
         <ColourBar palette={palette} lo={lo} hi={hi} unit={unit} />

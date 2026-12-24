@@ -19,8 +19,8 @@ test("the status line shows the engine's item, then every other warning in its t
   const noSpeed = "BELT SPEED NOT SET  ·  nothing is counted";
   useApp.setState({
     snapshot: snapshotWith([wander, "bad"], [
-      { key: "wander", text: wander, tone: "bad" },
-      { key: "no-speed", text: noSpeed, tone: "warn" },
+      { key: "wander", text: wander, tone: "bad", since_ms: 0 },
+      { key: "no-speed", text: noSpeed, tone: "warn", since_ms: 0 },
     ]),
   });
   render(<Footer />);

@@ -11,13 +11,14 @@ export const TONE_TEXT: Readonly<Record<Tone, string>> = {
   accent: "text-accent",
 };
 
+/** The chip of each tone: its soft face with its ink. */
 export const TONE_FILL: Readonly<Record<Tone, string>> = {
-  ink: "bg-ink text-bg",
-  muted: "bg-muted text-white",
-  ok: "bg-ok text-white",
-  warn: "bg-warn text-white",
-  bad: "bg-bad text-white",
-  accent: "bg-accent text-white",
+  ink: "bg-line-soft text-ink",
+  muted: "bg-line-soft text-muted",
+  ok: "bg-ok-face text-ok",
+  warn: "bg-warn-face text-warn",
+  bad: "bg-bad-face text-bad",
+  accent: "bg-accent-soft text-accent",
 };
 
 /** The border of a card that shows a warning of the tone; other tones keep the line colour. */

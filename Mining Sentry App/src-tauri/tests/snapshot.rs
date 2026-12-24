@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use clap::Parser;
 use mining_sentry_core::demo::{DEMO_SEED, DemoScene, link_text};
 use mining_sentry_core::parser::FrameParser;
-use mining_sentry_core::settings::{Palette, Settings};
+use mining_sentry_core::settings::Settings;
 use mining_sentry_core::status::LinkState;
 use mining_sentry_core::status::Tone;
 use mining_sentry_lib::args::Args;
@@ -177,8 +177,6 @@ fn write_fixture() {
     let args = Args::try_parse_from(["MiningSentry", "--demo"]).unwrap();
     let settings = Settings {
         speed_mms: 260.0,
-        // The interface's tests start from this palette.
-        palette: Palette::Thermal,
         ..Settings::default()
     };
     let mut engine = Engine::new(settings, &args, paths, StoreHandle::disabled(), log, None);

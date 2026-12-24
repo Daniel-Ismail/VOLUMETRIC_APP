@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { backend } from "../backend";
 import type { Settings, SettingsReply, Snapshot } from "../backend/types";
-import { followTheme } from "../lib/theme";
+import { followTheme, TOKENS } from "../lib/theme";
+import { PALETTES } from "../lib/palette";
 import { useApp } from "../state/store";
 import { drawTopView, TopView } from "./TopView";
 import { fixtureSnapshot, mockSettings } from "./testing";
@@ -124,12 +125,32 @@ test("a typed TO turns AUTO off; a typed FROM keeps it", async () => {
 });
 
 test("the palette button cycles the palettes", async () => {
-  await renderWith({ palette: "THERMAL" });
-  const invoke = vi.spyOn(backend(), "invoke");
+  await renderWith({});
+  const invoke = vi.spyOn(backend(), "invoke").mockImplementation(() => new Promise(() => {}));
 
-  fireEvent.click(screen.getByRole("button", { name: "THERMAL" }));
+  // AUTO is the last choice: the first one follows it.
+  fireEvent.click(screen.getByRole("button", { name: "AUTO" }));
 
-  expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { palette: "CLASSIC" } });
+  expect(invoke).toHaveBeenCalledWith("settings_set", { patch: { palette: "THERMAL" } });
+});
+
+test("with AUTO the button and the colour bar follow the theme", async () => {
+  await renderWith({});
+  const first = (hex: string) => {
+    const v = parseInt(hex.substring(1), 16);
+    return `rgb(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255})`;
+  };
+  const bar = () => (document.querySelector('[style*="linear-gradient"]') as HTMLElement).style.background;
+  try {
+    act(() => useApp.setState({ resolvedTheme: "light" }));
+    expect(screen.getByRole("button", { name: "AUTO" })).toHaveAttribute("title", "follows the theme: BLUE");
+    expect(bar()).toContain(first(PALETTES.BLUE[0][1]));
+    act(() => useApp.setState({ resolvedTheme: "dark" }));
+    expect(screen.getByRole("button", { name: "AUTO" })).toHaveAttribute("title", "follows the theme: THERMAL");
+    expect(bar()).toContain(first(PALETTES.THERMAL[0][1]));
+  } finally {
+    act(() => useApp.setState({ resolvedTheme: "dark" }));
+  }
 });
 
 test("with the theme set to system, a system flip redraws the map in the new colours", async () => {
@@ -163,7 +184,7 @@ test("with the theme set to system, a system flip redraws the map in the new col
     // The map was drawn; the grid is its first stroke colour, the theme's line colour.
     expect(named("stroke").length).toBeGreaterThan(0);
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(strokeStyles.splice(0)[0]).toBe("#26384a");
+    expect(strokeStyles.splice(0)[0]).toBe(TOKENS.dark.line);
 
     act(() => {
       systemDark = false;
@@ -172,7 +193,7 @@ test("with the theme set to system, a system flip redraws the map in the new col
 
     expect(useApp.getState().resolvedTheme).toBe("light");
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(strokeStyles[0]).toBe("#d9e1ea");
+    expect(strokeStyles[0]).toBe(TOKENS.light.line);
   } finally {
     stop();
     vi.unstubAllGlobals();
@@ -180,10 +201,10 @@ test("with the theme set to system, a system flip redraws the map in the new col
 });
 
 test("the palette button and AUTO take no second click until the settings are back", async () => {
-  await renderWith({ palette: "THERMAL", range_auto: false });
+  await renderWith({ range_auto: false });
   const invoke = vi.spyOn(backend(), "invoke").mockReturnValue(new Promise(() => {}));
 
-  const palette = screen.getByRole("button", { name: "THERMAL" });
+  const palette = screen.getByRole("button", { name: "AUTO" });
   fireEvent.click(palette);
   fireEvent.click(palette);
   const auto = screen.getByRole("button", { name: "AUTO OFF" });
@@ -193,7 +214,7 @@ test("the palette button and AUTO take no second click until the settings are ba
   expect(palette).toBeDisabled();
   expect(auto).toBeDisabled();
   expect(invoke.mock.calls).toEqual([
-    ["settings_set", { patch: { palette: "CLASSIC" } }],
+    ["settings_set", { patch: { palette: "THERMAL" } }],
     ["settings_set", { patch: { range_auto: true } }],
   ]);
 });

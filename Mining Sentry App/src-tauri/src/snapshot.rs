@@ -327,7 +327,7 @@ pub struct SnapshotHead {
     pub subtitle_3d: String,
     /// The RAW DATA terminal.
     pub raw_lines: Vec<String>,
-    /// "THERMAL" or "CLASSIC".
+    /// "THERMAL", "CLASSIC", "BLUE" or "AUTO": the setting, not resolved.
     pub palette: String,
     pub range: RangeHead,
     /// Per sensor: frames the AVG view averages.

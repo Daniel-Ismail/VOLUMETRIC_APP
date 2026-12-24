@@ -79,7 +79,7 @@ test("? opens the shortcuts sheet and Escape closes it", async () => {
 test("a new warning raises a toast", async () => {
   render(<App />);
   await screen.findByText("●  LIVE", exact);
-  const wander: Warning = { key: "wander", text: "BELT WANDER 62 mm right", tone: "bad" };
+  const wander: Warning = { key: "wander", text: "BELT WANDER 62 mm right", tone: "bad", since_ms: 0 };
   vi.spyOn(backend(), "snapshot").mockResolvedValue(frame(1_000_000, [wander]));
   // The toast (a button that dismisses it); the status line shows the same text.
   expect(await screen.findByRole("button", { name: "BELT WANDER 62 mm right" })).toBeInTheDocument();

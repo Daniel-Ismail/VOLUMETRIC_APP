@@ -3,6 +3,7 @@
 
 import type { AppInfo, PortEntry, Settings, SettingsReply } from "../types";
 import { g6 } from "../../lib/format";
+import { PALETTE_ORDER } from "../../lib/palette";
 import { BAUD } from "../../lib/serial";
 import { fmtIn, ulen } from "../../lib/units";
 import { DOT, N, RATE_HZ, RES, SEP, type MockState, localMs, tareExists } from "./scene";
@@ -257,6 +258,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       engine_bundled: false,
       build: "0.1.0 mock",
       store_ok: true,
+      data_bytes: 48_300_000,
     }),
     log_line: ({ level }) => {
       if (level !== "info" && level !== "warn" && level !== "error") {
@@ -271,7 +273,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
 
 const ONE_OF: Partial<Record<keyof Settings, readonly string[]>> = {
   units: ["mm", "cm", "m", "in", "ft"],
-  palette: ["THERMAL", "CLASSIC"],
+  palette: PALETTE_ORDER,
   raw_view: ["raw", "avg"],
   fill_mode: ["hold", "avg", "zero"],
   speed_mode: ["manual", "board", "sensors"],
@@ -287,6 +289,11 @@ const BETWEEN: Partial<Record<keyof Settings, [number, number]>> = {
   track_wobble: [1, 5000],
   track_ref: [-5000, 5000],
 };
+
+/** The most characters a site name keeps. */
+const SITE_NAME_MAX = 64;
+/** The time of the daily reset, "HH:MM". */
+const DAILY_RESET = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 function isNum(v: unknown): v is number {
   return typeof v === "number" && Number.isFinite(v);
@@ -329,6 +336,14 @@ function applyPatch(s: Settings, patch: Record<string, unknown>): string[] {
       if (ok) continue;
     } else if (k === "retention_days") {
       ok = isNum(v) && Number.isInteger(v) && v >= 1 && v <= 365;
+    } else if (k === "site_name") {
+      ok = typeof v === "string";
+      if (ok) {
+        s.site_name = [...(v as string).trim()].filter((_, i) => i < SITE_NAME_MAX).join("").trimEnd();
+        continue;
+      }
+    } else if (k === "daily_reset") {
+      ok = v === null || (typeof v === "string" && DAILY_RESET.test(v));
     }
     if (ok) rec[k] = structuredClone(v);
     else rejected.push(key);

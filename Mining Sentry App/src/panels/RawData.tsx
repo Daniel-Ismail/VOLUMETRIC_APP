@@ -75,7 +75,7 @@ function Matrix({ k, view, lines, footer }: MatrixProps) {
     >
       <h3
         id={titleId}
-        className={`whitespace-pre px-2 py-1 text-xs font-bold tracking-wide text-white ${SENSOR_FILL[(k - 1) % SENSOR_FILL.length]}`}
+        className={`whitespace-pre px-2 py-1 text-xs font-bold tracking-wide text-surface ${SENSOR_FILL[(k - 1) % SENSOR_FILL.length]}`}
       >
         {`S${k}  ${view === "avg" ? "AVG" : "RAW"}`}
       </h3>
@@ -136,7 +136,7 @@ export function RawData() {
               aria-pressed={avg}
               onClick={() => sendSettings({ raw_view: avg ? "raw" : "avg" })}
               className={`inline-flex min-h-8 items-center justify-center whitespace-pre rounded-sm border px-3 text-xs font-semibold tracking-wide transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] ${
-                avg ? "border-accent/40 bg-accent/15 text-accent" : "border-line bg-panel text-ink hover:bg-hover"
+                avg ? "border-accent/40 bg-accent-soft text-accent" : "border-line bg-panel text-ink hover:bg-hover"
               }`}
             >
               {avg ? "VIEW:  AVG" : "VIEW:  RAW"}

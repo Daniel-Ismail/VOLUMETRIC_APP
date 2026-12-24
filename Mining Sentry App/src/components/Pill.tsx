@@ -9,7 +9,7 @@ export interface PillProps {
   title?: string;
 }
 
-/** A rounded status pill with bold white text on its tone. */
+/** A rounded status pill with bold text on the soft face of its tone. */
 export function Pill({ text, tone, onClick, title }: PillProps) {
   const cls = `inline-flex h-6 items-center whitespace-pre rounded-full px-3 text-xs font-bold tracking-wide ${TONE_FILL[tone]}`;
   // A clickable pill keeps its look inside a 32 px tall hit area.

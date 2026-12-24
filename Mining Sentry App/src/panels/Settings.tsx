@@ -7,6 +7,7 @@ import type { Settings as SettingsRecord } from "../backend/types";
 import { Button } from "../components/Button";
 import { Card } from "../components/Card";
 import { NumberField, parseNumber } from "../components/NumberField";
+import { PALETTE_ORDER } from "../lib/palette";
 import { fmtIn, UNIT_ORDER, UNITS, type Unit } from "../lib/units";
 import { STORE_FAILED } from "../shell/actions";
 import { resetLayout } from "../shell/panels";
@@ -43,10 +44,7 @@ const THEMES = [
   { value: "light", label: "light" },
   { value: "system", label: "follow Windows" },
 ] as const;
-const PALETTES = [
-  { value: "THERMAL", label: "THERMAL" },
-  { value: "CLASSIC", label: "CLASSIC" },
-] as const;
+const PALETTES = PALETTE_ORDER.map((p) => ({ value: p, label: p }));
 const UNIT_CHOICES = UNIT_ORDER.map((u) => ({ value: u, label: u }));
 
 function toast(text: string, tone: "warn" | "bad", ms: number) {

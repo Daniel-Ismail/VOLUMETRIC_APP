@@ -10,7 +10,7 @@ import { Button } from "../components/Button";
 import { Section } from "../components/Section";
 import { Tile } from "../components/Tile";
 import { baseName } from "../lib/files";
-import { SIGNAL_COLOURS } from "../lib/theme";
+import { themeColour } from "../lib/theme";
 import { useApp } from "../state/store";
 import { Heatmap } from "./spike/Heatmap";
 import { Histogram } from "./spike/Histogram";
@@ -50,6 +50,8 @@ function binsRange({ x }: SpikeBins): [number, number] {
 export function SpikeMonitor() {
   const [data, setData] = useState<SpikeData | null>(null);
   const [pending, setPending] = useState<ReadonlySet<Command>>(new Set());
+  // The colours of the limit lines follow the theme.
+  useApp((s) => s.resolvedTheme);
 
   useEffect(() => {
     let live = true;
@@ -103,7 +105,7 @@ export function SpikeMonitor() {
     <div className="flex h-full min-h-[520px] min-w-[880px] flex-col gap-2 p-2">
       <header className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="shrink-0 text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--color-console)] [paint-order:stroke_fill]">
+          <h2 className="shrink-0 text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--ms-console)] [paint-order:stroke_fill]">
             SPIKE MONITOR
           </h2>
           <div className="flex gap-2">
@@ -147,7 +149,7 @@ export function SpikeMonitor() {
               range={binsRange(data.excess)}
               xLabel="mm above highest neighbour"
               line={data.excess_line}
-              colour={SIGNAL_COLOURS.warn}
+              colour={themeColour("warn")}
               side="left"
             />
           )}
@@ -160,7 +162,7 @@ export function SpikeMonitor() {
               range={data.heights_range}
               xLabel="object height (mm)"
               line={data.heights_line}
-              colour={SIGNAL_COLOURS.bad}
+              colour={themeColour("bad")}
               side="right"
             />
           )}

@@ -8,7 +8,7 @@ import type { SpikeBins } from "../../backend/types";
 import { axisStyle, CHART_FONT_PX, chartFont, Y_AXIS_SIZE } from "../../lib/chartAxes";
 import { finiteMax, fitLog } from "../../lib/fit";
 import { fmtCompact } from "../../lib/format";
-import { SIGNAL_COLOURS } from "../../lib/theme";
+import { themeColour } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
 
@@ -122,7 +122,7 @@ export function Histogram({ label, bins, range, xLabel, line, colour, side }: Hi
       series: [
         {},
         {
-          stroke: SIGNAL_COLOURS.accent,
+          stroke: themeColour("accent"),
           width: STEP_WIDTH,
           points: { show: false },
           paths: stepsMid,

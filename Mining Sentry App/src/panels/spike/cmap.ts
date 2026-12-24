@@ -23,7 +23,7 @@ function channels(hex: string): number[] {
  * is `panel`, by default the theme's panel colour read when called. Every colour must be
  * written "#rrggbb", as the theme tokens of styles/tailwind.css are.
  */
-export function spikeColor(t: number, panel: string = themeColour("panel")): string {
+export function spikeColor(t: number, panel: string = themeColour("surface")): string {
   const stops: (readonly [number, string])[] = [[0, panel], ...SPIKE_STOPS];
   const x = Number.isNaN(t) ? 0 : Math.min(1, Math.max(0, t));
   let i = 1;

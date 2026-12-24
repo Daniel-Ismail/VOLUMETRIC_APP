@@ -1,0 +1,23 @@
+import { contrastRatio } from "./contrast";
+import { TOKENS } from "./theme";
+
+test("white on black is 21", () => expect(contrastRatio("#ffffff", "#000000")).toBeCloseTo(21, 0));
+
+test.each(["light", "dark"] as const)("%s theme text meets 4.5:1", (t) => {
+  const c = TOKENS[t];
+  for (const bg of [c.bg, c.surface, c.chrome]) {
+    for (const fg of [c.ink, c["ink-2"], c.muted]) expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  }
+  // The sensors' colours are written as text too: labels, legends and chips.
+  for (const bg of [c.bg, c.surface]) {
+    for (const s of ["s1", "s2", "s3", "s4", "s5"] as const) {
+      expect(contrastRatio(c[s], bg), `${s} on ${bg}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+  expect(contrastRatio(c.ok, c["ok-face"])).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(c.warn, c["warn-face"])).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(c.bad, c["bad-face"])).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(c["accent-strong-ink"], c["accent-strong"])).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(c["badge-ink"], c.badge)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(c["console-ink"], c.console)).toBeGreaterThanOrEqual(4.5);
+});

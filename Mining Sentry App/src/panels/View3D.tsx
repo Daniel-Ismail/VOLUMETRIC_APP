@@ -8,10 +8,11 @@ import { Html, Line, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import type { Snapshot } from "../backend/types";
 import { g6 } from "../lib/format";
-import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
+import { resolvePalette } from "../lib/palette";
+import { themeColour } from "../lib/theme";
 import { niceTicks } from "../lib/ticks";
 import { UNITS, type Unit } from "../lib/units";
-import { useApp } from "../state/store";
+import { useApp, type ResolvedTheme } from "../state/store";
 import { composeView3D, LABEL_FAMILY, registerView3DCapture } from "./capture";
 import { sensorColor } from "./sensors";
 import { Surface } from "./view3d/Surface";
@@ -80,9 +81,9 @@ function limits(f: Frame) {
 
 /**
  * Every label of the scene: the travel arrow, each sensor's name, the axis names and the
- * ticks on round numbers of the display unit (5 bins, `.6g`).
+ * ticks on round numbers of the display unit (5 bins, `.6g`), in the colours of `theme`.
  */
-function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
+function labelsOf(f: Frame, unit: Unit, theme: ResolvedTheme): SceneLabel[] {
   const small = `11px ${LABEL_FAMILY}`;
   const tiny = `10px ${LABEL_FAMILY}`;
   const muted = themeColour("muted");
@@ -97,11 +98,11 @@ function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
     ...niceTicks(0, lim.z / u, 5)
       .filter((v) => v > 0)
       .map((v) => tick(v, [lim.x1 + 0.04 * span, lim.y, v * u])),
-    { text: "▲ BELT TRAVEL", at: [arrowX(f), 0.75 * f.yl, 0], colour: SIGNAL_COLOURS.accent, font: `700 ${small}` },
+    { text: "▲ BELT TRAVEL", at: [arrowX(f), 0.75 * f.yl, 0], colour: themeColour("accent"), font: `700 ${small}` },
     ...f.sx.map((x, s): SceneLabel => ({
       text: `S${s + 1}`,
       at: [x, 0, f.h * 1.045],
-      colour: sensorColor(s),
+      colour: sensorColor(s, theme),
       font: `700 13px ${LABEL_FAMILY}`,
     })),
     { text: `ACROSS BELT  X  (${unit})`, at: [(f.x0 + f.x1) / 2, -f.yl * 1.25, 0], colour: muted, font: small },
@@ -117,10 +118,11 @@ function labelsOf(f: Frame, unit: Unit): SceneLabel[] {
  * label mounted while the canvas connects stays empty.
  */
 function SceneLabels({ f, unit }: { f: Frame; unit: Unit }) {
+  const theme = useApp((s) => s.resolvedTheme);
   const [ready, setReady] = useState(false);
   useEffect(() => setReady(true), []);
   if (!ready) return null;
-  return labelsOf(f, unit).map((l, i) => (
+  return labelsOf(f, unit, theme).map((l, i) => (
     <Html key={i} position={l.at} center zIndexRange={LABEL_Z} pointerEvents="none">
       <span style={{ font: l.font, color: l.colour, whiteSpace: "pre" }}>{l.text}</span>
     </Html>
@@ -162,14 +164,14 @@ function Belt({ f }: { f: Frame }) {
       {[bx0, bx1].map((x) => (
         <Line key={x} points={[[x, -f.yl, zb], [x, f.yl, zb]]} color={themeColour("muted")} lineWidth={2} />
       ))}
-      <Line points={[[ax, -0.75 * f.yl, 0], [ax, 0.75 * f.yl, 0]]} color={SIGNAL_COLOURS.accent} lineWidth={1.6} />
+      <Line points={[[ax, -0.75 * f.yl, 0], [ax, 0.75 * f.yl, 0]]} color={themeColour("accent")} lineWidth={1.6} />
     </group>
   );
 }
 
 /** A sensor: its coverage pyramid (when shown) and its body (its name is in `labelsOf`). */
 function Sensor({ f, s, coverage }: { f: Frame; s: number; coverage: boolean }) {
-  const colour = sensorColor(s);
+  const colour = sensorColor(s, useApp((st) => st.resolvedTheme));
   const x = f.sx[s];
   const { h, half } = f;
   const bs = Math.max(25, half * 0.08);
@@ -248,7 +250,7 @@ function Capture({ snap, f, unit }: { snap: Snapshot; f: Frame; unit: Unit }) {
         if (!ctx) return null;
         const { snap: now, f: frame, unit: u } = latest.current;
         const anchor = new THREE.Vector3();
-        const labels = labelsOf(frame, u).flatMap((l) => {
+        const labels = labelsOf(frame, u, useApp.getState().resolvedTheme).flatMap((l) => {
           anchor.set(...l.at).project(camera);
           if (anchor.z > 1) return [];
           const x = ((anchor.x + 1) / 2) * size.width;
@@ -259,7 +261,7 @@ function Capture({ snap, f, unit }: { snap: Snapshot; f: Frame; unit: Unit }) {
           width: src.width,
           height: src.height,
           dpr: src.width / size.width,
-          background: themeColour("panel"),
+          background: themeColour("surface"),
           title: TITLE,
           subtitle: now.subtitle_3d,
           overlay: now.overlay,
@@ -267,8 +269,8 @@ function Capture({ snap, f, unit }: { snap: Snapshot; f: Frame; unit: Unit }) {
           colours: {
             ink: themeColour("ink"),
             muted: themeColour("muted"),
-            raised: themeColour("raised"),
-            warn: SIGNAL_COLOURS.warn,
+            raised: themeColour("chrome"),
+            warn: themeColour("warn"),
           },
         });
         return out.toDataURL("image/png");
@@ -310,7 +312,7 @@ export default function View3D() {
   // The scene's shape changes only with the geometry, not with every snapshot.
   const f = useMemo(() => (snap ? frameOf(snap) : null), [key]);
   // The theme's colours are read again when the theme changes.
-  const background = useMemo(() => themeColour("panel"), [theme]);
+  const background = useMemo(() => themeColour("surface"), [theme]);
 
   if (!webgl) {
     return (
@@ -346,7 +348,7 @@ export default function View3D() {
         {f.sx.map((_, s) => (
           <Sensor key={s} f={f} s={s} coverage={coverage} />
         ))}
-        <Surface snap={snap} palette={snap.palette} lo={range[0]} hi={range[1]} mesh={mesh} />
+        <Surface snap={snap} palette={resolvePalette(snap.palette, theme === "dark")} lo={range[0]} hi={range[1]} mesh={mesh} />
         <SceneLabels f={f} unit={unit} />
         <CameraRig f={f} />
         <Capture snap={snap} f={f} unit={unit} />

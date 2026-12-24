@@ -1,6 +1,8 @@
 // The contract between the interface and the app's backend: the snapshot head as the
 // backend encodes it, the replies of the commands and the backend itself.
 
+import type { PaletteSetting } from "../lib/palette";
+
 /** The colour of a text: ink, muted, ok, warn, bad or accent. */
 export type Tone = "ink" | "muted" | "ok" | "warn" | "bad" | "accent";
 
@@ -191,7 +193,7 @@ export interface Warning {
   text: string;
   tone: Tone;
   /** When it began (unix ms of the local wall time); in every snapshot of the backend. */
-  since_ms?: number;
+  since_ms: number;
 }
 
 /** Something that happened: a tare test, a total reset, a recording, ... */
@@ -264,7 +266,8 @@ export interface SnapshotHead {
   subtitle_3d: string;
   /** The RAW DATA terminal. */
   raw_lines: string[];
-  palette: "THERMAL" | "CLASSIC";
+  /** The palette setting; AUTO is resolved where a palette is drawn. */
+  palette: PaletteSetting;
   range: RangeHead;
   /** Per sensor: frames the AVG view averages. */
   avg_used: number[];
@@ -316,8 +319,8 @@ export interface AppInfo {
   build: string;
   /** The database is open; false when it could not be opened and nothing is stored. */
   store_ok: boolean;
-  /** Size of the files in the data folder (bytes), 0 when it cannot be read. */
-  data_bytes?: number;
+  /** Size of the owner's data files under the data folder (bytes), without the browser profile. */
+  data_bytes: number;
 }
 
 /** A column of the data page, as the backend's catalogue lists it. */
@@ -362,10 +365,10 @@ export interface DataPage {
   rows: (string | number | null)[][];
 }
 
-/** The settings file's record: the viewer's keys, then `theme` and `retention_days`. */
+/** The settings file's record: the viewer's keys, then the app's own from `theme` on. */
 export interface Settings {
   units: "mm" | "cm" | "m" | "in" | "ft";
-  palette: "THERMAL" | "CLASSIC";
+  palette: PaletteSetting;
   /** Colour range [lo, hi] in mm; hi null is the belt height. */
   range: [lo: number, hi: number | null];
   range_auto: boolean;
@@ -391,6 +394,13 @@ export interface Settings {
   tare: Record<string, unknown>;
   theme: "dark" | "light" | "system";
   retention_days: number;
+  /** The site's name, at most 64 characters, empty when not set. */
+  site_name: string;
+  /** Local time "2026-12-23T10:00:00" the total counts from; only the engine changes it. */
+  total_since: string | null;
+  /** Local time "HH:MM" of the daily reset of the total; null resets by hand only. */
+  daily_reset: string | null;
+  settings_version: number;
 }
 
 /** The reply of `settings_set`: the settings now and the keys not taken. */

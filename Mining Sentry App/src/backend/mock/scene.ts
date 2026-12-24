@@ -39,7 +39,7 @@ export const SEP = "  ·  ";
 function defaultSettings(): Settings {
   return {
     units: "mm",
-    palette: "THERMAL",
+    palette: "AUTO",
     range: [0, null],
     range_auto: false,
     tare_on: true,
@@ -58,8 +58,12 @@ function defaultSettings(): Settings {
     track_wobble: 30,
     track_ref: 0,
     tare: {},
-    theme: "dark",
+    theme: "system",
     retention_days: 30,
+    site_name: "",
+    total_since: null,
+    daily_reset: null,
+    settings_version: 2,
   };
 }
 
@@ -573,7 +577,7 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
     palette: s.palette,
     range: { lo_mm: s.range[0], hi_mm: s.range[1], auto: s.range_auto },
     avg_used: Array.from({ length: N }, () => s.avg_samples),
-    site_name: "",
+    site_name: s.site_name,
     events_recent: st.events,
     aside: st.aside,
     recording_frames: st.recording ? st.framesTotal : 0,

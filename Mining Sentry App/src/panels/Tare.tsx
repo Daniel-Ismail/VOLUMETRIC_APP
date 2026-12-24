@@ -97,7 +97,7 @@ export function Tare() {
   const snap = useApp((s) => s.snapshot);
   const settings = useApp((s) => s.settings);
   const theme = useApp((s) => s.resolvedTheme);
-  const panel = useMemo(() => themeColour("panel"), [theme]);
+  const panel = useMemo(() => themeColour("surface"), [theme]);
   const [pick, setPick] = useState<Pick | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   /** A tare command is on its way: its buttons take no second click until it is answered. */

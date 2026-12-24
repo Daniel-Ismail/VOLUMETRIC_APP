@@ -5,21 +5,22 @@ import type { Snapshot, Tile as TileHead } from "../backend/types";
 import { Card } from "../components/Card";
 import { Tile } from "../components/Tile";
 import { TONE_TEXT } from "../components/tone";
-import { colorAt, readable } from "../lib/palette";
+import { colorAt, readable, resolvePalette } from "../lib/palette";
 import { flowLabel, UNITS, type Unit } from "../lib/units";
-import { useApp } from "../state/store";
+import { useApp, type ResolvedTheme } from "../state/store";
 import { SENSOR_EDGE, SENSOR_TEXT, sensorWarning } from "./sensors";
 
 /** Heights up to the deadband are not material: the PEAK figure stays in the text colour. */
 const DEADBAND_MM = 15;
 
-/** The PEAK colour: the palette at the peak over the applied range, darkened to read. */
-function peakColor(snap: Snapshot, range: [number, number]): string | undefined {
+/** The PEAK colour: the palette at the peak over the applied range, mixed with the ink where it would not read. */
+function peakColor(snap: Snapshot, range: [number, number], theme: ResolvedTheme): string | undefined {
   const peak = snap.kpis.peak_mm;
   if (!(peak > DEADBAND_MM)) return undefined;
   const [lo, top] = range;
   const hi = Math.max(top, lo + 1);
-  const [r, g, b] = readable(colorAt(snap.palette, (peak - lo) / (hi - lo)));
+  const palette = resolvePalette(snap.palette, theme === "dark");
+  const [r, g, b] = readable(colorAt(palette, (peak - lo) / (hi - lo)), theme);
   return `rgb(${Math.round(r)}, ${Math.round(g)}, ${Math.round(b)})`;
 }
 
@@ -30,6 +31,7 @@ function figure(caption: string, value: string, unit: string): TileHead {
 export function KeyFigures() {
   const snap = useApp((s) => s.snapshot);
   const range = useApp((s) => s.range);
+  const theme = useApp((s) => s.resolvedTheme);
   if (!snap) {
     return (
       <div className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
@@ -49,7 +51,7 @@ export function KeyFigures() {
     figure("FLOW", t.flow, flowLabel(unit, snap.tbase)),
     figure("PROFILE", t.profile, spec.area[0]),
   ];
-  const peak = peakColor(snap, range);
+  const peak = peakColor(snap, range, theme);
 
   return (
     <div className="flex min-h-full flex-col gap-2 p-2">

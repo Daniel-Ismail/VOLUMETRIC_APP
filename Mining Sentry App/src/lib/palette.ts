@@ -1,9 +1,14 @@
-// The height palettes, as the viewer defines them: colour stops joined linearly in RGB; and
-// the AUTO top of the colour range.
+// The height palettes: THERMAL and CLASSIC as the viewer defines them and BLUE for the light
+// theme, colour stops joined linearly in RGB; and the AUTO top of the colour range.
 
+import type { ResolvedTheme } from "../state/store";
+import { contrastRatio } from "./contrast";
+import { TOKENS } from "./theme";
 import { UNITS, type Unit } from "./units";
 
-export type PaletteName = "THERMAL" | "CLASSIC";
+export type PaletteName = "THERMAL" | "CLASSIC" | "BLUE";
+/** The palette setting: a palette, or AUTO, which follows the theme. */
+export type PaletteSetting = PaletteName | "AUTO";
 export type Rgb = [r: number, g: number, b: number];
 
 /** The colour stops of each palette, in order: position 0..1 and colour. */
@@ -28,20 +33,39 @@ export const PALETTES: Readonly<Record<PaletteName, readonly (readonly [number, 
     [0.86, "#f38a2e"],
     [1.0, "#de3a3e"],
   ],
+  BLUE: [
+    [0.0, "#dfe7f3"],
+    [1 / 7, "#9fb6d8"],
+    [2 / 7, "#6f90c3"],
+    [3 / 7, "#4a6fb0"],
+    [4 / 7, "#2f559c"],
+    [5 / 7, "#1f4087"],
+    [6 / 7, "#162e6b"],
+    [1.0, "#0e1f4d"],
+  ],
 };
+
+/** The choices of the palette setting, in the order the palette button takes them. */
+export const PALETTE_ORDER: PaletteSetting[] = ["THERMAL", "CLASSIC", "BLUE", "AUTO"];
+
+/** The palette to draw with on a dark or a light theme: AUTO is THERMAL on dark, BLUE on light. */
+export function resolvePalette(setting: PaletteSetting, dark: boolean): PaletteName {
+  if (setting !== "AUTO") return setting;
+  return dark ? "THERMAL" : "BLUE";
+}
 
 function hexRgb(hex: string): Rgb {
   const v = parseInt(hex.substring(1), 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }
 
-/** The colour stops of palette `name`; a name the table does not have gives THERMAL's. */
-export function paletteStops(name: string): readonly (readonly [number, string])[] {
-  return PALETTES[name as PaletteName] ?? PALETTES.THERMAL;
+/** The colour stops of palette `name`. */
+export function paletteStops(name: PaletteName): readonly (readonly [number, string])[] {
+  return PALETTES[name];
 }
 
 /** The colour of palette `name` at `t` (clamped to 0..1), components 0..255. */
-export function colorAt(name: string, t: number): Rgb {
+export function colorAt(name: PaletteName, t: number): Rgb {
   const stops = paletteStops(name);
   const x = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
   let i = 1;
@@ -54,11 +78,28 @@ export function colorAt(name: string, t: number): Rgb {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
-/** A palette colour darkened just enough to read as text: luminance at most 0.55. */
-export function readable([r, g, b]: Rgb): Rgb {
-  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  const k = lum > 0 ? Math.min(1, 0.55 / lum) : 1;
-  return [r * k, g * k, b * k];
+/** The contrast large text needs on its background. */
+const LARGE_TEXT_CONTRAST = 3;
+/** How many steps lead from a palette colour to the ink. */
+const INK_STEPS = 50;
+
+function rgbHex(rgb: Rgb): string {
+  return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+}
+
+/**
+ * A palette colour that reads as a large figure on a tile (its face is `chrome`) in `theme`:
+ * itself when it does already, else mixed with the theme's ink just enough.
+ */
+export function readable(colour: Rgb, theme: ResolvedTheme): Rgb {
+  const { chrome: face, ink } = TOKENS[theme];
+  const towards = hexRgb(ink);
+  let out = colour;
+  for (let i = 1; i <= INK_STEPS && contrastRatio(rgbHex(out), face) < LARGE_TEXT_CONTRAST; i++) {
+    const k = i / INK_STEPS;
+    out = colour.map((v, c) => v + (towards[c] - v) * k) as Rgb;
+  }
+  return out;
 }
 
 /** The round mantissas of the colour range's AUTO top. */

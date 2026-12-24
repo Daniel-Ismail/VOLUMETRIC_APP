@@ -9,9 +9,9 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const FACES: Record<ButtonVariant, string> = {
   normal: "bg-panel text-ink hover:bg-hover border border-line",
-  primary: "bg-accent text-white hover:bg-accent-hover",
-  warn: "bg-warn text-white hover:bg-warn-hover",
-  bad: "bg-bad text-white hover:bg-bad-hover",
+  primary: "bg-accent-strong text-accent-strong-ink hover:bg-accent-strong/90",
+  warn: "bg-warn-face text-warn border border-warn/60 hover:border-warn",
+  bad: "bg-bad-face text-bad border border-bad/60 hover:border-bad",
   quiet: "bg-transparent text-ink hover:bg-hover",
 };
 

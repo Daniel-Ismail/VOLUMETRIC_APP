@@ -46,6 +46,26 @@ test("the mock answers nothing new with the empty frame", async () => {
   expect(decodeSnapshot(again!)).toBeNull();
 });
 
+test("settings_set checks the site name, the daily reset, the total's start and the palette", async () => {
+  const b = mock();
+  const start = await b.invoke<Settings>("settings_get");
+  expect(start).toMatchObject({
+    theme: "system", palette: "AUTO", site_name: "", total_since: null, daily_reset: null, settings_version: 2,
+  });
+  const set = (patch: Record<string, unknown>) => b.invoke<SettingsReply>("settings_set", { patch });
+
+  const taken = await set({ site_name: `  ${"n".repeat(70)}`, daily_reset: "23:59", palette: "BLUE" });
+  expect(taken.rejected).toEqual([]);
+  expect(taken.settings).toMatchObject({ site_name: "n".repeat(64), daily_reset: "23:59", palette: "BLUE" });
+  expect((await set({ daily_reset: null })).settings.daily_reset).toBeNull();
+
+  const refused = await set({
+    site_name: 5, daily_reset: "24:00", total_since: "2026-12-23T10:00:00", settings_version: 3, palette: "GREEN",
+  });
+  expect(refused.rejected).toEqual(["site_name", "daily_reset", "total_since", "settings_version", "palette"]);
+  expect(refused.settings).toMatchObject({ total_since: null, settings_version: 2, palette: "BLUE" });
+});
+
 test("settings_set returns rejected keys", async () => {
   const b = mock();
   const heard: unknown[] = [];

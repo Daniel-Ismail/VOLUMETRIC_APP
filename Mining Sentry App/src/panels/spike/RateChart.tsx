@@ -8,13 +8,13 @@ import type { SpikeData } from "../../backend/types";
 import { axisStyle, Y_AXIS_SIZE } from "../../lib/chartAxes";
 import { finiteMax, fitLinear } from "../../lib/fit";
 import { fmtCompact } from "../../lib/format";
-import { SIGNAL_COLOURS } from "../../lib/theme";
+import { themeColour } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
 
 const SERIES = [
-  { name: "too high", colour: SIGNAL_COLOURS.bad },
-  { name: "lone spikes", colour: SIGNAL_COLOURS.warn },
+  { name: "too high", tone: "bad" },
+  { name: "lone spikes", tone: "warn" },
 ] as const;
 
 /**
@@ -58,8 +58,8 @@ export function RateChart({ history }: { history: SpikeData["history"] }) {
       ],
       series: [
         {},
-        ...SERIES.map(({ colour }) => ({
-          stroke: colour,
+        ...SERIES.map(({ tone }) => ({
+          stroke: themeColour(tone),
           width: 1.3,
           points: { show: false },
           paths: uPlot.paths.stepped!({ align: 1 }),
@@ -87,9 +87,9 @@ export function RateChart({ history }: { history: SpikeData["history"] }) {
   return (
     <div ref={box} role="img" aria-label="OUTLIERS PER SECOND chart" className="relative min-h-0 flex-1">
       <ul className="absolute left-12 top-1 z-10 flex gap-4 text-xs text-ink">
-        {SERIES.map(({ name, colour }) => (
+        {SERIES.map(({ name, tone }) => (
           <li key={name} className="flex items-center gap-1">
-            <span className="h-0.5 w-4" style={{ background: colour }} />
+            <span className="h-0.5 w-4" style={{ background: themeColour(tone) }} />
             {name}
           </li>
         ))}

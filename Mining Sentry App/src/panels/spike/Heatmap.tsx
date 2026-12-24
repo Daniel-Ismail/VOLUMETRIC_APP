@@ -18,7 +18,7 @@ export function Heatmap({ map, vmax }: { map: SpikeHeatmap; vmax: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const size = useSize(box);
   const side = Math.min(size.w, size.h);
-  const colour = sensorColor(map.sensor - 1);
+  const colour = sensorColor(map.sensor - 1, theme);
   const name = `S${map.sensor}`;
 
   // One canvas pixel per zone; the browser scales it up without smoothing. Empty zones take
@@ -33,7 +33,7 @@ export function Heatmap({ map, vmax }: { map: SpikeHeatmap; vmax: number }) {
     }
     const ctx = el.getContext("2d");
     if (!ctx) return;
-    const panel = themeColour("panel");
+    const panel = themeColour("surface");
     for (let r = 0; r < res; r++) {
       for (let c = 0; c < res; c++) {
         ctx.fillStyle = spikeColor((hits[r * res + c] ?? 0) / vmax, panel);

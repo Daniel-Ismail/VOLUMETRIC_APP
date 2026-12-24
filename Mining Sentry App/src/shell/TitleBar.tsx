@@ -40,7 +40,7 @@ function Clock() {
 function BrandMark() {
   return (
     <svg data-tauri-drag-region width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="1" y="1" width="22" height="22" rx="4" fill="#FFCD11" stroke="#1A1A1A" strokeWidth="1.5" />
+      <rect x="1" y="1" width="22" height="22" rx="4" fill="#ffcd11" stroke="#1A1A1A" strokeWidth="1.5" />
       <path d="M4 17 L9 9 L12 13 L15 8 L20 17 Z" fill="#1A1A1A" />
       <rect x="4" y="18.5" width="16" height="1.5" rx="0.75" fill="#1A1A1A" />
     </svg>
@@ -86,7 +86,7 @@ export function TitleBar() {
         <button
           type="button"
           aria-label="Close"
-          className={`${WINDOW_BUTTON} hover:bg-bad hover:text-white`}
+          className={`${WINDOW_BUTTON} hover:bg-bad-face hover:text-bad`}
           onClick={() => windowAction("close")}
         >
           <X size={16} />

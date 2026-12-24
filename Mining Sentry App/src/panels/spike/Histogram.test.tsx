@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react";
 import type uPlot from "uplot";
-import { SIGNAL_COLOURS } from "../../lib/theme";
+import { themeColour } from "../../lib/theme";
 import { Histogram, midSteps, stepsMid } from "./Histogram";
 
 /** The options of every chart made. */
@@ -40,7 +40,7 @@ test("the histogram is a mid-aligned step line in the accent colour, without a f
   expect(made).toHaveLength(1);
   const series = made[0].series[1];
   expect(series.fill).toBeUndefined();
-  expect(series.stroke).toBe(SIGNAL_COLOURS.accent);
+  expect(series.stroke).toBe(themeColour("accent"));
   expect(series.width).toBe(1.4);
   expect(series.paths).toBe(stepsMid);
   // The x axis still reads millimetres: the data's x are the bin centres.

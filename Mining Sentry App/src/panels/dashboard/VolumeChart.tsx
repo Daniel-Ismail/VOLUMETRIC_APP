@@ -18,7 +18,7 @@ import { CanvasRenderer, SVGRenderer } from "echarts/renderers";
 import type { DashboardData } from "../../backend/types";
 import { finiteMax, fitRange } from "../../lib/fit";
 import { fmtCompact, fmtSig } from "../../lib/format";
-import { SIGNAL_COLOURS, themeColour } from "../../lib/theme";
+import { themeColour } from "../../lib/theme";
 import { useSize } from "../../lib/useSize";
 import { useApp } from "../../state/store";
 
@@ -36,7 +36,7 @@ type Option = echarts.ComposeOption<
 /** jsdom has no canvas: the chart draws as SVG there, at a fixed size until one is known. */
 const RENDERER = /jsdom/i.test(navigator.userAgent) ? "svg" : "canvas";
 const FALLBACK = { w: 640, h: 320 };
-const FONT = { fontFamily: "'Inter Variable', system-ui, sans-serif", fontSize: 11 };
+const FONT = { fontFamily: "'Source Sans 3 Variable', system-ui, sans-serif", fontSize: 11 };
 /** The plot's margins inside the chart (px): room for the title, legend and both axes. */
 const GRID = { left: 64, right: 64, top: 56, bottom: 24 };
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -125,7 +125,7 @@ function chartOption(d: DashboardData, left: [number, number], right: [number, n
     },
     tooltip: {
       trigger: "axis",
-      backgroundColor: themeColour("raised"),
+      backgroundColor: themeColour("chrome"),
       borderColor: line,
       textStyle: { ...FONT, color: ink },
       formatter: (params) => {
@@ -164,7 +164,7 @@ function chartOption(d: DashboardData, left: [number, number], right: [number, n
         name: barsName,
         // 85 % of a bucket, centred in it.
         barWidth: "85%",
-        itemStyle: { color: SIGNAL_COLOURS.accent, opacity: 0.85 },
+        itemStyle: { color: themeColour("accent"), opacity: 0.85 },
         data: d.buckets.map((b) => [b.start_ms + d.step_ms / 2, b.vol]),
         z: 2,
       },

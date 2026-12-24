@@ -31,7 +31,7 @@ export function TareGrid({ k, title, right, res, values, message, selected, unit
       className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-line bg-panel"
     >
       <header
-        className={`flex items-center justify-between gap-2 overflow-hidden whitespace-pre px-2 py-1 text-xs font-bold tracking-wide text-white ${SENSOR_FILL[(k - 1) % SENSOR_FILL.length]}`}
+        className={`flex items-center justify-between gap-2 overflow-hidden whitespace-pre px-2 py-1 text-xs font-bold tracking-wide text-surface ${SENSOR_FILL[(k - 1) % SENSOR_FILL.length]}`}
       >
         <h3 className="shrink-0">{title}</h3>
         <span className="num min-w-0 truncate">{right}</span>

@@ -1,62 +1,122 @@
 @import "tailwindcss";
 @import "dockview-react/dist/styles/dockview.css";
 
-/* The colours of both themes; `data-theme` on <html> picks one (lib/theme.ts). */
+/* The colours of both themes; `data-theme` on <html> picks one. lib/theme.ts carries the same
+   values for drawings that cannot take a class. */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --ms-bg: #0b1622;
-  --ms-panel: #122233;
-  --ms-raised: #1a2d41;
-  --ms-ink: #e6edf5;
-  --ms-muted: #8a9bb0;
-  --ms-line: #26384a;
-  --ms-hover: #213850;
-  --ms-ok-face: #12351f;
+  --ms-bg: #0f141b;
+  --ms-surface: #171d26;
+  --ms-chrome: #121820;
+  --ms-line: #27303c;
+  --ms-line-soft: #222a35;
+  --ms-control: #1f2733;
+  --ms-control-line: #3a4556;
+  --ms-ink: #e8eef6;
+  --ms-ink-2: #b7c1cd;
+  --ms-muted: #94a1b2;
+  --ms-accent: #6fa8ff;
+  --ms-accent-strong: #4f8fe8;
+  --ms-accent-strong-ink: #0b111b;
+  --ms-accent-soft: #1c2a40;
+  --ms-ok: #7fe0a8;
+  --ms-ok-face: #163026;
+  --ms-warn: #ffd27a;
+  --ms-warn-face: #3a2a10;
+  --ms-bad: #ff8a80;
+  --ms-bad-face: #3a1612;
+  --ms-badge: #f0962b;
+  --ms-badge-ink: #0b111b;
+  --ms-brand: #ffcd11;
+  --ms-console: #0b1f33;
+  --ms-console-ink: #7fe3f0;
+  --ms-s1: #9b8cff;
+  --ms-s2: #2cc7c7;
+  --ms-s3: #ff6fb5;
+  --ms-s4: #7fb0ff;
+  --ms-s5: #ffc14d;
+  /* The names the dock's panels use, until those panels are gone. */
+  --ms-panel: var(--ms-surface);
+  --ms-raised: var(--ms-chrome);
+  --ms-hover: var(--ms-line-soft);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --ms-bg: #ffffff;
-  --ms-panel: #f5f8fb;
-  --ms-raised: #ffffff;
-  --ms-ink: #0b1f33;
-  --ms-muted: #6b7a90;
-  --ms-line: #d9e1ea;
-  --ms-hover: #e4edf6;
-  --ms-ok-face: #e3f4ea;
+  --ms-bg: #eef1f5;
+  --ms-surface: #ffffff;
+  --ms-chrome: #ffffff;
+  --ms-line: #d9dfe7;
+  --ms-line-soft: #e6eaf0;
+  --ms-control: #ffffff;
+  --ms-control-line: #c9d2de;
+  --ms-ink: #1c2430;
+  --ms-ink-2: #3b4656;
+  --ms-muted: #5f6a7a;
+  --ms-accent: #1f5fbf;
+  --ms-accent-strong: #1f5fbf;
+  --ms-accent-strong-ink: #ffffff;
+  --ms-accent-soft: #e9f0fb;
+  --ms-ok: #1e7a45;
+  --ms-ok-face: #e3f2e8;
+  --ms-warn: #9a5b00;
+  --ms-warn-face: #fff3dc;
+  --ms-bad: #b3261e;
+  --ms-bad-face: #fde7e5;
+  --ms-badge: #f0962b;
+  --ms-badge-ink: #1c2430;
+  --ms-brand: #ffcd11;
+  --ms-console: #0b1f33;
+  --ms-console-ink: #7fe3f0;
+  --ms-s1: #6b4fe0;
+  --ms-s2: #0d7a7a;
+  --ms-s3: #c92c77;
+  --ms-s4: #0b63f4;
+  --ms-s5: #996206;
+  /* The names the dock's panels use, until those panels are gone. */
+  --ms-panel: var(--ms-surface);
+  --ms-raised: var(--ms-chrome);
+  --ms-hover: var(--ms-line-soft);
 }
 
 @theme inline {
   --color-bg: var(--ms-bg);
+  --color-surface: var(--ms-surface);
+  --color-chrome: var(--ms-chrome);
+  --color-line: var(--ms-line);
+  --color-line-soft: var(--ms-line-soft);
+  --color-control: var(--ms-control);
+  --color-control-line: var(--ms-control-line);
+  --color-ink: var(--ms-ink);
+  --color-ink-2: var(--ms-ink-2);
+  --color-muted: var(--ms-muted);
+  --color-accent: var(--ms-accent);
+  --color-accent-strong: var(--ms-accent-strong);
+  --color-accent-strong-ink: var(--ms-accent-strong-ink);
+  --color-accent-soft: var(--ms-accent-soft);
+  --color-ok: var(--ms-ok);
+  --color-ok-face: var(--ms-ok-face);
+  --color-warn: var(--ms-warn);
+  --color-warn-face: var(--ms-warn-face);
+  --color-bad: var(--ms-bad);
+  --color-bad-face: var(--ms-bad-face);
+  --color-badge: var(--ms-badge);
+  --color-badge-ink: var(--ms-badge-ink);
+  --color-brand: var(--ms-brand);
+  --color-console: var(--ms-console);
+  --color-console-ink: var(--ms-console-ink);
+  --color-s1: var(--ms-s1);
+  --color-s2: var(--ms-s2);
+  --color-s3: var(--ms-s3);
+  --color-s4: var(--ms-s4);
+  --color-s5: var(--ms-s5);
   --color-panel: var(--ms-panel);
   --color-raised: var(--ms-raised);
-  --color-ink: var(--ms-ink);
-  --color-muted: var(--ms-muted);
-  --color-line: var(--ms-line);
   --color-hover: var(--ms-hover);
-  --color-ok-face: var(--ms-ok-face);
 }
 
 @theme {
-  /* Signal colours, the same in both themes. */
-  --color-accent: #0091d5;
-  --color-accent-hover: #0079b3;
-  --color-ok: #12a150;
-  --color-warn: #e08600;
-  --color-warn-hover: #c77700;
-  --color-bad: #d6363c;
-  --color-bad-hover: #b23a3a;
-  --color-brand: #ffcd11;
-  --color-s1: #6d5df6;
-  --color-s2: #00a6a6;
-  --color-s3: #e04e9a;
-  --color-s4: #3b82f6;
-  --color-s5: #f59e0b;
-  /* The serial console: light cyan on the viewer's ink, in both themes; a line edges it. */
-  --color-console: #0b1f33;
-  --color-console-ink: #7fe3f0;
-
   /* The 8-pt grid: Tailwind's step is 4 px, so layouts use even steps (2 = 8 px). */
   --spacing: 4px;
 
@@ -64,16 +124,18 @@
   --radius-sm: 4px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-card: 10px;
   --radius-full: 9999px;
 
   --text-*: initial;
   --text-xs: 11px;
   --text-sm: 13px;
+  --text-base: 14px;
   --text-md: 15px;
   --text-lg: 22px;
   --text-xl: 32px;
 
-  --font-sans: "Inter Variable", system-ui, sans-serif;
+  --font-sans: "Source Sans 3 Variable", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
   --ease: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -131,7 +193,7 @@ body {
   --dv-tabs-and-actions-container-height: 32px;
   --dv-floating-border: 1px solid var(--ms-line);
   --dv-border-radius: 8px;
-  --dv-active-sash-color: var(--color-accent);
+  --dv-active-sash-color: var(--ms-accent);
   font-family: var(--font-sans);
 }
 

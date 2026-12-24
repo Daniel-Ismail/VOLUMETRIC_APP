@@ -10,13 +10,13 @@ import { Section } from "../components/Section";
 import { Tile } from "../components/Tile";
 import { TONE_TEXT } from "../components/tone";
 import { finiteMax } from "../lib/fit";
-import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
+import { themeColour } from "../lib/theme";
 import { openPanel } from "../shell/panels";
 import { useApp } from "../state/store";
 import { Gauge } from "./dashboard/Gauge";
 import { Trend } from "./dashboard/Trend";
 import { VolumeChart } from "./dashboard/VolumeChart";
-import { SENSOR_COLORS } from "./sensors";
+import { sensorColor } from "./sensors";
 
 type Range = DashboardData["range"];
 
@@ -74,8 +74,8 @@ export function Dashboard() {
   const [range, setRange] = useState<Range>("day");
   const [data, setData] = useState<DashboardData | null>(null);
   const [pending, setPending] = useState<ReadonlySet<Command>>(new Set());
-  // Colours of the trends' levels follow the theme.
-  useApp((s) => s.resolvedTheme);
+  // The colours of the trends and their levels follow the theme.
+  const theme = useApp((s) => s.resolvedTheme);
 
   useEffect(() => {
     let live = true;
@@ -135,7 +135,7 @@ export function Dashboard() {
     <div className="flex h-full min-h-[520px] min-w-[960px] flex-col gap-2 p-2">
       <header className="flex flex-col gap-1">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="shrink-0 text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--color-console)] [paint-order:stroke_fill]">
+          <h2 className="shrink-0 text-lg font-bold leading-7 tracking-wide text-brand [-webkit-text-stroke:0.6px_var(--ms-console)] [paint-order:stroke_fill]">
             BELT DASHBOARD
           </h2>
           <div className="flex flex-wrap justify-end gap-2">
@@ -178,7 +178,7 @@ export function Dashboard() {
         <div className="row-span-2 flex min-h-0 flex-col gap-2">
           <Section title="FLOW" sub="last 10 minutes" className="flex-1">
             {tr && (
-              <Trend label="FLOW trend" x={tr.minutes} y={tr.flow} colour={SIGNAL_COLOURS.accent} lo={0} hi={finiteMax(tr.flow)} />
+              <Trend label="FLOW trend" x={tr.minutes} y={tr.flow} colour={themeColour("accent")} lo={0} hi={finiteMax(tr.flow)} />
             )}
           </Section>
           <Section title="BELT TRACKING" sub="now: ● centre, band = swing, dashed = limit" aside="last 10 minutes" className="flex-[1.4]">
@@ -188,14 +188,14 @@ export function Dashboard() {
                 label="LOAD CENTRE trend"
                 x={tr.minutes}
                 y={tr.offset}
-                colour={SENSOR_COLORS[0]}
+                colour={sensorColor(0, theme)}
                 lo={-offsetTop}
                 hi={offsetTop}
                 sym
                 levels={[
                   { value: 0, colour: lineColour },
-                  { value: tr.lim, colour: SIGNAL_COLOURS.bad, dashed: true },
-                  { value: -tr.lim, colour: SIGNAL_COLOURS.bad, dashed: true },
+                  { value: tr.lim, colour: themeColour("bad"), dashed: true },
+                  { value: -tr.lim, colour: themeColour("bad"), dashed: true },
                 ]}
               />
             )}
@@ -209,7 +209,7 @@ export function Dashboard() {
                 label="MEASURED BELT SPEED trend"
                 x={tr.minutes}
                 y={tr.speed}
-                colour={SIGNAL_COLOURS.ok}
+                colour={themeColour("ok")}
                 lo={speedLow}
                 hi={Math.max(finiteMax(tr.speed), tr.vset)}
                 xLabel

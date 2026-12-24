@@ -5,14 +5,14 @@ import uPlot from "uplot";
 import "uplot/dist/uPlot.min.css";
 import type { Snapshot } from "../backend/types";
 import { g6 } from "../lib/format";
-import { SIGNAL_COLOURS, themeColour } from "../lib/theme";
+import { themeColour } from "../lib/theme";
 import { UNITS, type Unit } from "../lib/units";
 import { useSize } from "../lib/useSize";
 import { useApp } from "../state/store";
 
-const FONT = "11px 'Inter Variable', system-ui, sans-serif";
-/** The profile's fill: ACCENT at 14 %. */
-const FILL = "rgba(0, 145, 213, 0.14)";
+const FONT = "11px 'Source Sans 3 Variable', system-ui, sans-serif";
+/** The alpha of the profile's fill, 14 %, as the last two digits of "#rrggbbaa". */
+const FILL_ALPHA = "24";
 
 /**
  * The profile in the display unit: the positions across the belt and the highest point of
@@ -53,7 +53,7 @@ function options(snap: Snapshot, unit: Unit, w: number, h: number): uPlot.Option
     axes: [{ ...axis, label: `X across (${unit})`, size: 32, labelSize: 20 }, { ...axis, size: 48 }],
     series: [
       {},
-      { stroke: SIGNAL_COLOURS.accent, width: 1.6, fill: FILL, points: { show: false }, spanGaps: false },
+      { stroke: themeColour("accent"), width: 1.6, fill: `${themeColour("accent")}${FILL_ALPHA}`, points: { show: false }, spanGaps: false },
     ],
   };
 }
