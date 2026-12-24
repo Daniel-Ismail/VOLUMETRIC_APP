@@ -2,9 +2,10 @@
 //!
 //! Each sensor sees a square patch of the belt as `res` × `res` zones. The zones of all
 //! sensors are interpolated (bicubic, Catmull-Rom) onto one fine mesh across the whole
-//! row; where the patches of neighbouring sensors overlap their heights are averaged. The
-//! interpolation weights depend only on the geometry, so they are worked out once here and
-//! every frame is a short weighted sum per mesh point.
+//! row; where the patches of neighbouring sensors overlap their heights are averaged, each
+//! sensor weighted by the distance to the edge of its own patch, so that a sensor fades out
+//! towards its edge and the map has no step there. The weights depend only on the geometry,
+//! so they are worked out once here and every frame is a short weighted sum per mesh point.
 
 /// Full field of view of a sensor, degrees (the VL53L8CX sees a 45° × 45° square).
 const FOV_DEG: f64 = 45.0;
@@ -29,10 +30,35 @@ fn linspace(start: f64, stop: f64, num: usize) -> Vec<f64> {
     v
 }
 
+/// The runs `start..end` of covered columns, at least two columns long.
+fn covered_runs(col_covered: &[bool]) -> Vec<(usize, usize)> {
+    let nx = col_covered.len();
+    let mut runs = Vec::new();
+    let mut j = 0;
+    while j < nx {
+        if col_covered[j] {
+            let mut k = j;
+            while k < nx && col_covered[k] {
+                k += 1;
+            }
+            if k - j >= 2 {
+                runs.push((j, k));
+            }
+            j = k;
+        } else {
+            j += 1;
+        }
+    }
+    runs
+}
+
 /// The 4 × 4 zones of one sensor that a mesh point is interpolated from. At the edge of
 /// the patch some zones repeat; their weights simply add up.
+#[derive(Clone)]
 struct Patch {
     sensor: usize,
+    /// Distance across the belt from the mesh point to the edge of the sensor's patch, mm.
+    edge: f32,
     zone: [u16; 16],
     weight: [f32; 16],
 }
@@ -46,12 +72,28 @@ impl Patch {
             .map(|(&z, &w)| f64::from(w) * f64::from(h[usize::from(z)]))
             .sum()
     }
+
+    /// The interpolated validity of this patch, 0..=1; `valid` holds the zones of
+    /// `self.sensor`. Exactly 1 when all its zones are valid.
+    fn validity(&self, valid: &[bool]) -> f64 {
+        if self.zone.iter().all(|&z| valid[usize::from(z)]) {
+            return 1.0;
+        }
+        self.zone
+            .iter()
+            .zip(&self.weight)
+            .filter(|&(&z, _)| valid[usize::from(z)])
+            .map(|(_, &w)| f64::from(w))
+            .sum::<f64>()
+            .clamp(0.0, 1.0)
+    }
 }
 
 /// Mesh and interpolation weights for `n` sensors in a row across the belt.
 ///
 /// Distances are in mm: x runs across the belt (0 is the middle of the sensor row), y along
 /// it (0 under the sensors). The mesh is `ny` rows of `nx` points, row-major.
+#[derive(Clone)]
 pub struct Geometry {
     pub n: usize,
     pub res: usize,
@@ -144,6 +186,7 @@ impl Geometry {
                     let (c1, wx) = lattice((px - (cx - half)) / zone - 0.5);
                     let mut patch = Patch {
                         sensor: s,
+                        edge: (half - (px - cx).abs()).max(0.0) as f32,
                         zone: [0; 16],
                         weight: [0.0; 16],
                     };
@@ -162,23 +205,6 @@ impl Geometry {
         }
         let col_covered: Vec<bool> = (0..nx).map(|ix| first[ix + 1] > first[ix]).collect();
 
-        let mut runs = Vec::new();
-        let mut j = 0;
-        while j < nx {
-            if col_covered[j] {
-                let mut k = j;
-                while k < nx && col_covered[k] {
-                    k += 1;
-                }
-                if k - j >= 2 {
-                    runs.push((j, k));
-                }
-                j = k;
-            } else {
-                j += 1;
-            }
-        }
-
         Geometry {
             n,
             res,
@@ -191,8 +217,8 @@ impl Geometry {
             sx,
             xs: xs_mm.iter().map(|&x| x as f32).collect(),
             ys: ys_mm.iter().map(|&y| y as f32).collect(),
+            runs: covered_runs(&col_covered),
             col_covered,
-            runs,
             cell_area: (xs_mm[1] - xs_mm[0]) * (ys_mm[1] - ys_mm[0]),
             xs_mm,
             ys_mm,
@@ -210,13 +236,120 @@ impl Geometry {
         &self.patches[self.first[p]..self.first[p + 1]]
     }
 
-    /// Whether `heights` holds the `res` × `res` zones of each sensor.
-    fn fits(&self, heights: &[&[f32]]) -> bool {
-        heights.len() == self.n && heights.iter().all(|h| h.len() == self.res * self.res)
+    /// This geometry without the sensors marked in `aside`: the same mesh, but the ground
+    /// only they see is no longer covered. A list that is not `n` long sets nothing aside.
+    pub fn excluding(&self, aside: &[bool]) -> Geometry {
+        let mut geo = self.clone();
+        if aside.len() != self.n {
+            return geo;
+        }
+        geo.first.clear();
+        geo.patches.clear();
+        geo.first.push(0);
+        for p in 0..self.nx * self.ny {
+            let kept = self.patches_of(p).iter().filter(|pt| !aside[pt.sensor]);
+            geo.patches.extend(kept.cloned());
+            geo.first.push(geo.patches.len());
+        }
+        geo.col_covered = (0..self.nx)
+            .map(|ix| geo.first[ix + 1] > geo.first[ix])
+            .collect();
+        geo.runs = covered_runs(&geo.col_covered);
+        geo
+    }
+
+    /// Whether `zones` holds the `res` × `res` zones of each sensor.
+    fn fits<T>(&self, zones: &[&[T]]) -> bool {
+        zones.len() == self.n && zones.iter().all(|z| z.len() == self.res * self.res)
+    }
+
+    /// Calls `each` with every patch that counts at mesh point `p` and its weight; the
+    /// weights sum to 1. Gives false, without a call, where no patch counts.
+    ///
+    /// A patch weighs its distance to the edge times its validity (`valid`, by sensor and
+    /// zone; without it every zone is valid). Where that leaves nothing the distances alone
+    /// count, and where these are all 0 the patches share equally. With `members` only the
+    /// patches of these sensors count.
+    fn for_each_weight(
+        &self,
+        p: usize,
+        valid: Option<&[&[bool]]>,
+        members: Option<&[usize]>,
+        mut each: impl FnMut(&Patch, f64),
+    ) -> bool {
+        let patches = || {
+            self.patches_of(p)
+                .iter()
+                .filter(|pt| members.is_none_or(|m| m.contains(&pt.sensor)))
+        };
+        if patches().next().is_none() {
+            return false;
+        }
+        let on_edge = patches().all(|pt| pt.edge == 0.0);
+        let edge = |pt: &Patch| if on_edge { 1.0 } else { f64::from(pt.edge) };
+        let used = |pt: &Patch| edge(pt) * valid.map_or(1.0, |v| pt.validity(v[pt.sensor]));
+        let sum: f64 = patches().map(used).sum();
+        if sum > 0.0 {
+            patches().for_each(|pt| each(pt, used(pt) / sum));
+        } else {
+            let sum: f64 = patches().map(edge).sum();
+            patches().for_each(|pt| each(pt, edge(pt) / sum));
+        }
+        true
+    }
+
+    /// The combined height at mesh point `p`, 0..=`h_mm`, with the weights of
+    /// [`for_each_weight`](Self::for_each_weight); `None` where no patch counts. A patch
+    /// without weight has no say, whatever its zones hold.
+    fn combine(
+        &self,
+        p: usize,
+        heights: &[&[f32]],
+        valid: Option<&[&[bool]]>,
+        members: Option<&[usize]>,
+    ) -> Option<f64> {
+        let mut sum = 0.0;
+        let seen = self.for_each_weight(p, valid, members, |pt, w| {
+            if w > 0.0 {
+                sum += w * pt.height(heights[pt.sensor]);
+            }
+        });
+        seen.then(|| sum.clamp(0.0, self.h_mm))
+    }
+
+    /// The sensors that see mesh point `p` (row-major, `iy * nx + ix`), in order.
+    pub fn point_sensors(&self, p: usize) -> Vec<usize> {
+        self.patches_of(p).iter().map(|pt| pt.sensor).collect()
+    }
+
+    /// The sensors that see mesh point `p`, each with its weight in the fused map when every
+    /// zone is valid: its distance to the edge of its patch as a share of the sum of these
+    /// distances. Equal shares where they are all 0; empty where no sensor looks.
+    pub fn point_weights(&self, p: usize) -> Vec<(usize, f64)> {
+        let mut weights = Vec::new();
+        self.for_each_weight(p, None, None, |pt, w| weights.push((pt.sensor, w)));
+        weights
+    }
+
+    /// The height map of one sensor alone, mm: `ny` × `nx` row-major, clipped to
+    /// 0..=`h_mm`, NaN where it does not look. `heights` holds its `res` × `res` zones;
+    /// anything else gives a map of NaN.
+    pub fn sensor_surface(&self, sensor: usize, heights: &[f32]) -> Vec<f32> {
+        let mut out = vec![f32::NAN; self.nx * self.ny];
+        if heights.len() != self.res * self.res {
+            return out;
+        }
+        for (p, h) in out.iter_mut().enumerate() {
+            if let Some(pt) = self.patches_of(p).iter().find(|pt| pt.sensor == sensor) {
+                *h = pt.height(heights).clamp(0.0, self.h_mm) as f32;
+            }
+        }
+        out
     }
 
     /// The fused height map, mm: `ny` × `nx` row-major, clipped to 0..=`h_mm`, NaN in the
-    /// columns no sensor sees.
+    /// columns no sensor sees. Where sensors overlap they are weighted as in
+    /// [`point_weights`](Self::point_weights).
     ///
     /// `heights` holds the zones of each sensor, row-major. Anything else (a wrong number of
     /// sensors or zones) is a programming error and gives a map of NaN.
@@ -225,16 +358,28 @@ impl Geometry {
     /// that zone (the original's dense product would spread it further; zone heights from
     /// [`crate::tare::Tare::heights`] are never NaN, so in practice this does not happen).
     pub fn fuse(&self, heights: &[&[f32]]) -> Vec<f32> {
+        self.fuse_with(heights, None)
+    }
+
+    /// The fused height map as [`fuse`](Self::fuse), with a sensor counting less where its
+    /// zones are not valid, so that its neighbour takes over. Where nothing valid is left
+    /// the given heights are used with the plain weights.
+    ///
+    /// `valid` holds the zones of each sensor like `heights`; any other shape counts as all
+    /// valid.
+    pub fn fuse_valid(&self, heights: &[&[f32]], valid: &[&[bool]]) -> Vec<f32> {
+        self.fuse_with(heights, Some(valid))
+    }
+
+    fn fuse_with(&self, heights: &[&[f32]], valid: Option<&[&[bool]]>) -> Vec<f32> {
         let mut out = vec![f32::NAN; self.nx * self.ny];
         if !self.fits(heights) {
             return out;
         }
-        for iy in 0..self.ny {
-            for ix in (0..self.nx).filter(|&ix| self.col_covered[ix]) {
-                let p = iy * self.nx + ix;
-                let patches = self.patches_of(p);
-                let sum: f64 = patches.iter().map(|pt| pt.height(heights[pt.sensor])).sum();
-                out[p] = (sum / patches.len() as f64).clamp(0.0, self.h_mm) as f32;
+        let valid = valid.filter(|v| self.fits(v));
+        for (p, h) in out.iter_mut().enumerate() {
+            if let Some(height) = self.combine(p, heights, valid, None) {
+                *h = height as f32;
             }
         }
         out
@@ -242,35 +387,64 @@ impl Geometry {
 
     /// Volume, mm³, seen by each combination of sensors (e.g. `[0]`, `[0, 1]`, `[0, 1, 2]`).
     ///
-    /// Where sensors of a combination overlap their heights are averaged, as in the fused
-    /// map, so overlapping ground is counted once; the combination of all sensors is the
-    /// volume of the whole map. Sensors outside `0..n` are ignored. `heights` as for
+    /// Where sensors of a combination overlap they are weighted as in the fused map, so
+    /// overlapping ground is counted once; the combination of all sensors is the volume of
+    /// the whole map. Sensors outside `0..n` are ignored. `heights` as for
     /// [`fuse`](Self::fuse); anything else gives zero volumes.
     pub fn subset_volumes(&self, heights: &[&[f32]], combos: &[Vec<usize>]) -> Vec<f64> {
+        self.volumes_with(heights, None, combos)
+    }
+
+    /// The volumes as [`subset_volumes`](Self::subset_volumes), weighted by validity as in
+    /// [`fuse_valid`](Self::fuse_valid).
+    pub fn subset_volumes_valid(
+        &self,
+        heights: &[&[f32]],
+        valid: &[&[bool]],
+        combos: &[Vec<usize>],
+    ) -> Vec<f64> {
+        self.volumes_with(heights, Some(valid), combos)
+    }
+
+    fn volumes_with(
+        &self,
+        heights: &[&[f32]],
+        valid: Option<&[&[bool]]>,
+        combos: &[Vec<usize>],
+    ) -> Vec<f64> {
         if !self.fits(heights) {
             return vec![0.0; combos.len()];
         }
+        let valid = valid.filter(|v| self.fits(v));
         combos
             .iter()
             .map(|combo| {
-                let mut total = 0.0;
-                for p in 0..self.nx * self.ny {
-                    let (mut sum, mut den) = (0.0, 0usize);
-                    for pt in self
-                        .patches_of(p)
-                        .iter()
-                        .filter(|pt| combo.contains(&pt.sensor))
-                    {
-                        sum += pt.height(heights[pt.sensor]);
-                        den += 1;
-                    }
-                    if den > 0 {
-                        total += (sum / den as f64).clamp(0.0, self.h_mm);
-                    }
-                }
+                let total = (0..self.nx * self.ny)
+                    .filter_map(|p| self.combine(p, heights, valid, Some(combo)))
+                    .fold(0.0, |total, h| total + h);
                 total * self.cell_area
             })
             .collect()
+    }
+
+    /// The share of each sensor in the fused map of [`fuse_valid`](Self::fuse_valid), %: its
+    /// mean weight over the covered mesh points. The shares sum to 100; all are 0 when no
+    /// point is covered.
+    pub fn weight_shares(&self, valid: &[&[bool]]) -> Vec<f64> {
+        let valid = Some(valid).filter(|v| self.fits(v));
+        let mut shares = vec![0.0; self.n];
+        let mut covered = 0usize;
+        for p in 0..self.nx * self.ny {
+            if self.for_each_weight(p, valid, None, |pt, w| shares[pt.sensor] += w) {
+                covered += 1;
+            }
+        }
+        if covered > 0 {
+            for share in &mut shares {
+                *share *= 100.0 / covered as f64;
+            }
+        }
+        shares
     }
 }
 

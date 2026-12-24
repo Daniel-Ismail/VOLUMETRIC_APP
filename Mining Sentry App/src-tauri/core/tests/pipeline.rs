@@ -15,6 +15,24 @@ use mining_sentry_core::units::{TimeBase, Unit};
 
 use common::{load, num};
 
+// Frames 1 to 18 of the flow vector carry load where two sensors overlap. The reference
+// averages the overlaps; this version weights them by the distance to the cone edge. The
+// stages after the fusion are therefore checked within these bounds from the first step
+// where that load counts, and exactly before it.
+const FIRST_WEIGHTED_STEP: usize = 1057;
+/// Relative bound of the flow.
+const FLOW_TOL: f64 = 5e-3;
+/// Relative bound of the running total.
+const TOTAL_TOL: f64 = 1e-3;
+/// Relative bound of a minute's volume.
+const MINUTE_VOLUME_TOL: f64 = 2e-3;
+/// Relative bound of a minute's mass.
+const MINUTE_MASS_TOL: f64 = 2e-3;
+/// Bound of a minute's load centre, mm.
+const CENTRE_TOL_MM: f64 = 1.5;
+/// Bound of a minute's wander, mm.
+const WANDER_TOL_MM: f64 = 2.0;
+
 /// Relative closeness, with an absolute floor for values near zero.
 fn rel(a: f64, b: f64, tol: f64, floor: f64) -> bool {
     (a - b).abs() <= (tol * b.abs()).max(floor)
@@ -117,15 +135,21 @@ fn pipeline_matches_the_flow_vector() {
         rows.extend(p.tick(t, wall_at(start, t)));
         p.render(t);
 
+        // Exact up to the loaded overlaps, then within the bounds explained at the constants.
+        let (flow_tol, total_tol) = if k < FIRST_WEIGHTED_STEP {
+            (1e-6, 1e-6)
+        } else {
+            (FLOW_TOL, TOTAL_TOL)
+        };
         let flow = num(&exp["flow_mm3s"]);
         assert!(
-            rel(p.flow_mm3s, flow, 1e-6, 1e-3),
+            rel(p.flow_mm3s, flow, flow_tol, 1e-3),
             "step {k}: flow {} != {flow}",
             p.flow_mm3s
         );
         let total = num(&exp["total_mm3"]);
         assert!(
-            rel(p.integrator.total_mm3, total, 1e-6, 1e-3),
+            rel(p.integrator.total_mm3, total, total_tol, 1e-3),
             "step {k}: total {} != {total}",
             p.integrator.total_mm3
         );
@@ -154,12 +178,23 @@ fn pipeline_matches_the_flow_vector() {
 
     let want_rows = expected["minute_rows"].as_array().unwrap();
     assert_eq!(rows.len(), want_rows.len());
-    for (row, w) in rows.iter().zip(want_rows) {
+    for (i, (row, w)) in rows.iter().zip(want_rows).enumerate() {
+        // The first minute ends before the loaded overlaps, so it stays exact.
+        let (vol_tol, mass_tol, centre_tol, wander_tol) = if i == 0 {
+            (1e-6, 1e-6, 1e-4, 1e-4)
+        } else {
+            (
+                MINUTE_VOLUME_TOL,
+                MINUTE_MASS_TOL,
+                CENTRE_TOL_MM,
+                WANDER_TOL_MM,
+            )
+        };
         let minute =
             NaiveDateTime::parse_from_str(w["minute"].as_str().unwrap(), "%Y-%m-%dT%H:%M:%S")
                 .unwrap();
         assert_eq!(row.minute, minute);
-        assert!(rel(row.vol_m3, num(&w["vol_m3"]), 1e-6, 0.0), "{row:?}");
+        assert!(rel(row.vol_m3, num(&w["vol_m3"]), vol_tol, 0.0), "{row:?}");
         assert!((row.live_s - num(&w["live_s"])).abs() <= 1e-9, "{row:?}");
         assert!(
             rel(row.speed_mms, num(&w["speed_mms"]), 1e-6, 0.0),
@@ -167,14 +202,14 @@ fn pipeline_matches_the_flow_vector() {
         );
         match &w["mass_t"] {
             Value::Null => assert_eq!(row.mass_t, None, "{row:?}"),
-            v => assert!(rel(row.mass_t.unwrap(), num(v), 1e-6, 0.0), "{row:?}"),
+            v => assert!(rel(row.mass_t.unwrap(), num(v), mass_tol, 0.0), "{row:?}"),
         }
         assert!(
-            (row.centre_mm.unwrap() - num(&w["centre_mm"])).abs() <= 1e-4,
+            (row.centre_mm.unwrap() - num(&w["centre_mm"])).abs() <= centre_tol,
             "{row:?}"
         );
         assert!(
-            (row.wander_mm.unwrap() - num(&w["wander_mm"])).abs() <= 1e-4,
+            (row.wander_mm.unwrap() - num(&w["wander_mm"])).abs() <= wander_tol,
             "{row:?}"
         );
     }
