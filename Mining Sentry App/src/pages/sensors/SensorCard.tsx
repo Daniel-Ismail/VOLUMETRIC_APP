@@ -6,7 +6,6 @@ import type { Settings, Snapshot } from "../../backend/types";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { Chip } from "../../components/Chip";
-import { NumberField } from "../../components/NumberField";
 import { fmtFixed } from "../../lib/format";
 import { resolvePalette } from "../../lib/palette";
 import { ulen, UNITS, uvol, type Unit } from "../../lib/units";
@@ -17,15 +16,11 @@ import { ERROR_MS, TOAST_MS } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { shareText } from "./fusionRows";
 import { Waiting } from "../../components/Waiting";
+import { SamplesField } from "./SamplesField";
 import { ZoneMap } from "./ZoneMap";
 
 type RawView = Settings["raw_view"];
 
-/** The most frames averaged. */
-const AVG_MAX = 1000;
-const SAMPLES_FLASH = `samples: a whole number 1 .. ${AVG_MAX}`;
-/** How long the SAMPLES message stays (ms), as the viewer's footer. */
-const FLASH_MS = 5000;
 /** The map's side on the page, and on the card that fills the page (px). */
 const MAP_PX = 160;
 const MAP_MAXIMISED_PX = 400;
@@ -94,13 +89,6 @@ function RawControls({ snap, k, settings }: { snap: Snapshot; k: number; setting
   const { raw_view: view, avg_samples: samples } = settings;
   const avg = view === "avg";
 
-  function commitSamples(v: number | null) {
-    const n = v === null ? Number.NaN : Math.trunc(v);
-    if (!(n >= 1 && n <= AVG_MAX)) return false;
-    if (n === samples) return;
-    return sendSettings({ avg_samples: n });
-  }
-
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
@@ -113,13 +101,7 @@ function RawControls({ snap, k, settings }: { snap: Snapshot; k: number; setting
         {avg ? "VIEW:  AVG" : "VIEW:  RAW"}
       </Button>
       <span aria-hidden="true" className="text-xs font-semibold tracking-wide text-muted">SAMPLES</span>
-      <NumberField
-        aria-label="SAMPLES"
-        value={samples}
-        onCommit={commitSamples}
-        onRefuse={() => useApp.getState().pushToast(SAMPLES_FLASH, "warn", FLASH_MS)}
-        className="w-16"
-      />
+      <SamplesField aria-label="SAMPLES" samples={samples} className="w-16" />
       {avg && (
         <span className="text-xs text-muted">{`average of ${snap.avg_used[k] ?? 0}/${samples} frames`}</span>
       )}

@@ -9,9 +9,9 @@ const POLL_MS = 1000;
 /**
  * The latest answer of `cmd`, asked for at once and then every second while the component is
  * mounted; null before the first. With new `args` the last answer stays until theirs is in, and
- * a late answer to the ones before is ignored.
+ * a late answer to the ones before is ignored. A changed `again` asks at once.
  */
-export function usePolled<T>(cmd: string, args?: Record<string, unknown>): T | null {
+export function usePolled<T>(cmd: string, args?: Record<string, unknown>, again = 0): T | null {
   const [data, setData] = useState<T | null>(null);
   const key = JSON.stringify(args);
   useEffect(() => {
@@ -38,6 +38,6 @@ export function usePolled<T>(cmd: string, args?: Record<string, unknown>): T | n
       live = false;
       clearInterval(id);
     };
-  }, [cmd, key]);
+  }, [cmd, key, again]);
   return data;
 }

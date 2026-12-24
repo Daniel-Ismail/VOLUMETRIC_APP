@@ -6,19 +6,12 @@ import type { Tone, TrackHead } from "../../backend/types";
 import { Card } from "../../components/Card";
 import { Chip } from "../../components/Chip";
 import { Menu, MenuItem } from "../../components/Menu";
-import { PALETTE_ORDER, type PaletteSetting } from "../../lib/palette";
+import { PALETTE_NAMES, PALETTE_ORDER } from "../../lib/palette";
 import { usePending } from "../../lib/usePending";
 import { sendSettings } from "../../panels/sendSettings";
 import { ColourBar, RangeControls, TopViewMap } from "../../panels/TopView";
 import { ERROR_MS } from "../../shell/actions";
 import { useApp } from "../../state/store";
-
-const PALETTE_NAMES: Record<PaletteSetting, string> = {
-  THERMAL: "THERMAL",
-  CLASSIC: "CLASSIC",
-  BLUE: "BLUE",
-  AUTO: "Auto (by theme)",
-};
 
 function trackTone({ state, text }: TrackHead): Tone {
   if (state === "wander" || state === "wobble") return "bad";

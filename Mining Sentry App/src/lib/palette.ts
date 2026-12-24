@@ -48,6 +48,14 @@ export const PALETTES: Readonly<Record<PaletteName, readonly (readonly [number, 
 /** The choices of the palette setting, in the order the palette button takes them. */
 export const PALETTE_ORDER: PaletteSetting[] = ["THERMAL", "CLASSIC", "BLUE", "AUTO"];
 
+/** The palette settings as the menus name them. */
+export const PALETTE_NAMES: Readonly<Record<PaletteSetting, string>> = {
+  THERMAL: "THERMAL",
+  CLASSIC: "CLASSIC",
+  BLUE: "BLUE",
+  AUTO: "Auto (by theme)",
+};
+
 /** The palette to draw with on a dark or a light theme: AUTO is THERMAL on dark, BLUE on light. */
 export function resolvePalette(setting: PaletteSetting, dark: boolean): PaletteName {
   if (setting !== "AUTO") return setting;

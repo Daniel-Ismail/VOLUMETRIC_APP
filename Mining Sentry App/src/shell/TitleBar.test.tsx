@@ -74,6 +74,15 @@ test("the warnings pill opens Alerts and the link pill the connection sheet", ()
   expect(useApp.getState().sheet).toBe("connection");
 });
 
+test("the Export button stands right of the link pill and opens the export sheet", () => {
+  show();
+  render(<TitleBar />);
+  const button = screen.getByRole("button", { name: "Export" });
+  expect(button.previousElementSibling).toBe(screen.getByTitle("Connection"));
+  fireEvent.click(button);
+  expect(useApp.getState().sheet).toBe("export");
+});
+
 test("the clock shows the local time", () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 24, 7, 5, 9) });
   try {

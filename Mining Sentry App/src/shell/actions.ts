@@ -9,7 +9,7 @@ import { useApp } from "../state/store";
 export const TOAST_MS = 5000;
 /** How long a toast about an error stays (ms). */
 export const ERROR_MS = 6000;
-/** Told at start, and in SETTINGS, when the database could not be opened. */
+/** Told at start, and in Settings, when the database could not be opened. */
 export const STORE_FAILED = "database could not be opened · nothing is stored";
 /** How long the toast for a snapshot with nothing to capture stays (ms), as the viewer's. */
 const NOTHING_TO_CAPTURE_MS = 6000;
@@ -44,6 +44,18 @@ export async function saveSnapshot() {
   await backend()
     .invoke("save_snapshot_png", { base64 })
     .catch(() => {});
+}
+
+/** What `open_folder` opens. */
+export type Folder = "data" | "exports" | "recordings" | "log";
+
+/** Opens a folder (or the log). Its window is the answer: only a failure is toasted. */
+export async function openFolder(kind: Folder): Promise<void> {
+  try {
+    await backend().invoke("open_folder", { kind });
+  } catch (err) {
+    useApp.getState().pushToast(String(err), "bad", ERROR_MS);
+  }
 }
 
 /** Runs `cmd` and toasts its reply, or `text` when given, in `tone`; a failure is toasted as an error. */

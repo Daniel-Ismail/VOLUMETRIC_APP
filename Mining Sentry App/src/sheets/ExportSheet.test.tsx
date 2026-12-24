@@ -3,22 +3,19 @@ import { backend } from "../backend";
 import { decodeSnapshot } from "../backend/decode";
 import { mockBackend } from "../backend/mock";
 import type { ExportData } from "../backend/types";
+import { fixtureSnapshot, mockSettings } from "../panels/testing";
 import { useApp } from "../state/store";
-import { Export } from "./Export";
-import { fixtureSnapshot, mockSettings } from "./testing";
+import { ExportSheet } from "./ExportSheet";
 
 /** Texts as written, space for space. */
 const exact = { normalizer: getDefaultNormalizer({ collapseWhitespace: false }) };
 
-/** The button whose label is `text`, space for space. */
-function button(text: string): HTMLElement {
-  return screen.getByText(text, exact).closest("button")!;
-}
+const button = (name: string) => screen.getByRole("button", { name });
 
 const toasts = () => useApp.getState().toasts.map((t) => [t.text, t.tone]);
 
 beforeEach(async () => {
-  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, toasts: [] });
+  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, sheet: "export", toasts: [] });
   useApp.getState().setSettings(await mockSettings());
 });
 
@@ -48,7 +45,7 @@ function before(a: Element, b: Element): boolean {
 
 test("shows the period lines and switches periods", async () => {
   const invoke = vi.spyOn(backend(), "invoke");
-  render(<Export />);
+  render(<ExportSheet />);
 
   expect(await screen.findByText(/^SINCE RESET {2}· {2}/, exact)).toBeInTheDocument();
   expect(invoke).toHaveBeenCalledWith("export_data", { period: "reset" });
@@ -73,41 +70,39 @@ test("shows the period lines and switches periods", async () => {
   expect(before(line1, line2)).toBe(true);
 });
 
-test("CSV toasts the written files", async () => {
-  const files = [
-    "C:\\MiningSentry\\exports\\mining_sentry_since_reset_20261213_101500_Summary.csv",
-    "C:\\MiningSentry\\exports\\mining_sentry_since_reset_20261213_101500_Minutes.csv",
-  ];
+test("the export sheet writes the five sheets", async () => {
+  const base = "mining_sentry_since_reset_20261213_101500_";
+  const names = ["Summary", "Minutes", "Hours", "Days", "Settings"].map((sheet) => `${base}${sheet}.csv`);
+  const files = names.map((name) => `C:\\MiningSentry\\exports\\${name}`);
   const { invoke, release } = answer("export_csv", files);
-  render(<Export />);
+  render(<ExportSheet />);
   await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
   expect(screen.getByText("writes Summary, Minutes, Hours, Days and Settings as CSV files")).toBeInTheDocument();
-  const button = screen.getByRole("button", { name: "CSV" });
+  expect(screen.getByRole("dialog", { name: "Export" })).toHaveStyle({ width: "672px" });
+  const csv = button("Export CSV");
 
-  fireEvent.click(button);
-  fireEvent.click(button);
+  fireEvent.click(csv);
+  fireEvent.click(csv);
 
-  expect(button).toBeDisabled();
+  expect(csv).toBeDisabled();
   expect(invoke.mock.calls.filter(([cmd]) => cmd === "export_csv")).toEqual([["export_csv", { period: "reset" }]]);
   await act(async () => release());
-  expect(button).toBeEnabled();
-  expect(toasts()).toEqual([
-    ["mining_sentry_since_reset_20261213_101500_Summary.csv, mining_sentry_since_reset_20261213_101500_Minutes.csv", "ok"],
-  ]);
+  expect(csv).toBeEnabled();
+  expect(toasts()).toEqual([[names.join(", "), "ok"]]);
 });
 
-test("CSV toasts why it could not write", async () => {
+test("Export CSV toasts why it could not write", async () => {
   const { release } = answer("export_csv", "could not save: access denied", true);
-  render(<Export />);
+  render(<ExportSheet />);
   await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
 
-  fireEvent.click(screen.getByRole("button", { name: "CSV" }));
+  fireEvent.click(button("Export CSV"));
   await act(async () => release());
 
   expect(toasts()).toEqual([["could not save: access denied", "bad"]]);
 });
 
-test("RECORD and STOP follow the snapshot and wait for their replies", async () => {
+test("Record and Stop follow the snapshot and wait for their replies", async () => {
   // A mock of its own, so a failure half way leaves no recording running in the shared one.
   const mock = mockBackend();
   try {
@@ -127,12 +122,12 @@ test("RECORD and STOP follow the snapshot and wait for their replies", async () 
         act(() => useApp.setState({ snapshot: snap }));
       });
     await follow(false);
-    render(<Export />);
+    render(<ExportSheet />);
     await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
     expect(screen.getByTestId("export-recording")).toHaveTextContent("off");
     const calls = (cmd: string) => invoke.mock.calls.filter(([name]) => name === cmd).length;
 
-    const record = button("●  RECORD");
+    const record = button("Record");
     fireEvent.click(record);
     fireEvent.click(record);
     expect(record).toBeDisabled();
@@ -144,10 +139,10 @@ test("RECORD and STOP follow the snapshot and wait for their replies", async () 
       expect(screen.getByTestId("export-recording").textContent).toMatch(/^● {2}\S+ {2}· {2}[\d,]+ frames {2}· /),
     );
     // The button changes with the snapshot, not with the polled figures.
-    expect(screen.getByText("●  RECORD", exact)).toBeInTheDocument();
+    expect(button("Record")).toBeInTheDocument();
     await follow(true);
 
-    const stop = button("■  STOP RECORDING");
+    const stop = button("Stop");
     fireEvent.click(stop);
     fireEvent.click(stop);
     expect(stop).toBeDisabled();
@@ -156,22 +151,22 @@ test("RECORD and STOP follow the snapshot and wait for their replies", async () 
     expect(stop).toBeEnabled();
     expect(toasts()[1]).toEqual(["recording saved  ·  tof_rec.csv  +  tof_rec_kpi.csv", "ok"]);
     await follow(false);
-    expect(screen.getByText("●  RECORD", exact)).toBeInTheDocument();
+    expect(button("Record")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByTestId("export-recording")).toHaveTextContent("off"));
   } finally {
     mock.dispose();
   }
 });
 
-test("STOP is sent when the snapshot shows a recording the figures do not show yet", async () => {
+test("Stop is sent when the snapshot shows a recording the figures do not show yet", async () => {
   const { invoke, release } = answer("recording_stop", "recording saved  ·  a_frames.csv  +  a_kpi.csv");
-  render(<Export />);
+  render(<ExportSheet />);
   await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
   expect(screen.getByTestId("export-recording")).toHaveTextContent("off");
 
   // Started elsewhere (CONNECTION, the title bar): the snapshot knows before the next poll.
   act(() => useApp.setState({ snapshot: { ...useApp.getState().snapshot!, recording: true } }));
-  fireEvent.click(button("■  STOP RECORDING"));
+  fireEvent.click(button("Stop"));
 
   expect(invoke).toHaveBeenCalledWith("recording_stop");
   expect(invoke).not.toHaveBeenCalledWith("recording_start");
@@ -190,7 +185,7 @@ test("a reply for the period shown before is not shown under the new one", async
         })
       : real(name, args),
   );
-  render(<Export />);
+  render(<ExportSheet />);
 
   fireEvent.click(screen.getByRole("button", { name: /^TODAY / }));
   expect(await screen.findByText(/^TODAY {2}· {2}/, exact)).toBeInTheDocument();
@@ -201,19 +196,19 @@ test("a reply for the period shown before is not shown under the new one", async
   expect(screen.queryByText(/^SINCE RESET {2}· {2}/, exact)).toBeNull();
 });
 
-test("OPEN FOLDER opens the export folder without a toast", async () => {
+test("Open folder opens the export folder without a toast", async () => {
   const { invoke, release } = answer("open_folder", "C:\\MiningSentry\\exports");
-  render(<Export />);
+  render(<ExportSheet />);
   await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
   expect(screen.getByText("C:\\MiningSentry\\exports", exact)).toBeInTheDocument();
   expect(screen.getByText("Reports and workbooks are not part of this version")).toBeInTheDocument();
-  const button = screen.getByRole("button", { name: "OPEN FOLDER" });
+  const folder = button("Open folder");
 
-  fireEvent.click(button);
+  fireEvent.click(folder);
 
-  expect(button).toBeDisabled();
+  expect(folder).toBeDisabled();
   expect(invoke).toHaveBeenCalledWith("open_folder", { kind: "exports" });
   await act(async () => release());
-  expect(button).toBeEnabled();
+  expect(folder).toBeEnabled();
   expect(toasts()).toEqual([]);
 });

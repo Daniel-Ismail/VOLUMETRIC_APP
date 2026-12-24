@@ -1,9 +1,10 @@
-// The window's own title bar: brand and site, the link, mode, run and warnings pills, the clock,
+// The window's own title bar: brand and site, the link, Export, mode, run and warnings pills, the clock,
 // the theme button and the window buttons. Inside the app the bar drags the window; in a browser the buttons do nothing.
 
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Minus, Moon, Pause, Play, Square, Sun, X } from "lucide-react";
+import { Download, Minus, Moon, Pause, Play, Square, Sun, X } from "lucide-react";
+import { Button } from "../components/Button";
 import { Pill } from "../components/Pill";
 import { usePending } from "../lib/usePending";
 import { sendSettings } from "../panels/sendSettings";
@@ -89,13 +90,19 @@ export function TitleBar() {
       )}
       <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center justify-end gap-2">
         {head && (
+          <Pill
+            text={head.link_pill[0]}
+            tone={head.link_pill[1]}
+            title="Connection"
+            onClick={() => useApp.getState().openSheet("connection")}
+          />
+        )}
+        <Button className="shrink-0 px-2!" onClick={() => useApp.getState().openSheet("export")}>
+          <Download size={16} strokeWidth={1.7} aria-hidden="true" />
+          Export
+        </Button>
+        {head && (
           <>
-            <Pill
-              text={head.link_pill[0]}
-              tone={head.link_pill[1]}
-              title="Connection"
-              onClick={() => useApp.getState().openSheet("connection")}
-            />
             <Pill text={head.mode_pill[0]} tone={head.mode_pill[1]} />
             <Pill
               text={head.paused ? "PAUSED" : "RUNNING"}

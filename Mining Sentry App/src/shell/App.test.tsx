@@ -185,10 +185,20 @@ test("the connection sheet takes the focus and gives it back to the link pill", 
   fireEvent.click(link);
   const sheet = screen.getByRole("dialog", { name: "Connection" });
   expect(sheet).toContainElement(document.activeElement as HTMLElement);
-  await waitFor(() => expect(within(sheet).getByRole("button", { name: "SCAN" })).toBeEnabled());
+  await waitFor(() => expect(within(sheet).getByRole("button", { name: "Scan" })).toBeEnabled());
   fireEvent.keyDown(document.activeElement!, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(document.activeElement).toBe(link);
+});
+
+test("the Export button of the title bar opens the export sheet", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Export" }));
+  const sheet = screen.getByRole("dialog", { name: "Export" });
+  expect(within(sheet).getByRole("button", { name: "Export CSV" })).toBeInTheDocument();
+  expect(await within(sheet).findByText("C:\\MiningSentry\\exports")).toBeInTheDocument();
+  fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("the app's facts are read again every 60 s", async () => {

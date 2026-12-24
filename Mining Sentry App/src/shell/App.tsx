@@ -12,17 +12,16 @@ import { DataPage } from "../pages/data/DataPage";
 import { HistoryPage } from "../pages/history/HistoryPage";
 import { LivePage } from "../pages/live/LivePage";
 import { SensorsPage } from "../pages/sensors/SensorsPage";
-import { SettingsPage } from "../pages/SettingsPage";
-import { Connection } from "../panels/Connection";
-import { Export } from "../panels/Export";
+import { SettingsPage } from "../pages/settings/SettingsPage";
+import { ConnectionSheet } from "../sheets/ConnectionSheet";
+import { ExportSheet } from "../sheets/ExportSheet";
+import { ShortcutsSheet } from "../sheets/ShortcutsSheet";
 import { followAppliedRange } from "../state/appliedRange";
 import { startPolling, useApp } from "../state/store";
 import { ERROR_MS, STORE_FAILED, TOAST_MS, togglePause } from "./actions";
 import { Dialog } from "./Dialog";
 import type { PageId } from "./pages";
 import { forgetOldLayout, loadPageState } from "./persist";
-import { Sheet } from "./Sheet";
-import { Shortcuts } from "./Shortcuts";
 import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
@@ -135,14 +134,9 @@ export default function App() {
         </main>
       </div>
       <StatusBar />
-      <Sheet id="connection" title="Connection">
-        <Connection />
-      </Sheet>
-      {/* The panel in it is at least 640 px wide. */}
-      <Sheet id="export" title="Export" width={672}>
-        <Export />
-      </Sheet>
-      <Shortcuts />
+      <ConnectionSheet />
+      <ExportSheet />
+      <ShortcutsSheet />
       <Dialog />
       <Toasts />
     </div>
