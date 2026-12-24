@@ -104,7 +104,9 @@ export type ThemeToken =
   | "s2"
   | "s3"
   | "s4"
-  | "s5";
+  | "s5"
+  | "scene-top"
+  | "scene-bottom";
 
 /** The theme colours of styles/tailwind.css, for both themes, each written "#rrggbb". */
 export const TOKENS: Readonly<Record<ResolvedTheme, Readonly<Record<ThemeToken, string>>>> = {
@@ -139,6 +141,8 @@ export const TOKENS: Readonly<Record<ResolvedTheme, Readonly<Record<ThemeToken, 
     s3: "#c92c77",
     s4: "#0b63f4",
     s5: "#996206",
+    "scene-top": "#f7f9fc",
+    "scene-bottom": "#e6ecf4",
   },
   dark: {
     bg: "#0f141b",
@@ -171,6 +175,8 @@ export const TOKENS: Readonly<Record<ResolvedTheme, Readonly<Record<ThemeToken, 
     s3: "#ff6fb5",
     s4: "#7fb0ff",
     s5: "#ffc14d",
+    "scene-top": "#151c27",
+    "scene-bottom": "#0d1219",
   },
 };
 

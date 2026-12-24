@@ -14,6 +14,10 @@ test.each(["light", "dark"] as const)("%s theme text meets 4.5:1", (t) => {
       expect(contrastRatio(c[s], bg), `${s} on ${bg}`).toBeGreaterThanOrEqual(4.5);
     }
   }
+  // The axes and the legend of the 3D view stand on its background.
+  for (const bg of [c["scene-top"], c["scene-bottom"]]) {
+    for (const fg of [c["ink-2"], c.muted]) expect(contrastRatio(fg, bg)).toBeGreaterThanOrEqual(4.5);
+  }
   expect(contrastRatio(c.ok, c["ok-face"])).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(c.warn, c["warn-face"])).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(c.bad, c["bad-face"])).toBeGreaterThanOrEqual(4.5);

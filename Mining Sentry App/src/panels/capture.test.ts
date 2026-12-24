@@ -2,15 +2,19 @@ import { captureView3D, composeView3D, registerView3DCapture, type View3DPicture
 
 /** A 2D context that records its calls, with the state each call was made in. */
 function recordingContext() {
-  const calls: { name: string; args: unknown[]; font?: string; fill?: string }[] = [];
+  const calls: { name: string; args: unknown[]; font?: string; fill?: unknown }[] = [];
   const state: Record<string | symbol, unknown> = {
     measureText: (t: string) => ({ width: 6 * t.length }),
+    createLinearGradient: (...ends: number[]) => {
+      const stops: [number, string][] = [];
+      return { ends, stops, addColorStop: (at: number, colour: string) => stops.push([at, colour]) };
+    },
   };
   const ctx = new Proxy(state, {
     get(t, key) {
       if (key in t) return t[key];
       return (...args: unknown[]) =>
-        calls.push({ name: String(key), args, font: t.font as string, fill: t.fillStyle as string });
+        calls.push({ name: String(key), args, font: t.font as string, fill: t.fillStyle });
     },
     set(t, key, value) {
       t[key] = value;
@@ -22,16 +26,17 @@ function recordingContext() {
 
 const picture: View3DPicture = {
   width: 1600,
-  height: 800,
+  height: 896,
   dpr: 2,
-  background: "#171d26",
-  title: "3D HEIGHT MAP",
+  background: ["#151c27", "#0d1219"],
+  title: "Belt in 3D",
   subtitle: "belt 800 mm  ·  spacing 300 mm",
   overlay: "Board is SILENT - nothing is printed.\nPress the blue USER button 1×.",
   labels: [
     { text: "▲ BELT TRAVEL", x: 120, y: 90, colour: "#6fa8ff", font: "700 11px Source Sans 3" },
     { text: "S1", x: 300, y: 40, colour: "#9b8cff", font: "700 13px Source Sans 3" },
   ],
+  legend: { palette: "THERMAL", lo: 0, hi: 800, unit: "mm" },
   colours: { ink: "#e8eef6", muted: "#94a1b2", raised: "#121820", warn: "#ffd27a" },
 };
 
@@ -42,26 +47,37 @@ test("composeView3D paints the background, the image and every text of the panel
   composeView3D(ctx, image, picture);
 
   const fillRect = calls.find((c) => c.name === "fillRect")!;
-  expect(fillRect.args).toEqual([0, 0, 1600, 800]);
-  expect(fillRect.fill).toBe("#171d26");
-  expect(calls.find((c) => c.name === "drawImage")!.args).toEqual([image, 0, 0, 1600, 800]);
-  expect(calls.filter((c) => c.name === "setTransform").at(-1)!.args).toEqual([2, 0, 0, 2, 0, 0]);
-  // The box is centred across the 800 × 400 CSS px view and at 0.55 of its height from the
+  expect(fillRect.args).toEqual([0, 0, 1600, 896]);
+  expect(fillRect.fill).toMatchObject({ ends: [0, 0, 0, 896], stops: [[0, "#151c27"], [1, "#0d1219"]] });
+  expect(calls.find((c) => c.name === "drawImage")!.args).toEqual([image, 0, 96, 1600, 800]);
+  expect(calls.filter((c) => c.name === "setTransform").at(-1)!.args).toEqual([2, 0, 0, 2, 0, 96]);
+  // The title stands in a strip of 48 px above the scene; the rest is placed in the scene.
+  // The box is centred across the 800 × 400 CSS px scene and at 0.55 of its height from the
   // bottom (y 180): 2 lines of 16 px and 12 px padding.
   expect(calls.filter((c) => c.name === "fillText").map((c) => [...c.args, c.fill])).toEqual([
+    ["Belt in 3D", 8, 8, "#e8eef6"],
+    ["belt 800 mm  ·  spacing 300 mm", 8, 28, "#94a1b2"],
     ["▲ BELT TRAVEL", 120, 90, "#6fa8ff"],
     ["S1", 300, 40, "#9b8cff"],
-    ["3D HEIGHT MAP", 8, 8, "#e8eef6"],
-    ["belt 800 mm  ·  spacing 300 mm", 8, 28, "#94a1b2"],
+    ["800", 766, 16, "#94a1b2"],
+    ["400", 766, 76, "#94a1b2"],
+    ["0 mm", 766, 136, "#94a1b2"],
     ["Board is SILENT - nothing is printed.", 400, 164, "#e8eef6"],
     ["Press the blue USER button 1×.", 400, 180, "#e8eef6"],
   ]);
-  expect(calls.find((c) => c.name === "roundRect")!.args).toEqual([400 - 123, 152, 246, 56, 8]);
+  // The legend's bar, 10 × 120 px at the top right, the bottom of the range at its foot.
+  const [bar, box] = calls.filter((c) => c.name === "roundRect").map((c) => c.args);
+  expect(bar).toEqual([774, 16, 10, 120, 3]);
+  const ramp = calls.find((c) => c.name === "fill")!.fill as { ends: number[]; stops: [number, string][] };
+  expect(ramp.ends).toEqual([0, 136, 0, 16]);
+  expect(ramp.stops[0]).toEqual([0, "#0b0b24"]);
+  expect(ramp.stops.at(-1)).toEqual([1, "#fff6c8"]);
+  expect(box).toEqual([400 - 123, 152, 246, 56, 8]);
 });
 
-test("without an overlay no box is drawn", () => {
+test("without an overlay and a legend no box and no bar are drawn", () => {
   const { ctx, calls } = recordingContext();
-  composeView3D(ctx, {} as CanvasImageSource, { ...picture, overlay: null });
+  composeView3D(ctx, {} as CanvasImageSource, { ...picture, overlay: null, legend: null });
   expect(calls.some((c) => c.name === "roundRect")).toBe(false);
   expect(calls.filter((c) => c.name === "fillText")).toHaveLength(4);
 });

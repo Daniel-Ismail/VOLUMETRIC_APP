@@ -41,6 +41,8 @@
   --ms-s3: #ff6fb5;
   --ms-s4: #7fb0ff;
   --ms-s5: #ffc14d;
+  --ms-scene-top: #151c27;
+  --ms-scene-bottom: #0d1219;
   /* The names the first version's panels use, until those panels are gone. */
   --ms-panel: var(--ms-surface);
   --ms-raised: var(--ms-chrome);
@@ -79,6 +81,8 @@
   --ms-s3: #c92c77;
   --ms-s4: #0b63f4;
   --ms-s5: #996206;
+  --ms-scene-top: #f7f9fc;
+  --ms-scene-bottom: #e6ecf4;
   /* The names the first version's panels use, until those panels are gone. */
   --ms-panel: var(--ms-surface);
   --ms-raised: var(--ms-chrome);
@@ -116,6 +120,8 @@
   --color-s3: var(--ms-s3);
   --color-s4: var(--ms-s4);
   --color-s5: var(--ms-s5);
+  --color-scene-top: var(--ms-scene-top);
+  --color-scene-bottom: var(--ms-scene-bottom);
   --color-panel: var(--ms-panel);
   --color-raised: var(--ms-raised);
   --color-hover: var(--ms-hover);
