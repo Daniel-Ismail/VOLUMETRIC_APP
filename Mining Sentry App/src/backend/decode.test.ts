@@ -30,7 +30,7 @@ test("decodes the committed fixture", () => {
   }
   expect(Object.keys(s.arrays)).toEqual([
     "surface", "profile", "xs", "ys", "zone_h", "raw", "avg", "removed", "blocked",
-    "tare_dist", "tare_live",
+    "tare_dist", "tare_live", "spark_load", "spark_flow",
   ]);
 });
 

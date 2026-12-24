@@ -46,6 +46,7 @@ impl Engine {
             self.tare_saved();
         }
         self.tare_line(&result, wall);
+        self.event("tare", &result, wall);
         let tone = if changed { "ok" } else { "warn" };
         self.toast(&result, tone);
     }

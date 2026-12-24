@@ -377,3 +377,28 @@ fn set_aside_sensors_are_left_out_of_the_blocked_text() {
     assert_eq!(f.blocked_text_for(&NAMES, &[true]).as_deref(), Some(both));
     assert!(f.dirty_for(&[true]));
 }
+
+#[test]
+fn blocked_age_is_that_of_the_longest_blocked_zone() {
+    let s = TWO_SENSOR_SETTINGS;
+    let mut f = ZoneFilter::new(2, 8);
+    // Zone 0 of S1 is blocked from 0 s on, zone 9 from 3 s on; S2 is clear.
+    let mut t = 0.0;
+    while t <= 14.0 {
+        let mut frame = vec![100.0; 64];
+        frame[0] = 750.0;
+        if t >= 3.0 {
+            frame[9] = 750.0;
+        }
+        f.apply(0, &frame, t, &s);
+        f.apply(1, &[100.0; 64], t, &s);
+        if t == 9.5 {
+            assert_eq!(f.blocked_age(0, t), 0.0, "not blocked yet");
+        }
+        t += 0.5;
+    }
+    assert_eq!(f.blocked_zones().len(), 2);
+    assert_eq!(f.blocked_age(0, 14.5), 14.5);
+    assert_eq!(f.blocked_age(1, 14.5), 0.0);
+    assert_eq!(f.blocked_age(2, 14.5), 0.0, "no such sensor");
+}

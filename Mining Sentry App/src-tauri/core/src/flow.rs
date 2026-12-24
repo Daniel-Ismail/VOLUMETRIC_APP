@@ -276,6 +276,12 @@ impl Integrator {
         self.total_since = since;
     }
 
+    /// Empties the running minute: what it collected is in no row. The total and the clock go
+    /// on.
+    pub fn drop_minute(&mut self) {
+        self.acc = MinuteAcc::new();
+    }
+
     /// Start of the running minute (local wall time); None before the first step.
     pub fn minute(&self) -> Option<NaiveDateTime> {
         self.minute

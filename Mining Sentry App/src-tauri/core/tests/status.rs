@@ -8,7 +8,8 @@ use mining_sentry_core::pipeline::Pipeline;
 use mining_sentry_core::settings::{Settings, SpeedMode};
 use mining_sentry_core::status::{
     LinkState, Tone, belt_state, blocked_duration, fmt_in, footer, link_pill, mode_pill,
-    outlier_counter, overlay, run_pill, sensor_health, subtitle_3d, tare_tab_text,
+    outlier_counter, overlay, run_pill, sensor_health, sensor_position_text, subtitle_3d,
+    tare_tab_text,
 };
 use mining_sentry_core::units::{TimeBase, Unit};
 
@@ -263,4 +264,19 @@ fn subtitle_and_tare_tab() {
     assert_eq!(tare_tab_text(false, false, None), "TARE");
     assert_eq!(tare_tab_text(true, true, Some(0.5)), "TARE  50%");
     assert_eq!(tare_tab_text(false, false, Some(0.5)), "TARE  50%");
+}
+
+#[test]
+fn sensor_position_texts() {
+    let text = |sensor, n, sx| sensor_position_text(sensor, n, sx, Unit::Mm);
+    assert_eq!(text(0, 3, -300.0), "left · x \u{2212}300 mm");
+    assert_eq!(text(1, 3, 0.0), "centre · x 0 mm");
+    assert_eq!(text(2, 3, 300.0), "right · x 300 mm");
+    assert_eq!(text(0, 2, -150.0), "left · x \u{2212}150 mm");
+    assert_eq!(text(1, 2, 150.0), "right · x 150 mm");
+    assert_eq!(text(0, 1, -0.0), "centre · x 0 mm");
+    assert_eq!(
+        sensor_position_text(0, 3, -300.0, Unit::Cm),
+        "left · x \u{2212}30.0 cm"
+    );
 }

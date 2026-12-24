@@ -24,13 +24,26 @@ export interface LinkState {
   replay: boolean;
 }
 
-/** Frame rate, age and card status of one sensor. */
+/** Frame rate, age, card status and figures of one sensor. */
 export interface SensorHead {
   rate_hz: number;
   /** Seconds since its last frame; null before the first. */
   age_s: number | null;
   /** "● 15.0 Hz", "● NO DATA 3s", "○ no data". */
   health: Toned;
+  /** Volume it sees on its own (mm³). */
+  vol_mm3: number;
+  peak_mm: number;
+  /** Its blocked zones. */
+  blocked: number;
+  /** How long its longest-blocked zone has been so (s), 0 without one. */
+  blocked_s: number;
+  /** Its share of the fused surface (%). */
+  share_pct: number;
+  /** Left out of the surface and of every figure except its own. */
+  aside: boolean;
+  /** "left · x −300 mm". */
+  pos_text: string;
 }
 
 /** The key-figure strip as the viewer writes it. */
@@ -177,6 +190,16 @@ export interface Warning {
   /** As its card shows it; the no-speed line keeps its double-spaced "  ·  ". */
   text: string;
   tone: Tone;
+  /** When it began (unix ms of the local wall time); in every snapshot of the backend. */
+  since_ms?: number;
+}
+
+/** Something that happened: a tare test, a total reset, a recording, ... */
+export interface EventHead {
+  /** Unix ms of the local wall time. */
+  t_ms: number;
+  kind: "tare" | "total" | "source" | "recording" | "settings" | "export" | "sensor";
+  text: string;
 }
 
 /** The warnings in force. */
@@ -245,12 +268,20 @@ export interface SnapshotHead {
   range: RangeHead;
   /** Per sensor: frames the AVG view averages. */
   avg_used: number[];
+  /** The site's name, empty when not set. */
+  site_name: string;
+  /** The last events, the newest first, at most 8. */
+  events_recent: EventHead[];
+  /** Per sensor: set aside. */
+  aside: boolean[];
+  /** Frames written by the running recording, 0 without one. */
+  recording_frames: number;
   arrays: ArrayDesc[];
 }
 
 /**
  * A decoded snapshot: the head, with its arrays by name (surface, profile, xs, ys, zone_h,
- * raw, avg, tare_dist and tare_live as f32; removed and blocked as u8).
+ * raw, avg, tare_dist, tare_live, spark_load and spark_flow as f32; removed and blocked as u8).
  */
 export interface Snapshot extends Omit<SnapshotHead, "arrays"> {
   arrays: Record<string, Float32Array | Uint8Array>;

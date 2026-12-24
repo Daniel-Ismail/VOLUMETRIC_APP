@@ -2,8 +2,8 @@
 //! files in the recordings folder, with the recording's row in the store.
 
 use std::fs::File;
-use std::io::BufWriter;
-use std::path::PathBuf;
+use std::io::{BufWriter, ErrorKind};
+use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use mining_sentry_core::parser::Frame;
@@ -118,6 +118,7 @@ impl Engine {
         }));
         self.log
             .info(&format!("recording started: {}", files[0].display()));
+        self.event("recording", &names[0], wall);
         let path = files[0].display().to_string();
         self.rec = Some(Recording {
             rec,
@@ -158,8 +159,52 @@ impl Engine {
             r.rec.frames,
             r.files[0].display()
         ));
+        let text = format!("recording stopped · {} frames", r.rec.frames);
+        self.event("recording", &text, wall);
         flushed.map_err(|e| format!("could not save the recording: {e}"))?;
         Ok(format!("recording saved  ·  {}  +  {}", names[0], names[1]))
+    }
+
+    /// Deletes the finished recording `id`: its frames file, the key figures beside it and
+    /// its row. A file already gone is not an error; one that cannot be deleted keeps the row.
+    pub(crate) fn delete_recording(
+        &mut self,
+        id: i64,
+        wall: NaiveDateTime,
+    ) -> Result<String, String> {
+        if self.rec.as_ref().is_some_and(|r| r.id == id) {
+            return Err("the recording is still running".into());
+        }
+        let rows = match &self.db {
+            Some(db) => db
+                .recordings()
+                .map_err(|e| format!("could not read the recordings: {e}"))?,
+            None => Vec::new(),
+        };
+        let row = rows
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| format!("no recording {id}"))?;
+        let twin = row.path.strip_suffix("_frames.csv");
+        let twin = twin.map(|stem| format!("{stem}_kpi.csv"));
+        for path in std::iter::once(row.path).chain(twin) {
+            remove_file(Path::new(&path))
+                .map_err(|e| format!("could not delete the recording: {e}"))?;
+        }
+        // Recordings are only listed for the serial port, whatever the source is now.
+        self.store_serial.send(StoreMsg::RecordingDelete(id));
+        let text = format!("recording {id} deleted");
+        self.log.info(&text);
+        self.event("recording", &text, wall);
+        Ok(text)
+    }
+}
+
+/// Deletes the file at `path`; none there is fine.
+fn remove_file(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
     }
 }
 

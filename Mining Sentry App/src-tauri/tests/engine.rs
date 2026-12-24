@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use chrono::{NaiveDateTime, TimeDelta, Timelike};
+use chrono::{Local, NaiveDate, NaiveDateTime, TimeDelta, TimeZone, Timelike};
 use clap::Parser;
 use mining_sentry_core::flow::{MinuteRow, mode_change_text};
 use mining_sentry_core::parser::{Event, Frame};
@@ -15,9 +15,10 @@ use mining_sentry_lib::args::Args;
 use mining_sentry_lib::engine::{Engine, EngineCmd, EngineHandle, SourceSpec};
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
+use mining_sentry_lib::settings_file::load_settings;
 use mining_sentry_lib::snapshot::MAGIC;
 use mining_sentry_lib::sources::{Clock, ReaderMsg};
-use mining_sentry_lib::store::{Store, StoreHandle, StoreMsg};
+use mining_sentry_lib::store::{SecondRow, Store, StoreHandle, StoreMsg};
 use serde_json::Value;
 
 /// A scratch folder, removed when the guard is dropped.
@@ -352,11 +353,10 @@ fn a_silent_sensor_shows_no_data() {
     assert_eq!(blocked(&arrays), 1);
     let blocked_text = head["warnings"]["blocked"].clone();
     assert!(blocked_text.is_string());
-    assert!(
-        head["warnings"]["active"].as_array().unwrap().contains(
-            &serde_json::json!({"key": "blocked:2", "text": blocked_text, "tone": "bad"})
-        )
-    );
+    assert!(head["warnings"]["active"].as_array().unwrap().contains(
+        &serde_json::json!({"key": "blocked:2", "text": blocked_text, "tone": "bad",
+                "since_ms": local_ms(wall)})
+    ));
     // S2 falls silent for two seconds: its blocked zone goes away.
     for k in 120..140 {
         let t = 10.0 + k as f64 * 0.1;
@@ -368,11 +368,10 @@ fn a_silent_sensor_shows_no_data() {
     let (head, arrays) = decode(&engine.encode(23.95, wall)).unwrap();
     assert_eq!(head["sensors"][1]["health"][0], "● NO DATA 2s");
     assert_eq!(head["sensors"][1]["health"][1], "bad");
-    assert!(
-        head["warnings"]["active"].as_array().unwrap().contains(
-            &serde_json::json!({"key": "no-data:2", "text": "S2 NO DATA", "tone": "bad"})
-        )
-    );
+    assert!(head["warnings"]["active"].as_array().unwrap().contains(
+        &serde_json::json!({"key": "no-data:2", "text": "S2 NO DATA", "tone": "bad",
+                "since_ms": local_ms(wall)})
+    ));
     assert_eq!(head["fresh"], true);
     assert_eq!(blocked(&arrays), 0, "a silent sensor shows nothing blocked");
     // All silent: nothing is fresh, nothing is counted.
@@ -406,6 +405,7 @@ fn assert_one_shape(head: &Value) {
         let want = match desc["name"].as_str().unwrap() {
             "surface" => nx * ny,
             "profile" | "xs" => nx,
+            "spark_load" | "spark_flow" => 180,
             "ys" => ny,
             _ => n * res * res,
         };
@@ -612,7 +612,9 @@ fn a_failed_settings_save_is_told_in_the_tare_log() {
     let dir = scratch("settings-save");
     let mut engine = bare_engine(&dir.0);
     // A folder where the settings file belongs: the rename onto it fails.
-    fs::create_dir_all(dir.0.join("data").join("settings.json").join("x")).unwrap();
+    let settings = dir.0.join("data").join("settings.json");
+    fs::remove_file(&settings).unwrap();
+    fs::create_dir_all(settings.join("x")).unwrap();
     let wall = chrono::Local::now().naive_local();
     engine.command(EngineCmd::SetPalette(Palette::Classic), 1.0, wall);
     let (head, _) = decode(&engine.encode(1.0, wall)).unwrap();
@@ -624,4 +626,728 @@ fn a_failed_settings_save_is_told_in_the_tare_log() {
     );
     let text = fs::read_to_string(dir.0.join("test.log")).unwrap();
     assert!(text.contains("could not save the settings: "), "{text}");
+}
+
+/// Unix ms of the local wall time `t`, as the snapshot carries times.
+fn local_ms(t: NaiveDateTime) -> i64 {
+    Local
+        .from_local_datetime(&t)
+        .earliest()
+        .unwrap()
+        .timestamp_millis()
+}
+
+/// `h:m:s` on 24 December 2026.
+fn at(h: u32, m: u32, s: u32) -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 12, 24)
+        .unwrap()
+        .and_hms_opt(h, m, s)
+        .unwrap()
+}
+
+/// A serial port that is not there: the source is of the serial kind and sends nothing.
+fn serial_spec() -> SourceSpec {
+    SourceSpec::Serial {
+        port: "no-such-port".into(),
+        baud: 115_200,
+    }
+}
+
+/// An engine that writes to the database in `dir`, and the way to its store thread.
+fn stored_engine(dir: &Path, settings: Settings) -> (Engine, StoreHandle) {
+    let args = Args::try_parse_from(["MiningSentry"]).unwrap();
+    let log = Logger::open(&dir.join("test.log"));
+    let paths = paths_in(dir);
+    let store = StoreHandle::spawn(Store::open(&paths.db_path()).unwrap(), log.clone());
+    let engine = Engine::new(settings, &args, paths, store.clone(), log, None);
+    (engine, store)
+}
+
+/// The first column of `sql`'s rows in the database in `dir`; None for NULL.
+fn column(dir: &Path, sql: &str) -> Vec<Option<String>> {
+    let conn = rusqlite::Connection::open(paths_in(dir).db_path()).unwrap();
+    let mut stmt = conn.prepare(sql).unwrap();
+    let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+    rows.map(Result::unwrap).collect()
+}
+
+/// Has the store write what is waiting, until `sql` gives `want`.
+fn stored(dir: &Path, store: &StoreHandle, sql: &str, want: &[Option<&str>]) {
+    store.flush(Duration::from_secs(2));
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let got = column(dir, sql);
+        if got.iter().map(Option::as_deref).eq(want.iter().copied()) {
+            return;
+        }
+        assert!(Instant::now() < end, "{sql}: {got:?}, not {want:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// One tick at `now`, after a frame at 700 mm from each of `sensors`.
+fn tick_with(engine: &mut Engine, sensors: &[u8], now: f64, wall: NaiveDateTime) {
+    let (tx, rx) = crossbeam_channel::unbounded();
+    for &s in sensors {
+        let event = Event::Frame(frame(s, 8, 700.0));
+        tx.send(ReaderMsg::Event(event, now)).unwrap();
+    }
+    engine.drain(&rx);
+    engine.tick(now, wall);
+}
+
+/// The keys of the warnings in force.
+fn active_keys(head: &Value) -> Vec<&str> {
+    let active = head["warnings"]["active"].as_array().unwrap();
+    active.iter().map(|w| w["key"].as_str().unwrap()).collect()
+}
+
+/// The recent events as (kind, text), newest first.
+fn recent(head: &Value) -> Vec<(&str, &str)> {
+    let events = head["events_recent"].as_array().unwrap();
+    events
+        .iter()
+        .map(|e| (e["kind"].as_str().unwrap(), e["text"].as_str().unwrap()))
+        .collect()
+}
+
+#[test]
+fn the_snapshot_carries_sensor_figures_events_and_sparks() {
+    let dir = scratch("figures");
+    let engine = start(&dir.0, &["--demo"]);
+    std::thread::sleep(Duration::from_secs(3));
+    let (head, arrays) = decode(&engine.snapshot()).unwrap();
+    let sensors = head["sensors"].as_array().unwrap();
+    assert_eq!(sensors.len(), 3);
+    let texts = [
+        "left · x \u{2212}300 mm",
+        "centre · x 0 mm",
+        "right · x 300 mm",
+    ];
+    let mut share = 0.0;
+    for (sensor, text) in sensors.iter().zip(texts) {
+        assert!(sensor["vol_mm3"].as_f64().unwrap() >= 0.0);
+        assert_eq!(sensor["blocked"], 0);
+        assert_eq!(sensor["blocked_s"], 0.0);
+        assert_eq!(sensor["aside"], false);
+        assert_eq!(sensor["pos_text"], text);
+        share += sensor["share_pct"].as_f64().unwrap();
+    }
+    assert!((share - 100.0).abs() < 0.01, "{share}");
+    let sum = |key: &str| -> f64 { sensors.iter().map(|s| s[key].as_f64().unwrap()).sum() };
+    assert!(sum("vol_mm3") > 0.0, "the demo belt carries a load");
+    assert!(sum("peak_mm") > 15.0);
+    assert_eq!(head["aside"], serde_json::json!([false, false, false]));
+    assert_eq!(head["site_name"], "");
+    assert_eq!(head["recording_frames"], 0);
+    assert_eq!(recent(&head)[0], ("source", "DEMO · simulated belt"));
+    assert!(head["events_recent"][0]["t_ms"].as_i64().unwrap() > 0);
+    let names: Vec<&str> = head["arrays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names[10..], ["tare_live", "spark_load", "spark_flow"]);
+    for name in ["spark_load", "spark_flow"] {
+        let values = f32s(array(&arrays, name));
+        assert_eq!(values.len(), 180);
+        assert!(values[0].is_nan(), "nothing from before the start");
+        assert!(values[176..].iter().any(|v| v.is_finite()), "{name}");
+    }
+    engine.stop();
+}
+
+#[test]
+fn warning_spans_are_stored_and_closed() {
+    let dir = scratch("spans");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    let wall = |k: u32| at(10, 0, k);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, wall(0));
+    engine.command(EngineCmd::SetSpeed(500.0), 10.0, wall(0));
+    let now = |k: u32| 10.0 + f64::from(k);
+    for k in 0..=5 {
+        tick_with(&mut engine, &[1, 2, 3], now(k), wall(k));
+    }
+    // S2 stops after 5 s; two seconds later its silence is a warning.
+    for k in 6..=8 {
+        tick_with(&mut engine, &[1, 3], now(k), wall(k));
+    }
+    let (head, _) = decode(&engine.encode(now(8), wall(8))).unwrap();
+    assert_eq!(
+        head["warnings"]["active"],
+        serde_json::json!([{"key": "no-data:2", "text": "S2 NO DATA", "tone": "bad",
+            "since_ms": local_ms(wall(7))}])
+    );
+    let span = "SELECT key || '|' || text || '|' || began || '|' || COALESCE(ended, 'open')
+        FROM warnings ORDER BY id";
+    let open = "no-data:2|S2 NO DATA|2026-12-24 10:00:07|open";
+    stored(&dir.0, &store, span, &[Some(open)]);
+    // Its frames resume.
+    tick_with(&mut engine, &[1, 2, 3], now(9), wall(9));
+    let (head, _) = decode(&engine.encode(now(9), wall(9))).unwrap();
+    assert!(active_keys(&head).is_empty());
+    let ended = "no-data:2|S2 NO DATA|2026-12-24 10:00:07|2026-12-24 10:00:09";
+    stored(&dir.0, &store, span, &[Some(ended)]);
+    let warned = "SELECT t || ' ' || warn FROM seconds WHERE warn <> '' ORDER BY t";
+    let rows = [
+        Some("2026-12-24 10:00:07 no-data:2"),
+        Some("2026-12-24 10:00:08 no-data:2"),
+    ];
+    stored(&dir.0, &store, warned, &rows);
+
+    // A warning that stands when the source changes to the simulated belt ends there.
+    engine.command(EngineCmd::SetSpeed(0.0), now(10), wall(10));
+    tick_with(&mut engine, &[1, 2, 3], now(10), wall(10));
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), now(11), wall(11));
+    let no_speed = "SELECT began || '|' || ended FROM warnings WHERE key = 'no-speed'";
+    let row = "2026-12-24 10:00:10|2026-12-24 10:00:11";
+    stored(&dir.0, &store, no_speed, &[Some(row)]);
+    engine.command(EngineCmd::Stop, now(12), wall(12));
+    store.flush_and_stop();
+}
+
+#[test]
+fn per_sensor_seconds_and_warn_s_are_written() {
+    let dir = scratch("sensor-seconds");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    // No belt speed is typed: the no-speed warning stands all the time.
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, at(10, 0, 56));
+    tick_with(&mut engine, &[1, 2, 3], 11.0, at(10, 0, 57));
+    tick_with(&mut engine, &[1, 2, 3], 12.0, at(10, 0, 58));
+    // Two renders in the third second.
+    let mut vols = Vec::new();
+    let mut loads = Vec::new();
+    for t in [12.5, 13.0] {
+        tick_with(&mut engine, &[1, 2, 3], t, at(10, 0, 59));
+        vols.push(engine.pipeline().sensor_figures[1].vol_mm3);
+        loads.push(engine.pipeline().kpis.vol_mm3);
+    }
+    assert!(
+        vols[1] > vols[0],
+        "the heights are still settling: {vols:?}"
+    );
+    let count = "SELECT CAST(COUNT(*) AS TEXT) FROM sensor_seconds";
+    stored(&dir.0, &store, count, &[Some("9")]);
+    let sensors = "SELECT CAST(sensor AS TEXT) FROM sensor_seconds
+        WHERE t = '2026-12-24 10:00:57' ORDER BY sensor";
+    stored(&dir.0, &store, sensors, &[Some("1"), Some("2"), Some("3")]);
+
+    let conn = rusqlite::Connection::open(paths_in(&dir.0).db_path()).unwrap();
+    let (vol, peak, blocked, rate): (f64, f64, i64, f64) = conn
+        .query_row(
+            "SELECT vol_mm3, peak_mm, blocked, rate_hz FROM sensor_seconds
+             WHERE t = '2026-12-24 10:00:59' AND sensor = 2",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert!(
+        (vol - (vols[0] + vols[1]) / 2.0).abs() < 1.0,
+        "{vol} {vols:?}"
+    );
+    assert_eq!(peak, engine.pipeline().sensor_figures[1].peak_mm);
+    assert_eq!(blocked, 0);
+    assert_eq!(rate, engine.pipeline().rate_hz(1, 13.0));
+    assert!(rate > 0.0);
+    let (load, warn): (f64, String) = conn
+        .query_row(
+            "SELECT load_mm3, warn FROM seconds WHERE t = '2026-12-24 10:00:59'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!((load - (loads[0] + loads[1]) / 2.0).abs() < 1.0);
+    assert_eq!(warn, "no-speed");
+    let blank = "SELECT t FROM seconds WHERE load_mm3 IS NULL";
+    stored(&dir.0, &store, blank, &[]);
+
+    // The next minute begins: the finished one carries its three seconds with a warning.
+    tick_with(&mut engine, &[1, 2, 3], 14.0, at(10, 1, 0));
+    let minutes = "SELECT minute || '|' || warn_s FROM minutes ORDER BY minute";
+    stored(&dir.0, &store, minutes, &[Some("2026-12-24 10:00|3")]);
+    // A second without a render has no load of its own.
+    engine.tick(15.0, at(10, 1, 1));
+    stored(&dir.0, &store, blank, &[Some("2026-12-24 10:01:01")]);
+    // The counter started again with the minute: 10:01:00 to 10:01:02.
+    engine.tick(16.0, at(10, 1, 2));
+    engine.tick(17.0, at(10, 2, 0));
+    let last = "SELECT minute || '|' || warn_s FROM minutes ORDER BY minute DESC LIMIT 1";
+    stored(&dir.0, &store, last, &[Some("2026-12-24 10:01|3")]);
+    engine.command(EngineCmd::Stop, 18.0, at(10, 2, 1));
+    store.flush_and_stop();
+}
+
+/// The total (mm³) and its start of a snapshot head.
+fn total_of(head: &Value) -> (f64, i64) {
+    let totals = &head["totals"];
+    (
+        totals["total_mm3"].as_f64().unwrap(),
+        totals["since_wall_ms"].as_i64().unwrap(),
+    )
+}
+
+#[test]
+fn the_total_survives_a_restart() {
+    let dir = scratch("total");
+    let settings_path = paths_in(&dir.0).settings_path();
+    {
+        let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+        let row = |t, vol_m3| StoreMsg::Minute {
+            row: minute_row(t, vol_m3),
+            warn_s: 0,
+        };
+        db.apply(&[
+            row(at(9, 59, 0), 7.0),
+            row(at(10, 0, 0), 0.5),
+            row(at(10, 5, 0), 1.5),
+        ])
+        .unwrap();
+    }
+    let settings = Settings {
+        total_since: Some(at(10, 0, 0)),
+        ..Settings::default()
+    };
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, at(10, 20, 0));
+    let total = &engine.pipeline().integrator;
+    assert!((total.total_mm3 - 2e9).abs() < 1.0);
+    assert_eq!(total.total_live_s, 120.0);
+    assert_eq!(total.total_since, at(10, 0, 0));
+    // The first second does not carry the restored volume.
+    engine.tick(11.0, at(10, 20, 1));
+    let vol = "SELECT CAST(vol_mm3 AS TEXT) FROM seconds";
+    stored(&dir.0, &store, vol, &[Some("0.0")]);
+
+    engine.command(EngineCmd::ResetTotal, 12.0, at(10, 30, 0));
+    assert_eq!(engine.pipeline().integrator.total_mm3, 0.0);
+    let saved = fs::read_to_string(&settings_path).unwrap();
+    assert!(
+        saved.contains("\"total_since\": \"2026-12-24T10:30:00\""),
+        "{saved}"
+    );
+    let events = "SELECT t || '|' || text FROM events WHERE kind = 'total'";
+    stored(
+        &dir.0,
+        &store,
+        events,
+        &[Some("2026-12-24 10:30:00|Total reset")],
+    );
+
+    // A total reset on the simulated belt stays in memory.
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 13.0, at(10, 31, 0));
+    engine.command(EngineCmd::ResetTotal, 14.0, at(10, 32, 0));
+    let (head, _) = decode(&engine.encode(14.0, at(10, 32, 0))).unwrap();
+    assert_eq!(total_of(&head), (0.0, local_ms(at(10, 32, 0))));
+    assert_eq!(recent(&head)[0], ("total", "Total reset"));
+    assert_eq!(
+        load_settings(&settings_path).0.total_since,
+        Some(at(10, 30, 0))
+    );
+    engine.command(EngineCmd::Stop, 15.0, at(10, 33, 0));
+    store.flush_and_stop();
+
+    // The next start, also while no serial port is there: what came after the reset.
+    let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+    db.apply(&[StoreMsg::Minute {
+        row: minute_row(at(10, 35, 0), 0.25),
+        warn_s: 0,
+    }])
+    .unwrap();
+    drop(db);
+    let (mut engine, store) = stored_engine(&dir.0, load_settings(&settings_path).0);
+    let default = SourceSpec::Default {
+        port: None,
+        baud: 115_200,
+    };
+    engine.command(EngineCmd::Connect(default), 10.0, at(10, 40, 0));
+    assert!((engine.pipeline().integrator.total_mm3 - 0.25e9).abs() < 1.0);
+    // A second still on its way to the database at the next connect is not missed.
+    store.send(StoreMsg::Second(SecondRow {
+        t_wall: at(10, 40, 1),
+        flow_mm3s: 1e9,
+        speed_mms: 500.0,
+        vol_mm3: 1e9,
+        live: true,
+        centre_mm: None,
+        peak_mm: Some(0.0),
+        mean_mm: Some(0.0),
+        occ_pct: Some(0.0),
+        load_mm3: None,
+        warn: String::new(),
+    }));
+    engine.command(EngineCmd::Connect(serial_spec()), 10.5, at(10, 40, 2));
+    assert!((engine.pipeline().integrator.total_mm3 - 1.25e9).abs() < 1.0);
+    engine.command(EngineCmd::Stop, 11.0, at(10, 41, 0));
+    store.flush_and_stop();
+
+    // A start in the future gives way to the time of the connect.
+    let settings = Settings {
+        total_since: Some(at(12, 0, 0)),
+        ..Settings::default()
+    };
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, at(10, 5, 0));
+    let total = &engine.pipeline().integrator;
+    assert_eq!((total.total_mm3, total.total_live_s), (0.0, 0.0));
+    assert_eq!(total.total_since, at(10, 5, 0));
+    assert_eq!(
+        load_settings(&settings_path).0.total_since,
+        Some(at(10, 5, 0))
+    );
+    engine.command(EngineCmd::Stop, 11.0, at(10, 6, 0));
+    store.flush_and_stop();
+}
+
+#[test]
+fn a_missing_start_of_the_total_becomes_now() {
+    let dir = scratch("total-since");
+    let before = Local::now().naive_local() - TimeDelta::seconds(1);
+    let _engine = bare_engine(&dir.0);
+    let saved = load_settings(&paths_in(&dir.0).settings_path()).0;
+    let since = saved.total_since.expect("saved at the start");
+    assert!(since >= before && since <= Local::now().naive_local());
+}
+
+#[test]
+fn a_settings_file_that_could_not_be_read_is_not_replaced_at_the_start() {
+    let dir = scratch("settings-kept");
+    let args = Args::try_parse_from(["MiningSentry"]).unwrap();
+    let log = Logger::open(&dir.0.join("test.log"));
+    let path = paths_in(&dir.0).settings_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "{\"tare\": ").unwrap();
+    let (settings, message) = load_settings(&path);
+    assert!(message.is_some());
+    let store = StoreHandle::disabled();
+    let _engine = Engine::new(settings, &args, paths_in(&dir.0), store, log, message);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "{\"tare\": ");
+}
+
+#[test]
+fn the_daily_reset_fires_once() {
+    let dir = scratch("daily");
+    let yesterday = at(10, 0, 0) - TimeDelta::days(1);
+    let settings = Settings {
+        daily_reset: Some((6, 0)),
+        total_since: Some(yesterday),
+        ..Settings::default()
+    };
+    {
+        let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+        db.apply(&[StoreMsg::Minute {
+            row: minute_row(yesterday, 1.0),
+            warn_s: 0,
+        }])
+        .unwrap();
+    }
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, at(6, 0, 29));
+    assert!((engine.pipeline().integrator.total_mm3 - 1e9).abs() < 1.0);
+    let six = at(6, 0, 0);
+    // The first second resets, the next ones change nothing.
+    for k in 0..3 {
+        let wall = at(6, 0, 30 + k);
+        engine.tick(11.0 + f64::from(k), wall);
+        let (head, _) = decode(&engine.encode(11.0 + f64::from(k), wall)).unwrap();
+        assert_eq!(total_of(&head), (0.0, local_ms(six)));
+        assert_eq!(recent(&head), vec![("total", "Daily total reset")]);
+        let saved = load_settings(&paths_in(&dir.0).settings_path()).0;
+        assert_eq!(saved.total_since, Some(six));
+    }
+    let events = "SELECT kind || '|' || text FROM events";
+    stored(&dir.0, &store, events, &[Some("total|Daily total reset")]);
+    engine.command(EngineCmd::Stop, 14.0, at(6, 1, 0));
+    store.flush_and_stop();
+}
+
+/// Applies the command `f` builds around a reply channel and takes the reply.
+fn ask<T>(
+    engine: &mut Engine,
+    now: f64,
+    wall: NaiveDateTime,
+    f: impl FnOnce(crossbeam_channel::Sender<T>) -> EngineCmd,
+) -> T {
+    let (tx, rx) = crossbeam_channel::bounded(1);
+    engine.command(f(tx), now, wall);
+    rx.try_recv().unwrap()
+}
+
+#[test]
+fn set_aside_and_recording_delete_reply() {
+    let dir = scratch("aside");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    let wall = |k: u32| at(10, 0, k);
+    let now = |k: u32| 10.0 + f64::from(k);
+    engine.command(EngineCmd::Connect(serial_spec()), now(0), wall(0));
+    engine.command(EngineCmd::SetSpeed(500.0), now(0), wall(0));
+    let started = ask(&mut engine, now(0), wall(0), EngineCmd::RecordingStart).unwrap();
+    for k in 0..=2 {
+        tick_with(&mut engine, &[1, 2, 3], now(k), wall(k));
+    }
+    let aside = |sensor, on| move |reply| EngineCmd::SetAside { sensor, on, reply };
+    let text = ask(&mut engine, now(2), wall(2), aside(1, true));
+    assert_eq!(text, "S2 set aside");
+    let text = ask(&mut engine, now(2), wall(2), aside(8, true));
+    assert_eq!(text, "S9: no such sensor");
+    // S2 falls silent without a warning.
+    for k in 3..=5 {
+        tick_with(&mut engine, &[1, 3], now(k), wall(k));
+    }
+    let (head, arrays) = decode(&engine.encode(now(5), wall(5))).unwrap();
+    assert_eq!(head["aside"], serde_json::json!([false, true, false]));
+    assert_eq!(head["sensors"][1]["aside"], true);
+    assert_eq!(head["sensors"][0]["aside"], false);
+    assert_eq!(head["sensors"][1]["share_pct"], 0.0);
+    assert!(head["sensors"][1]["vol_mm3"].as_f64().unwrap() > 0.0);
+    assert!(active_keys(&head).is_empty(), "{:?}", active_keys(&head));
+    // Three frames in each of the first three seconds, then two.
+    assert_eq!(head["recording_frames"], 15);
+    let file = Path::new(&started).file_name().unwrap().to_str().unwrap();
+    let events = vec![("sensor", "S2 set aside"), ("recording", file)];
+    assert_eq!(recent(&head)[..2], events);
+    let ground = f32s(array(&arrays, "surface"));
+    assert!(ground.iter().any(|h| h.is_finite()));
+    let text = ask(&mut engine, now(5), wall(5), aside(1, false));
+    assert_eq!(text, "S2 in use");
+    let (head, _) = decode(&engine.encode(now(5), wall(5))).unwrap();
+    assert_eq!(active_keys(&head), vec!["no-data:2"]);
+
+    let delete = |id| move |reply| EngineCmd::RecordingDelete { id, reply };
+    let running = ask(&mut engine, now(5), wall(5), delete(1));
+    assert_eq!(running, Err("the recording is still running".to_string()));
+    ask(&mut engine, now(5), wall(5), EngineCmd::RecordingStop).unwrap();
+    let rows = "SELECT CAST(frames AS TEXT) FROM recordings";
+    stored(&dir.0, &store, rows, &[Some("15")]);
+    let twin = started.replace("_frames.csv", "_kpi.csv");
+    assert!(Path::new(&started).exists() && Path::new(&twin).exists());
+    let unknown = ask(&mut engine, now(5), wall(5), delete(99));
+    assert_eq!(unknown, Err("no recording 99".to_string()));
+    // One of the two files is gone already: not an error.
+    fs::remove_file(&twin).unwrap();
+    let deleted = ask(&mut engine, now(5), wall(5), delete(1));
+    assert_eq!(deleted, Ok("recording 1 deleted".to_string()));
+    assert!(!Path::new(&started).exists());
+    stored(&dir.0, &store, rows, &[]);
+
+    // A second recording, deleted with both its files.
+    let started = ask(&mut engine, now(7), wall(7), EngineCmd::RecordingStart).unwrap();
+    ask(&mut engine, now(8), wall(8), EngineCmd::RecordingStop).unwrap();
+    stored(&dir.0, &store, rows, &[Some("0")]);
+    let deleted = ask(&mut engine, now(8), wall(8), delete(2));
+    assert_eq!(deleted, Ok("recording 2 deleted".to_string()));
+    let twin = started.replace("_frames.csv", "_kpi.csv");
+    assert!(!Path::new(&started).exists() && !Path::new(&twin).exists());
+    let (head, _) = decode(&engine.encode(now(8), wall(8))).unwrap();
+    assert_eq!(head["recording_frames"], 0);
+    assert_eq!(
+        recent(&head)[..2],
+        [
+            ("recording", "recording 2 deleted"),
+            ("recording", "recording stopped · 0 frames"),
+        ]
+    );
+    assert_eq!(recent(&head).len(), 8, "the last eight");
+    engine.command(EngineCmd::Stop, now(9), wall(9));
+    store.flush_and_stop();
+}
+
+#[test]
+fn settings_exports_and_the_tare_leave_events() {
+    let dir = scratch("events");
+    let mut engine = bare_engine(&dir.0);
+    let wall = at(10, 0, 0);
+    let since = load_settings(&paths_in(&dir.0).settings_path())
+        .0
+        .total_since;
+    let patch = |value| move |reply| EngineCmd::SettingsPatch(value, reply);
+    let reply = ask(
+        &mut engine,
+        10.0,
+        wall,
+        patch(serde_json::json!({
+            "daily_reset": "06:00",
+            "site_name": "North pit",
+            "total_since": "2020-01-01T00:00:00",
+            "settings_version": 2
+        })),
+    );
+    let mut rejected = reply.rejected.clone();
+    rejected.sort();
+    assert_eq!(rejected, ["settings_version", "total_since"]);
+    let saved = load_settings(&paths_in(&dir.0).settings_path()).0;
+    assert_eq!(saved.total_since, since);
+    assert_eq!(saved.daily_reset, Some((6, 0)));
+    // The same again changes nothing and leaves no event.
+    let same = serde_json::json!({"site_name": "North pit"});
+    ask(&mut engine, 10.0, wall, patch(same));
+    let path = ask(&mut engine, 10.0, wall, EngineCmd::ExportSpikeCsv).unwrap();
+    let file = Path::new(&path).file_name().unwrap().to_str().unwrap();
+    let frames = TestMode::Seconds(1.0);
+    ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::TareStart(frames, tx)
+    });
+    engine.tick(11.5, wall);
+    let (head, _) = decode(&engine.encode(11.5, wall)).unwrap();
+    assert_eq!(head["site_name"], "North pit");
+    assert_eq!(
+        recent(&head),
+        vec![
+            ("tare", "! no sensor frames came in · tare NOT changed"),
+            ("export", file),
+            ("settings", "daily_reset, site_name"),
+        ]
+    );
+    assert_eq!(head["events_recent"][0]["t_ms"], local_ms(wall));
+}
+
+#[test]
+fn simulated_figures_never_reach_the_database() {
+    let dir = scratch("simulated");
+    let settings = Settings {
+        total_since: Some(at(9, 0, 0)),
+        ..Settings::default()
+    };
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    engine.command(EngineCmd::SetSpeed(500.0), 10.0, at(10, 0, 10));
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 10.0, at(10, 0, 10));
+    tick_with(&mut engine, &[1, 2, 3], 11.0, at(10, 0, 11));
+    // S2 is silent: seconds with volume and with a warning.
+    for k in 2..=5 {
+        tick_with(&mut engine, &[1, 3], 10.0 + f64::from(k), at(10, 0, 10 + k));
+    }
+    // A render that no second's row has taken yet.
+    tick_with(&mut engine, &[1, 3], 15.5, at(10, 0, 15));
+    let simulated = engine.pipeline().integrator.running_minute_vol_mm3();
+    assert!(simulated > 0.0);
+
+    // A serial port within the same minute.
+    engine.command(EngineCmd::Connect(serial_spec()), 16.0, at(10, 0, 16));
+    assert_eq!(engine.pipeline().integrator.total_mm3, 0.0);
+    assert_eq!(engine.pipeline().integrator.running_minute_vol_mm3(), 0.0);
+    tick_with(&mut engine, &[1, 2, 3], 17.0, at(10, 0, 17));
+    let load = engine.pipeline().kpis.vol_mm3;
+    let figures = engine.pipeline().sensor_figures[0];
+    tick_with(&mut engine, &[1, 2, 3], 18.0, at(10, 0, 18));
+    tick_with(&mut engine, &[1, 2, 3], 19.0, at(10, 0, 19));
+    let (counted, live_s) = {
+        let total = &engine.pipeline().integrator;
+        (total.total_mm3, total.total_live_s)
+    };
+    assert!(counted > 0.0);
+    // The minute ends: its row holds the serial port's part only.
+    tick_with(&mut engine, &[1, 2, 3], 20.0, at(10, 1, 0));
+    assert!(store.flush(Duration::from_secs(2)));
+    let conn = rusqlite::Connection::open(paths_in(&dir.0).db_path()).unwrap();
+    let (vol_m3, live, warn_s): (f64, f64, i64) = conn
+        .query_row(
+            "SELECT vol_m3, live_s, warn_s FROM minutes WHERE minute = '2026-12-24 10:00'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert!((vol_m3 * 1e9 - counted).abs() < 1.0, "{vol_m3} {counted}");
+    assert!((live - live_s).abs() < 1e-9);
+    assert_eq!(warn_s, 0);
+    let first = "WHERE t = (SELECT MIN(t) FROM seconds)";
+    let load_mm3: f64 = conn
+        .query_row(&format!("SELECT load_mm3 FROM seconds {first}"), [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert!((load_mm3 - load).abs() < 1.0, "{load_mm3} {load}");
+    let (vol_mm3, peak_mm): (f64, f64) = conn
+        .query_row(
+            &format!("SELECT vol_mm3, peak_mm FROM sensor_seconds {first} AND sensor = 1"),
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert!((vol_mm3 - figures.vol_mm3).abs() < 1.0);
+    assert_eq!(peak_mm, figures.peak_mm);
+
+    // The next connect reads the same total back.
+    let total = engine.pipeline().integrator.total_mm3;
+    engine.command(EngineCmd::Connect(serial_spec()), 21.0, at(10, 1, 1));
+    let restored = engine.pipeline().integrator.total_mm3;
+    assert!((restored - total).abs() < 1.0, "{restored} {total}");
+    // From one serial port to the next the running minute goes on.
+    let running = engine.pipeline().integrator.running_minute_vol_mm3();
+    assert!(running > 0.0);
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 22.0, at(10, 1, 2));
+    assert_eq!(engine.pipeline().integrator.running_minute_vol_mm3(), 0.0);
+    engine.command(EngineCmd::Stop, 23.0, at(10, 1, 3));
+    store.flush_and_stop();
+}
+
+#[test]
+fn a_serial_reconnect_keeps_the_warned_seconds_of_the_minute() {
+    let dir = scratch("warned");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    // No belt speed is typed: every second has a warning.
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, at(10, 0, 10));
+    engine.tick(11.0, at(10, 0, 11));
+    engine.tick(12.0, at(10, 0, 12));
+    engine.command(EngineCmd::Connect(serial_spec()), 12.5, at(10, 0, 12));
+    engine.tick(13.0, at(10, 0, 13));
+    engine.tick(14.0, at(10, 1, 0));
+    let minutes = "SELECT minute || '|' || warn_s FROM minutes";
+    stored(&dir.0, &store, minutes, &[Some("2026-12-24 10:00|3")]);
+    engine.command(EngineCmd::Stop, 15.0, at(10, 1, 1));
+    store.flush_and_stop();
+}
+
+#[test]
+fn a_pause_carries_no_simulated_figure_to_the_database() {
+    let dir = scratch("paused");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    engine.command(EngineCmd::SetSpeed(500.0), 10.0, at(10, 0, 10));
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 10.0, at(10, 0, 10));
+    // A load at the left only: the belt wanders.
+    for k in 1..=3 {
+        tick_with(&mut engine, &[1], 10.0 + f64::from(k), at(10, 0, 10 + k));
+    }
+    assert!(engine.pipeline().kpis.peak_mm > 0.0);
+    assert!(engine.pipeline().track.offset_mm() < -50.0);
+    engine.command(EngineCmd::Pause(true), 13.5, at(10, 0, 13));
+
+    engine.command(EngineCmd::Connect(serial_spec()), 14.0, at(10, 0, 14));
+    for (t, wall) in [
+        (15.0, at(10, 0, 15)),
+        (16.0, at(10, 0, 16)),
+        (17.0, at(10, 1, 0)),
+    ] {
+        tick_with(&mut engine, &[1, 2, 3], t, wall);
+    }
+    assert!(engine.pipeline().paused);
+    let (head, _) = decode(&engine.encode(17.0, at(10, 1, 0))).unwrap();
+    assert_eq!(head["kpis"]["vol_mm3"], 0.0);
+    assert_eq!(head["sensors"][0]["vol_mm3"], 0.0);
+    // No picture, so no figures of one; nothing is counted.
+    let seconds = "SELECT t FROM seconds WHERE load_mm3 IS NULL AND peak_mm IS NULL
+        AND mean_mm IS NULL AND occ_pct IS NULL AND centre_mm IS NULL
+        AND live = 0 AND vol_mm3 = 0 AND flow_mm3s = 0 AND warn = '' ORDER BY t";
+    let times = [
+        Some("2026-12-24 10:00:15"),
+        Some("2026-12-24 10:00:16"),
+        Some("2026-12-24 10:01:00"),
+    ];
+    stored(&dir.0, &store, seconds, &times);
+    stored(&dir.0, &store, "SELECT t FROM seconds ORDER BY t", &times);
+    let sensors = "SELECT CAST(COUNT(*) AS TEXT) FROM sensor_seconds
+        WHERE vol_mm3 IS NULL AND peak_mm IS NULL AND blocked = 0";
+    stored(&dir.0, &store, sensors, &[Some("9")]);
+    let all = "SELECT CAST(COUNT(*) AS TEXT) FROM sensor_seconds";
+    stored(&dir.0, &store, all, &[Some("9")]);
+    let minutes = "SELECT minute || '|' || vol_m3 || '|' || warn_s FROM minutes";
+    stored(&dir.0, &store, minutes, &[Some("2026-12-24 10:00|0.0|0")]);
+
+    // It runs again: the first tick has no flow of the simulated belt left to count.
+    engine.command(EngineCmd::Pause(false), 17.5, at(10, 1, 0));
+    tick_with(&mut engine, &[1, 2, 3], 18.0, at(10, 1, 1));
+    assert_eq!(engine.pipeline().integrator.total_mm3, 0.0);
+    let real = "SELECT t FROM seconds WHERE peak_mm > 0 AND load_mm3 > 0 AND live = 1";
+    stored(&dir.0, &store, real, &[Some("2026-12-24 10:01:01")]);
+    engine.command(EngineCmd::Stop, 19.0, at(10, 1, 2));
+    store.flush_and_stop();
 }

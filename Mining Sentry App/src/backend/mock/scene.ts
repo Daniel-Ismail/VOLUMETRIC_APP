@@ -2,7 +2,7 @@
 // surface they see and the snapshot head the engine would publish for it.
 
 import { encodeSnapshot } from "../encode";
-import type { ArrayDesc, Settings, SnapshotHead, Tile, Tone, Warning } from "../types";
+import type { ArrayDesc, EventHead, SensorHead, Settings, SnapshotHead, Tile, Tone, Warning } from "../types";
 import { fmtCompact, fmtFixed, fmtSig, g6, withSeparators } from "../../lib/format";
 import {
   TBASE,
@@ -30,6 +30,8 @@ const BOX_WIDTH_MM = 250;
 const BOX_LENGTH_MM = 300;
 const BOX_HEIGHT_MM = 360;
 const RAW_LINES = 12;
+/** The short trends of the load and the flow cover this many seconds. */
+const SPARK_S = 180;
 export const DOT = " · ";
 export const SEP = "  ·  ";
 
@@ -134,10 +136,17 @@ export interface MockState {
   spikeSinceMs: number;
   /** The spike monitor's note: what its last button did. */
   spikeNote: string;
+  /** Per sensor: set aside. */
+  aside: boolean[];
+  /** The last events, the newest first. */
+  events: EventHead[];
+  /** When each warning in force began (local ms), by key. */
+  warnSince: Record<string, number>;
 }
 
 /** The state at start: the live manual state on COM3. */
 export function newMockState(): MockState {
+  const start = localMs();
   return {
     settings: defaultSettings(),
     paused: false,
@@ -163,6 +172,13 @@ export function newMockState(): MockState {
     spikeFrom: 0,
     spikeSinceMs: localMs(),
     spikeNote: "",
+    aside: Array.from({ length: N }, () => false),
+    events: [
+      { t_ms: start, kind: "source", text: `COM3${DOT}${BAUD}` },
+      { t_ms: start - 26 * 60_000, kind: "tare", text: "tare saved → settings.json" },
+      { t_ms: start - 95 * 60_000, kind: "total", text: "Total reset" },
+    ],
+    warnSince: {},
   };
 }
 
@@ -359,7 +375,7 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
   // Warnings in the engine's order; the footer shows a command's message first, then the
   // tracking warning, else the frame counts.
   const trackWarning = track.state === "wander" || track.state === "wobble" ? track.text : null;
-  const active: Warning[] = [];
+  const active: Omit<Warning, "since_ms">[] = [];
   if (trackWarning) active.push({ key: track.state, text: trackWarning, tone: "bad" });
   const flashText = st.flash && t < st.flash.until ? st.flash.text : null;
   const footer: [string, Tone] = flashText
@@ -371,12 +387,22 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
   if (used <= 0 && !st.paused) {
     active.push({ key: "no-speed", text: `BELT SPEED NOT SET${SEP}nothing is counted`, tone: "warn" });
   }
+  const wallMs = localMs();
+  st.warnSince = Object.fromEntries(active.map((w) => [w.key, st.warnSince[w.key] ?? wallMs]));
 
   const fresh = true;
-  const sensors = Array.from({ length: N }, () => ({
+  const shares = sensorShares(xs, centres, half, st.aside);
+  const sensors = Array.from({ length: N }, (_, i): SensorHead => ({
     rate_hz: RATE_HZ,
     age_s: 0.02,
-    health: [`● ${fmtFixed(RATE_HZ, 1).padStart(4)} Hz`, "ok"] as [string, Tone],
+    health: [`● ${fmtFixed(RATE_HZ, 1).padStart(4)} Hz`, "ok"],
+    vol_mm3: volumeRow[i][1],
+    peak_mm: Math.max(...zoneH.subarray(i * RES * RES, (i + 1) * RES * RES)),
+    blocked: 0,
+    blocked_s: 0,
+    share_pct: shares[i],
+    aside: st.aside[i],
+    pos_text: positionText(i, centres[i], unit),
   }));
   const tareTest = st.tareTest
     ? (() => {
@@ -416,11 +442,13 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
     ["blocked", new Uint8Array(zones)],
     ["tare_dist", tareDist],
     ["tare_live", tareLive],
+    ["spark_load", spark(volMm3, t)],
+    ["spark_flow", spark(flow, t)],
   ];
   const head: SnapshotHead = {
     seq,
     t,
-    wall_ms: localMs(),
+    wall_ms: wallMs,
     n: N,
     res: RES,
     nx,
@@ -534,7 +562,7 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
       blocked: null,
       track: trackWarning,
       footer,
-      active,
+      active: active.map((w) => ({ ...w, since_ms: st.warnSince[w.key] })),
     },
     overlay: null,
     subtitle_3d:
@@ -545,6 +573,10 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
     palette: s.palette,
     range: { lo_mm: s.range[0], hi_mm: s.range[1], auto: s.range_auto },
     avg_used: Array.from({ length: N }, () => s.avg_samples),
+    site_name: "",
+    events_recent: st.events,
+    aside: st.aside,
+    recording_frames: st.recording ? st.framesTotal : 0,
     arrays: arrays.map(([name, a]): ArrayDesc => ({
       name,
       kind: a instanceof Float32Array ? 1 : 2,
@@ -552,6 +584,31 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
     })),
   };
   return encodeSnapshot(head, arrays);
+}
+
+/** Per sensor: its share (%) of the covered columns, split evenly where sensors overlap. */
+function sensorShares(xs: Float32Array, centres: number[], half: number, aside: boolean[]): number[] {
+  const parts = centres.map(() => 0);
+  for (const x of xs) {
+    const seen = centres.flatMap((c, i) => (!aside[i] && Math.abs(x - c) <= half + 1e-6 ? [i] : []));
+    for (const i of seen) parts[i] += 1 / seen.length;
+  }
+  const sum = parts.reduce((a, b) => a + b, 0);
+  return parts.map((p) => (sum > 0 ? (100 * p) / sum : 0));
+}
+
+/** Where a sensor sits across the belt: "left · x −300 mm". */
+function positionText(i: number, x: number, unit: Unit): string {
+  const side = i < (N - 1) / 2 ? "left" : i > (N - 1) / 2 ? "right" : "centre";
+  return `${side}${DOT}x ${x < 0 ? "−" : ""}${withUnit(Math.abs(x), unit)}`;
+}
+
+/** A trend of the last seconds that ends at `value` and swings a little before. */
+function spark(value: number, t: number): Float32Array {
+  return Float32Array.from({ length: SPARK_S }, (_, k) => {
+    const back = SPARK_S - 1 - k;
+    return value * (1 + 0.15 * (Math.sin((t - back) / 9) - Math.sin(t / 9)));
+  });
 }
 
 /** A length with the unit's name, as the tracking texts write it: "12 mm". */

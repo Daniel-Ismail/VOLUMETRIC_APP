@@ -73,7 +73,7 @@ impl Array<'_> {
     }
 }
 
-/// Frame rate, age and card status of one sensor.
+/// Frame rate, age, card status and figures of one sensor.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct SensorHead {
     pub rate_hz: f64,
@@ -81,6 +81,20 @@ pub struct SensorHead {
     pub age_s: Option<f64>,
     /// The card's status line ("● 15.0 Hz", "● NO DATA 3s", "○ no data").
     pub health: (String, String),
+    /// Volume it sees on its own (mm³) at the last render.
+    pub vol_mm3: f64,
+    /// Its highest zone (mm) at the last render.
+    pub peak_mm: f64,
+    /// Its blocked zones.
+    pub blocked: u32,
+    /// How long its longest-blocked zone has been so (s), 0 without one.
+    pub blocked_s: f64,
+    /// Its share of the fused surface (%) at the last render.
+    pub share_pct: f64,
+    /// Left out of the surface and of every figure except its own.
+    pub aside: bool,
+    /// "left · x −300 mm".
+    pub pos_text: String,
 }
 
 /// The key-figure strip as the viewer writes it.
@@ -219,14 +233,17 @@ pub struct Warning {
     pub text: String,
     /// The lower-case name of its [`Tone`].
     pub tone: String,
+    /// When it began (unix ms of the local wall time).
+    pub since_ms: i64,
 }
 
 impl Warning {
-    pub fn new(key: &str, text: String, t: Tone) -> Warning {
+    pub fn new(key: &str, text: String, t: Tone, since_ms: i64) -> Warning {
         Warning {
             key: key.to_string(),
             text,
             tone: tone(t),
+            since_ms,
         }
     }
 }
@@ -242,6 +259,16 @@ pub struct WarningsHead {
     pub footer: (String, String),
     /// Every warning in force; the interface toasts each new key.
     pub active: Vec<Warning>,
+}
+
+/// Something that happened: a tare test, a total reset, a recording, ...
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct EventHead {
+    /// Unix ms of the local wall time.
+    pub t_ms: i64,
+    /// "tare", "total", "source", "recording", "settings", "export" or "sensor".
+    pub kind: String,
+    pub text: String,
 }
 
 /// The colour range of the height views.
@@ -305,6 +332,14 @@ pub struct SnapshotHead {
     pub range: RangeHead,
     /// Per sensor: frames the AVG view averages.
     pub avg_used: Vec<u32>,
+    /// The site's name, empty when not set.
+    pub site_name: String,
+    /// The last events, the newest first, at most 8.
+    pub events_recent: Vec<EventHead>,
+    /// Per sensor: set aside.
+    pub aside: Vec<bool>,
+    /// Frames written by the running recording, 0 without one.
+    pub recording_frames: u64,
     pub arrays: Vec<ArrayDesc>,
 }
 
@@ -376,6 +411,10 @@ impl Default for SnapshotHead {
             palette: String::new(),
             range: RangeHead::default(),
             avg_used: Vec::new(),
+            site_name: String::new(),
+            events_recent: Vec::new(),
+            aside: Vec::new(),
+            recording_frames: 0,
             arrays: Vec::new(),
         }
     }

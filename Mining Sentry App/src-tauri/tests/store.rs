@@ -46,9 +46,9 @@ fn second(t: NaiveDateTime) -> SecondRow {
         vol_mm3: 1.5e6,
         live: true,
         centre_mm: None,
-        peak_mm: 120.0,
-        mean_mm: 40.0,
-        occ_pct: 55.0,
+        peak_mm: Some(120.0),
+        mean_mm: Some(40.0),
+        occ_pct: Some(55.0),
         load_mm3: None,
         warn: String::new(),
     }
@@ -261,7 +261,7 @@ fn disabled_handle_writes_nothing() {
         warn_s: 0,
     });
     handle.send(StoreMsg::Second(second(at(3, 9, 0, 0))));
-    handle.send(StoreMsg::Flush);
+    handle.flush(Duration::ZERO);
     assert_eq!(handle.dropped(), 0);
     let started = std::time::Instant::now();
     handle.flush_and_stop();
@@ -367,7 +367,7 @@ fn failed_batches_are_dropped_after_three_tries() {
     // Flushes queued together are taken as one write, so each one waits for the error line of
     // the try before; the third failure drops both messages.
     for tries in 1..=3 {
-        handle.send(StoreMsg::Flush);
+        handle.flush(Duration::ZERO);
         let started = Instant::now();
         while error_lines(&log_path) < tries {
             assert!(started.elapsed() < Duration::from_secs(3));
@@ -436,7 +436,7 @@ fn stop_gives_up_after_two_seconds_when_the_disk_is_stuck() {
         row: minute(7, 9, 0, 1.0, None),
         warn_s: 0,
     });
-    handle.send(StoreMsg::Flush);
+    handle.flush(Duration::ZERO);
     std::thread::sleep(Duration::from_millis(300));
     let counter = handle.clone();
     let started = Instant::now();
@@ -472,7 +472,7 @@ fn a_slow_write_is_followed_by_one_batch_for_the_backlog() {
     let lock = lock_writes(&path);
     let locked_at = Instant::now();
     handle.send(StoreMsg::Second(second(at(8, 9, 0, 0))));
-    handle.send(StoreMsg::Flush);
+    handle.flush(Duration::ZERO);
     std::thread::sleep(Duration::from_millis(200));
     // Queued while the first write waits for the disk for longer than a second.
     for s in 1..=4 {
@@ -564,8 +564,8 @@ fn sensor_second(t: NaiveDateTime, sensor: u8) -> SensorSecondRow {
     SensorSecondRow {
         t_wall: t,
         sensor,
-        vol_mm3: 1000.0 * f64::from(sensor),
-        peak_mm: 80.0,
+        vol_mm3: Some(1000.0 * f64::from(sensor)),
+        peak_mm: Some(80.0),
         blocked: 2,
         rate_hz: 14.5,
     }
@@ -671,7 +671,7 @@ fn sensor_seconds_warnings_and_events_persist() {
             StoreMsg::SensorSeconds((1..=3).map(|k| sensor_second(t, k)).collect()),
             // The same second again replaces the row.
             StoreMsg::SensorSeconds(vec![SensorSecondRow {
-                vol_mm3: 7.5,
+                vol_mm3: Some(7.5),
                 ..sensor_second(t, 2)
             }]),
             warning_begin("wander", t),
@@ -878,5 +878,115 @@ fn sum_minutes_since_and_trim_cover_the_new_tables() {
             ),
         ]
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sum_since_starts_inside_the_minute() {
+    let dir = scratch("sum-since");
+    let mut store = Store::open(&dir.join("mining_sentry.db")).unwrap();
+    let minute_msg = |m, vol| StoreMsg::Minute {
+        row: MinuteRow {
+            live_s: 60.0,
+            ..minute(13, 10, m, vol, None)
+        },
+        warn_s: 0,
+    };
+    let second_msg = |m, s, vol_mm3, live| {
+        StoreMsg::Second(SecondRow {
+            vol_mm3,
+            live,
+            ..second(at(13, 10, m, s))
+        })
+    };
+    store
+        .apply(&[
+            minute_msg(0, 5.0),
+            minute_msg(1, 2.0),
+            minute_msg(2, 1.0),
+            second_msg(0, 29, 4e9, true),
+            second_msg(0, 30, 0.25e9, true),
+            second_msg(0, 31, 0.0, false),
+            second_msg(0, 59, 0.5e9, true),
+            second_msg(1, 0, 9e9, true),
+        ])
+        .unwrap();
+    let sum = |h, m, s| store.sum_since(at(13, h, m, s)).unwrap();
+    // The seconds from 10:00:30 on, then the whole minutes 10:01 and 10:02.
+    assert_eq!(sum(10, 0, 30), (3.75, 122.0));
+    assert_eq!(sum(10, 0, 0), (7.75, 123.0));
+    // Seconds of the minute are there, but none from the start on.
+    assert_eq!(sum(10, 1, 30), (1.0, 60.0));
+    // No seconds left of the minute: the whole minute counts.
+    assert_eq!(sum(10, 2, 30), (1.0, 60.0));
+    assert_eq!(sum(9, 59, 10), (8.0, 180.0));
+    assert_eq!(sum(11, 0, 0), (0.0, 0.0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sum_since_counts_the_minutes_without_a_row_from_their_seconds() {
+    let dir = scratch("sum-running");
+    let mut store = Store::open(&dir.join("mining_sentry.db")).unwrap();
+    let second_msg = |m, s, vol_mm3| {
+        StoreMsg::Second(SecondRow {
+            vol_mm3,
+            ..second(at(13, 10, m, s))
+        })
+    };
+    let seconds = [
+        second_msg(0, 10, 16e9),
+        second_msg(0, 30, 0.25e9),
+        second_msg(0, 50, 0.5e9),
+        second_msg(1, 5, 1e9),
+        second_msg(1, 10, 2e9),
+        second_msg(2, 0, 4e9),
+    ];
+    store.apply(&seconds).unwrap();
+    // The volume in whole mm³ and the counted seconds.
+    let sum = |store: &Store, h, m, s| {
+        let (m3, live_s) = store.sum_since(at(13, h, m, s)).unwrap();
+        ((m3 * 1e9).round(), live_s)
+    };
+    // No minute is stored yet: every second from the start on.
+    assert_eq!(sum(&store, 10, 0, 30), (7.75e9, 5.0));
+    let row = MinuteRow {
+        live_s: 60.0,
+        ..minute(13, 10, 0, 100.0, None)
+    };
+    store.apply(&[StoreMsg::Minute { row, warn_s: 0 }]).unwrap();
+    // The row of 10:00 is not counted beside its seconds.
+    assert_eq!(sum(&store, 10, 0, 30), (7.75e9, 5.0));
+    assert_eq!(sum(&store, 10, 1, 10), (6e9, 2.0));
+    // From before 10:00: its row, then the seconds of the minutes after it.
+    assert_eq!(sum(&store, 9, 59, 0), (107e9, 63.0));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_flush_waits_for_queued_rows() {
+    let dir = scratch("flush");
+    let path = dir.join("mining_sentry.db");
+    let log = Logger::open(&dir.join("test.log"));
+    let limit = Duration::from_secs(2);
+    let handle = StoreHandle::spawn(Store::open(&path).unwrap(), log);
+    for s in 0..50 {
+        handle.send(StoreMsg::Second(second(at(13, 10, 0, s))));
+    }
+    assert!(handle.flush(limit));
+    assert_eq!(count(&path, "seconds"), 50);
+
+    // A write that cannot be made is no answer; the rows follow with the next one.
+    let lock = lock_writes(&path);
+    handle.send(StoreMsg::Second(second(at(13, 10, 0, 50))));
+    assert!(!handle.flush(Duration::from_millis(100)));
+    drop(lock);
+    assert!(handle.flush(Duration::from_secs(5)));
+    assert_eq!(count(&path, "seconds"), 51);
+
+    let ended = handle.clone();
+    handle.flush_and_stop();
+    assert!(!ended.flush(limit), "the thread is gone");
+    assert!(StoreHandle::disabled().flush(limit));
     let _ = fs::remove_dir_all(&dir);
 }

@@ -789,6 +789,21 @@ impl Pipeline {
         self.view_new = true;
     }
 
+    /// Forgets the figures of the last render, the measured motion and the load centre with
+    /// its swing, as before the first frame. The settings, the total and the picture stay.
+    pub fn forget_figures(&mut self) {
+        self.kpis = kpis::compute(&[], &self.geo, DEADBAND_MM, Vec::new());
+        self.sensor_figures = vec![SensorFigures::default(); self.n];
+        self.xsec_mm2 = 0.0;
+        self.flow_mm3s = 0.0;
+        self.motion = BeltMotion::new(self.geo.zone, self.res);
+        self.speed.live = None;
+        let old = &self.track;
+        let mut track = BeltTrack::new(old.max_mm, old.wobble_mm, old.window_s, old.tau_s);
+        track.ref_mm = old.ref_mm;
+        self.track = track;
+    }
+
     // ---- RAW DATA ----
 
     /// The AVG view of `sensor`: per zone the mean distance (mm, as the board sends

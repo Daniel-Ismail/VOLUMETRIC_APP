@@ -657,6 +657,18 @@ impl ZoneFilter {
         self.blocked.iter().flatten().copied().collect()
     }
 
+    /// How long (s) the longest-blocked zone of `sensor` has been removed at `now`, 0 when it
+    /// has none.
+    pub fn blocked_age(&self, sensor: usize, now: f64) -> f64 {
+        let rr = self.res * self.res;
+        self.blocked
+            .get(sensor)
+            .into_iter()
+            .flatten()
+            .map(|z| now - self.bad_since[sensor * rr + z.row * self.res + z.col])
+            .fold(0.0, f64::max)
+    }
+
     /// Some sensor has at least [`DIRTY_FRAC`] of its zones blocked (as
     /// [`FilterOutput::dirty`], also after [`ZoneFilter::update_blocked`]).
     pub fn dirty(&self) -> bool {

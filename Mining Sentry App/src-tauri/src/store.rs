@@ -82,12 +82,12 @@ pub struct SecondRow {
     pub live: bool,
     /// Load-centre offset (mm), None when no load was seen.
     pub centre_mm: Option<f64>,
-    /// Highest load height (mm).
-    pub peak_mm: f64,
+    /// Highest load height (mm); None, as the next two, when the second had no picture.
+    pub peak_mm: Option<f64>,
     /// Mean load height (mm).
-    pub mean_mm: f64,
+    pub mean_mm: Option<f64>,
     /// Share of the belt covered by load (%).
-    pub occ_pct: f64,
+    pub occ_pct: Option<f64>,
     /// Volume lying on the belt under the sensors (mm³), None when not known.
     pub load_mm3: Option<f64>,
     /// The warnings standing in the second, empty for none.
@@ -101,10 +101,10 @@ pub struct SensorSecondRow {
     pub t_wall: NaiveDateTime,
     /// Number of the sensor as the operator sees it: S1 is 1.
     pub sensor: u8,
-    /// Volume lying on the belt under the sensor (mm³).
-    pub vol_mm3: f64,
-    /// Highest load height the sensor sees (mm).
-    pub peak_mm: f64,
+    /// Volume lying on the belt under the sensor (mm³), None when the second had no picture.
+    pub vol_mm3: Option<f64>,
+    /// Highest load height the sensor sees (mm), None as the volume.
+    pub peak_mm: Option<f64>,
     /// Blocked zones.
     pub blocked: u32,
     /// Frame rate (Hz).
@@ -125,7 +125,7 @@ pub struct RecordingRow {
 }
 
 /// A message to the store thread.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum StoreMsg {
     /// Insert (or replace) the row of a second.
     Second(SecondRow),
@@ -163,8 +163,9 @@ pub enum StoreMsg {
         retention_days: u32,
         now: NaiveDateTime,
     },
-    /// Write what is pending now.
-    Flush,
+    /// Write what is pending now and answer once everything queued before is committed; a
+    /// failed write drops the sender without an answer. See [`StoreHandle::flush`].
+    Flush(Sender<()>),
     /// Write what is pending and end the thread.
     Stop,
 }
@@ -172,7 +173,7 @@ pub enum StoreMsg {
 impl StoreMsg {
     /// Flush and Stop are instructions to the thread, not data.
     fn is_data(&self) -> bool {
-        !matches!(self, StoreMsg::Flush | StoreMsg::Stop)
+        !matches!(self, StoreMsg::Flush(_) | StoreMsg::Stop)
     }
 }
 
@@ -318,6 +319,29 @@ impl Store {
             params![since.format(MINUTE_FORMAT).to_string()],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
+    }
+
+    /// Volume (m³) and counted seconds from `since` on, each minute from one table only: the
+    /// minute of `since` from its seconds, a later one from its stored row, and the minutes
+    /// after the last stored row (the running one) from their seconds. Once the retention has
+    /// taken the seconds of the minute of `since`, its stored row counts whole.
+    pub fn sum_since(&self, since: NaiveDateTime) -> rusqlite::Result<(f64, f64)> {
+        let minute = since.format(MINUTE_FORMAT).to_string();
+        let (secs_mm3, secs_live): (f64, i64) = self.conn.query_row(
+            "SELECT COALESCE(SUM(vol_mm3), 0.0), COALESCE(SUM(live), 0)
+             FROM seconds WHERE t >= ?2 AND (substr(t, 1, 16) = ?1
+                 OR substr(t, 1, 16) > (SELECT COALESCE(MAX(minute), '') FROM minutes))",
+            params![minute, since.format(TIME_FORMAT).to_string()],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let (rows_m3, rows_live): (f64, f64) = self.conn.query_row(
+            "SELECT COALESCE(SUM(vol_m3), 0.0), COALESCE(SUM(live_s), 0.0)
+             FROM minutes WHERE minute > ?1 OR (minute = ?1 AND NOT EXISTS
+                 (SELECT 1 FROM seconds WHERE t >= ?1 || ':00' AND t <= ?1 || ':59'))",
+            params![minute],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((rows_m3 + secs_mm3 * 1e-9, rows_live + secs_live as f64))
     }
 
     /// Every recording, ascending by id.
@@ -473,7 +497,7 @@ impl Store {
                 } => {
                     trim_old_rows(&tx, *retention_days, *now)?;
                 }
-                StoreMsg::Flush | StoreMsg::Stop => {}
+                StoreMsg::Flush(_) | StoreMsg::Stop => {}
             }
         }
         tx.commit()?;
@@ -530,6 +554,7 @@ impl StoreHandle {
             dropped: Arc::clone(&dropped),
             pending: Vec::new(),
             trims: Vec::new(),
+            answers: Vec::new(),
             failures: 0,
             last_apply: Instant::now(),
             stopping: false,
@@ -580,6 +605,18 @@ impl StoreHandle {
         }
     }
 
+    /// Has the thread write what is queued and waits for it: true once everything sent before
+    /// is in the database, false when that took longer than `timeout`, the write failed or the
+    /// thread has ended. A disabled handle has nothing to write: true at once.
+    pub fn flush(&self, timeout: Duration) -> bool {
+        if self.tx.is_none() {
+            return true;
+        }
+        let (answer, answered) = crossbeam_channel::bounded(1);
+        self.send(StoreMsg::Flush(answer));
+        answered.recv_timeout(timeout).is_ok()
+    }
+
     /// Messages lost because their writes failed three times in a row, or sent after the
     /// thread ended.
     pub fn dropped(&self) -> u64 {
@@ -593,7 +630,7 @@ impl StoreHandle {
 
     /// Writes what is pending and ends the thread, waiting at most 2 s for it.
     pub fn flush_and_stop(self) {
-        self.send(StoreMsg::Flush);
+        let _ = self.flush(Duration::ZERO);
         self.send(StoreMsg::Stop);
         let thread = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(thread) = thread else { return };
@@ -623,6 +660,8 @@ struct Writer {
     pending: Vec<StoreMsg>,
     /// Trims waiting for the next write; each runs in its own transaction.
     trims: Vec<(u32, NaiveDateTime)>,
+    /// The flushes the next write answers.
+    answers: Vec<Sender<()>>,
     failures: u32,
     /// When the last write ended.
     last_apply: Instant,
@@ -640,7 +679,11 @@ impl Writer {
                 rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
             match next {
-                Ok(StoreMsg::Flush) | Err(RecvTimeoutError::Timeout) => self.write(&rx),
+                Ok(StoreMsg::Flush(answer)) => {
+                    self.answers.push(answer);
+                    self.write(&rx);
+                }
+                Err(RecvTimeoutError::Timeout) => self.write(&rx),
                 Ok(StoreMsg::Stop) => self.stopping = true,
                 Err(RecvTimeoutError::Disconnected) => self.stopping = true,
                 Ok(msg) => {
@@ -665,14 +708,15 @@ impl Writer {
         }
     }
 
-    /// Adds a data message to the pending work.
+    /// Adds a data message to the pending work, a flush to those the next write answers.
     fn take(&mut self, msg: StoreMsg) {
         match msg {
             StoreMsg::Trim {
                 retention_days,
                 now,
             } => self.trims.push((retention_days, now)),
-            StoreMsg::Flush | StoreMsg::Stop => {}
+            StoreMsg::Flush(answer) => self.answers.push(answer),
+            StoreMsg::Stop => {}
             msg => self.pending.push(msg),
         }
     }
@@ -684,7 +728,7 @@ impl Writer {
             return;
         }
         while let Ok(msg) = rx.try_recv() {
-            if msg == StoreMsg::Stop {
+            if matches!(msg, StoreMsg::Stop) {
                 self.stopping = true;
                 return;
             }
@@ -692,11 +736,15 @@ impl Writer {
         }
     }
 
-    /// Writes the pending messages in one transaction, then each trim in its own.
+    /// Writes the pending messages in one transaction, answers the flushes when that worked,
+    /// then runs each trim in its own.
     fn write(&mut self, rx: &Receiver<StoreMsg>) {
         self.drain(rx);
-        if !self.pending.is_empty() {
-            self.write_pending();
+        let committed = self.pending.is_empty() || self.write_pending();
+        for answer in std::mem::take(&mut self.answers) {
+            if committed {
+                let _ = answer.send(());
+            }
         }
         for (retention_days, now) in std::mem::take(&mut self.trims) {
             if let Err(e) = self.store.trim(retention_days, now) {
@@ -708,7 +756,8 @@ impl Writer {
         self.last_apply = Instant::now();
     }
 
-    fn write_pending(&mut self) {
+    /// Writes the pending messages; false when that failed.
+    fn write_pending(&mut self) -> bool {
         let n = self.pending.len();
         match self.store.apply(&self.pending) {
             Ok(outcome) => {
@@ -719,6 +768,7 @@ impl Writer {
                     self.log
                         .warn(&format!("store: recording {id} to stop was not found"));
                 }
+                true
             }
             Err(e) if self.stopping => {
                 // The last write: there is no further try.
@@ -727,6 +777,7 @@ impl Writer {
                     "store: {n} messages dropped: the last write before stopping failed: {e}"
                 ));
                 self.pending.clear();
+                false
             }
             Err(e) => {
                 self.failures += 1;
@@ -742,6 +793,7 @@ impl Writer {
                     self.pending.clear();
                     self.failures = 0;
                 }
+                false
             }
         }
     }

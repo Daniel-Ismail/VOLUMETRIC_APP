@@ -1,6 +1,6 @@
 //! Every status text the screen shows that is composed from the measurement state: the
 //! BELT tab tiles, the header pills, the 3D overlay, the sensor health cards, the outlier
-//! counter, the footer, the 3D subtitle and the tare tab label.
+//! counter, the footer, the 3D subtitle, the sensor positions and the tare tab label.
 //!
 //! The interface shows these strings as they are; the wording, spacing and middle dots
 //! (U+00B7, two spaces each side inside tile texts, one in the pills) match the viewer.
@@ -524,6 +524,21 @@ pub fn subtitle_3d(geo: &Geometry, unit: Unit, tare_exists: bool, tare_on: bool)
         geo.ny,
         geo.nx
     )
+}
+
+/// Where `sensor` (from 0, of `n`) sits across the belt, its centre at `sx_mm`:
+/// "left · x −300 mm", "centre · x 0 mm", "right · x 300 mm".
+pub fn sensor_position_text(sensor: usize, n: usize, sx_mm: f64, unit: Unit) -> String {
+    let side = if sensor < n / 2 {
+        "left"
+    } else if n % 2 == 1 && sensor == n / 2 {
+        "centre"
+    } else {
+        "right"
+    };
+    let sign = if sx_mm < 0.0 { "\u{2212}" } else { "" };
+    let x = length_text(sx_mm.abs(), unit, None);
+    format!("{side} · x {sign}{x} {}", unit.name())
 }
 
 /// The TARE tab button: the progress of a running test, else a filled dot for a tare in

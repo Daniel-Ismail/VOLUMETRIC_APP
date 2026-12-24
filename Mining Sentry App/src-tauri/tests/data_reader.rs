@@ -30,9 +30,9 @@ fn second_msgs(i: u32) -> [StoreMsg; 2] {
             vol_mm3: x,
             live: i.is_multiple_of(2),
             centre_mm: None,
-            peak_mm: f64::from(i % 400),
-            mean_mm: 40.0,
-            occ_pct: 55.0,
+            peak_mm: Some(f64::from(i % 400)),
+            mean_mm: Some(40.0),
+            occ_pct: Some(55.0),
             load_mm3: Some(2.0 * x),
             warn: if i.is_multiple_of(10) { "wander" } else { "" }.to_string(),
         }),
@@ -41,8 +41,8 @@ fn second_msgs(i: u32) -> [StoreMsg; 2] {
                 .map(|k| SensorSecondRow {
                     t_wall: t,
                     sensor: k + 1,
-                    vol_mm3: 10.0 * x + f64::from(k),
-                    peak_mm: f64::from(k),
+                    vol_mm3: Some(10.0 * x + f64::from(k)),
+                    peak_mm: Some(f64::from(k)),
                     blocked: u32::from(k),
                     rate_hz: 14.5,
                 })

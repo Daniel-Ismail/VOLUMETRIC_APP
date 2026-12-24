@@ -172,6 +172,32 @@ fn restore_sets_the_totals_and_keeps_the_minute() {
 }
 
 #[test]
+fn drop_minute_empties_the_minute_and_keeps_the_total() {
+    let wall = at(10, 0, 0, 0);
+    let mut i = Integrator::new(wall);
+    for s in 0..4 {
+        i.step(f64::from(s), at(10, 0, s, 0), true, 1000.0, 2000.0, None);
+    }
+    i.note_offset(2.0);
+    i.drop_minute();
+    assert_eq!(i.running_minute_vol_mm3(), 0.0);
+    assert!(close(i.total_mm3, 3000.0));
+    assert!(close(i.total_live_s, 3.0));
+    assert_eq!(i.total_since, wall);
+    assert_eq!(i.minute(), Some(wall));
+
+    // The minute's row has only what came after, one second of it.
+    i.step(4.0, at(10, 0, 4, 0), true, 1000.0, 2000.0, None);
+    let row = i.step(5.0, at(10, 1, 0, 0), true, 1000.0, 2000.0, None);
+    let row = row.expect("the minute ended");
+    assert_eq!(row.minute, wall);
+    assert!(close(row.vol_m3 * 1e9, 1000.0));
+    assert!(close(row.live_s, 1.0));
+    assert_eq!(row.centre_mm, None);
+    assert!(close(i.total_mm3, 5000.0));
+}
+
+#[test]
 fn a_future_since_never_triggers_a_daily_reset() {
     let wall = at(10, 0, 0, 0);
     let since = wall + Duration::days(1);

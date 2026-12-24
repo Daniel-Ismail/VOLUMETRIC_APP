@@ -798,3 +798,38 @@ fn the_history_keeps_load_and_flow_per_second() {
     assert_eq!(p.spark(100.5, 2).0[1], want[0].1 as f32);
     assert!(p.spark(104.3, 0).0.is_empty());
 }
+
+#[test]
+fn forget_figures_clears_what_the_last_frames_and_render_gave() {
+    let mut p = pipeline();
+    p.track.max_mm = 70.0;
+    p.track.wobble_mm = 40.0;
+    p.track.ref_mm = 12.0;
+    p.set_speed(500.0);
+    p.push_frame(flat(1, 8, 500.0), 0.0);
+    p.tick(0.0, wall0());
+    p.render(0.0);
+    assert!(p.kpis.vol_mm3 > 0.0 && p.flow_mm3s > 0.0);
+    assert!(p.track.offset_mm().is_finite());
+    p.motion.speed_mms = 260.0;
+    p.integrator.total_mm3 = 5.0;
+
+    p.forget_figures();
+    let fresh = pipeline();
+    assert_eq!(p.kpis.peak_mm, 0.0);
+    assert_eq!(
+        (p.kpis.vol_mm3, p.kpis.mean_mm, p.kpis.occ_pct),
+        (0.0, 0.0, 0.0)
+    );
+    assert_eq!(p.sensor_figures, fresh.sensor_figures);
+    assert_eq!((p.xsec_mm2, p.flow_mm3s), (0.0, 0.0));
+    assert!(p.track.offset_mm().is_nan());
+    assert!(!p.motion.speed_mms.is_finite() || p.motion.speed_mms == 0.0);
+    // The limits, the set centre, the typed speed and the total stay.
+    assert_eq!(
+        (p.track.max_mm, p.track.wobble_mm, p.track.ref_mm),
+        (70.0, 40.0, 12.0)
+    );
+    assert_eq!(p.speed.used(), 500.0);
+    assert_eq!(p.integrator.total_mm3, 5.0);
+}

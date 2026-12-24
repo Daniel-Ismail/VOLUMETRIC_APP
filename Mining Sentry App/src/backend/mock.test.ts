@@ -125,7 +125,7 @@ test("a wandering load is a wander warning", async () => {
   const s = await latest(b);
   expect(s.track.state).toBe("wander");
   expect(s.warnings.track).toBe(s.track.text);
-  expect(s.warnings.active).toContainEqual({ key: "wander", text: s.track.text, tone: "bad" });
+  expect(s.warnings.active).toContainEqual({ key: "wander", text: s.track.text, tone: "bad", since_ms: expect.any(Number) });
   expect(s.warnings.footer).toEqual([s.track.text, "bad"]);
 });
 

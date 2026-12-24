@@ -19,7 +19,7 @@
 //! snapshot and the data of the dashboard and the spike monitor in `engine_data.rs`, and the
 //! export actions in [`crate::exports`].
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,11 +30,11 @@ use arc_swap::ArcSwap;
 use chrono::{Local, NaiveDate, NaiveDateTime};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError};
 use mining_sentry_core::filter::{FillMode, FilterSettings};
-use mining_sentry_core::flow::MinuteRow;
+use mining_sentry_core::flow::{MinuteRow, daily_reset_due};
 use mining_sentry_core::history::VolumeLog;
 use mining_sentry_core::pipeline::{AVG_MAX, Pipeline, RENDER_FPS};
 use mining_sentry_core::settings::{Palette, RawView, Settings, SpeedMode};
-use mining_sentry_core::status::LinkState;
+use mining_sentry_core::status::{LinkState, belt_state};
 use mining_sentry_core::tare::TestMode;
 use mining_sentry_core::track::TrackState;
 use mining_sentry_core::units::{TimeBase, Unit, length_text};
@@ -42,14 +42,15 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::args::Args;
+use crate::engine_data::local_ms;
 use crate::engine_rec::Recording;
 use crate::engine_source::not_connected;
 use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::settings_file::save_settings;
-use crate::snapshot::empty;
+use crate::snapshot::{EventHead, Warning, empty};
 use crate::sources::{Clock, DemoGeometry, Reader, SourceKind};
-use crate::store::{SecondRow, Store, StoreHandle, StoreMsg};
+use crate::store::{SecondRow, SensorSecondRow, Store, StoreHandle, StoreMsg};
 
 /// Time between two ticks.
 const TICK: Duration = Duration::from_millis(30);
@@ -69,6 +70,8 @@ const STOP_LIMIT: Duration = Duration::from_secs(3);
 pub(crate) const TARE_LOG_LINES: usize = 10;
 /// Events waiting for the interface; beyond this new ones are dropped.
 const EVENTS_MAX: usize = 256;
+/// Events the snapshot carries.
+const EVENTS_RECENT: usize = 8;
 /// Footer messages stay this long (s).
 const FLASH_S: f64 = 4.0;
 pub(crate) const FLASH_MODE_S: f64 = 5.0;
@@ -151,6 +154,18 @@ pub enum EngineCmd {
     RecordingStop(Sender<Result<String, String>>),
     /// A PNG picture of the window to save in the export folder.
     SavePng(Vec<u8>, Sender<Result<String, String>>),
+    /// Leaves a sensor (from 0) out of the surface and of every figure except its own, or
+    /// takes it back.
+    SetAside {
+        sensor: usize,
+        on: bool,
+        reply: Sender<String>,
+    },
+    /// Deletes a finished recording: its row and both its files.
+    RecordingDelete {
+        id: i64,
+        reply: Sender<Result<String, String>>,
+    },
     SetAvgSamples(u32),
     SetRawView(RawView),
     /// A footer message for this many seconds.
@@ -361,7 +376,7 @@ pub struct Engine {
     last_render: f64,
     last_status: f64,
     last_slow: f64,
-    last_total_mm3: f64,
+    pub(crate) last_total_mm3: f64,
     date: NaiveDate,
     pub(crate) rec: Option<Recording>,
     pub(crate) flash: Option<(String, f64)>,
@@ -371,6 +386,16 @@ pub struct Engine {
     pub(crate) spike_note: String,
     pub(crate) dash_note: String,
     pub(crate) raw_panels: RawPanels,
+    /// The warnings whose spans are open: their texts and when they began.
+    pub(crate) warn_open: BTreeMap<String, (String, NaiveDateTime)>,
+    /// The last events, the newest first.
+    pub(crate) events_recent: VecDeque<EventHead>,
+    /// The renders of the running second: the sum of the load on the belt (mm³), their number.
+    sec_load: (f64, u32),
+    /// The same per sensor: the sum of its volume (mm³), the renders, its highest peak (mm).
+    sec_sensor: Vec<(f64, u32, f64)>,
+    /// Seconds of the running minute with a warning.
+    minute_warn_s: u32,
     pub(crate) seq: u64,
     shared: Arc<Shared>,
     events_tx: Sender<EngineEvent>,
@@ -381,7 +406,7 @@ impl Engine {
     /// An engine with no source yet, its pipeline built from `settings` and the arguments'
     /// sensor count and mesh. A belt height or spacing the geometry cannot take (a guard: the
     /// command line and the settings file keep both in range) gives way to the defaults,
-    /// with a warning.
+    /// with a warning. A total whose start is not known starts now.
     /// `settings_message`, the line [`crate::settings_file::load_settings`] composes when the
     /// settings file cannot be read, opens the tare log as it is, without a time stamp.
     pub fn new(
@@ -420,6 +445,15 @@ impl Engine {
                 None
             }
         };
+        if settings.total_since.is_none() {
+            settings.total_since = Some(wall);
+            // A file that could not be read stays as it is until something is changed.
+            if settings_message.is_none()
+                && let Err(e) = save_settings(&paths.settings_path(), &settings)
+            {
+                log.warn(&format!("could not save the settings: {e}"));
+            }
+        }
         let (events_tx, events_rx) = crossbeam_channel::bounded(EVENTS_MAX);
         let shared = Arc::new(Shared {
             snap: ArcSwap::from_pointee(empty(0)),
@@ -461,6 +495,11 @@ impl Engine {
             spike_note: String::new(),
             dash_note: String::new(),
             raw_panels: RawPanels::default(),
+            warn_open: BTreeMap::new(),
+            events_recent: VecDeque::with_capacity(EVENTS_RECENT),
+            sec_load: (0.0, 0),
+            sec_sensor: vec![(0.0, 0, 0.0); n],
+            minute_warn_s: 0,
             seq: 0,
             shared,
             events_tx,
@@ -568,26 +607,41 @@ impl Engine {
         }
     }
 
-    /// Renders the picture at `now`.
+    /// Renders the picture at `now`; its figures count in the row of the second.
     pub fn render(&mut self, now: f64) {
         self.pipe.render(now);
         self.last_render = now;
+        self.sec_load.0 += self.pipe.kpis.vol_mm3;
+        self.sec_load.1 += 1;
+        for (sec, figures) in self.sec_sensor.iter_mut().zip(&self.pipe.sensor_figures) {
+            sec.0 += figures.vol_mm3;
+            sec.1 += 1;
+            sec.2 = sec.2.max(figures.peak_mm);
+        }
     }
 
     /// A finished minute: into the volume history and the store.
     fn minute_row(&mut self, row: MinuteRow) {
         self.store.send(StoreMsg::Minute {
             row: row.clone(),
-            warn_s: 0,
+            warn_s: std::mem::take(&mut self.minute_warn_s),
         });
         self.vlog.append(row);
     }
 
-    /// The once-a-second work: blocked zones and the trend sample, the row of the second,
-    /// the recording's key figures and flush, the dropped-frame count, the daily trim.
+    /// The once-a-second work: blocked zones and the trend sample, the rows of the
+    /// second, the recording's key figures and flush, the daily reset of the total, the
+    /// dropped-frame count, the daily trim.
     fn slow(&mut self, now: f64, wall: NaiveDateTime) {
         self.pipe.slow(now);
         let live = self.live_figures(now);
+        let warn = self.warnings_now(now, wall);
+        if !warn.is_empty() {
+            self.minute_warn_s += 1;
+        }
+        // A second without a render has no figures of the picture: they would be older ones.
+        let (load_sum, renders) = std::mem::take(&mut self.sec_load);
+        let rendered = renders > 0;
         let p = &self.pipe;
         let running = p.running();
         let total = p.integrator.total_mm3;
@@ -603,14 +657,16 @@ impl Engine {
             speed_mms: p.speed.used(),
             vol_mm3: vol,
             live: running,
-            centre_mm: live.offset_mm,
-            peak_mm: p.kpis.peak_mm,
-            mean_mm: p.kpis.mean_mm,
-            occ_pct: p.kpis.occ_pct,
-            load_mm3: None,
-            warn: String::new(),
+            centre_mm: live.offset_mm.filter(|_| rendered),
+            peak_mm: rendered.then_some(p.kpis.peak_mm),
+            mean_mm: rendered.then_some(p.kpis.mean_mm),
+            occ_pct: rendered.then_some(p.kpis.occ_pct),
+            load_mm3: rendered.then(|| load_sum / f64::from(renders)),
+            warn,
         }));
+        self.sensor_seconds(now, wall);
         self.record_kpis(now, wall);
+        self.daily_reset(wall);
         if self.dropped_frames != self.dropped_logged {
             self.log.warn(&format!(
                 "{} frames dropped: the reader delivered more than {DRAIN_FRAMES_MAX} at once",
@@ -624,6 +680,114 @@ impl Engine {
         }
     }
 
+    /// The keys of the warnings in force, joined by ",".
+    fn warnings_now(&self, now: f64, wall: NaiveDateTime) -> String {
+        let s = &self.settings;
+        let differs = belt_state(&self.pipe, now, s.units, s.time_base, wall).differs;
+        let active = self.warnings_head(now, wall, differs).active;
+        let keys: Vec<String> = active.into_iter().map(|w| w.key).collect();
+        keys.join(",")
+    }
+
+    /// The rows of the sensors in the second that ends: the figures of its renders, none
+    /// of the picture without one.
+    fn sensor_seconds(&mut self, now: f64, wall: NaiveDateTime) {
+        let blocked = self.blocked_counts();
+        let p = &self.pipe;
+        let mut rows = Vec::with_capacity(p.n);
+        for (k, sec) in self.sec_sensor.iter_mut().enumerate() {
+            let (vol_sum, renders, peak) = std::mem::take(sec);
+            rows.push(SensorSecondRow {
+                t_wall: wall,
+                sensor: (k + 1) as u8,
+                vol_mm3: (renders > 0).then(|| vol_sum / f64::from(renders)),
+                peak_mm: (renders > 0).then_some(peak),
+                blocked: blocked[k],
+                rate_hz: p.rate_hz(k, now),
+            });
+        }
+        self.store.send(StoreMsg::SensorSeconds(rows));
+    }
+
+    /// Forgets the renders of the running second.
+    pub(crate) fn drop_second(&mut self) {
+        self.sec_load = (0.0, 0);
+        self.sec_sensor.fill((0.0, 0, 0.0));
+    }
+
+    /// Empties the running minute, its warned seconds too.
+    pub(crate) fn drop_minute(&mut self) {
+        self.pipe.integrator.drop_minute();
+        self.minute_warn_s = 0;
+    }
+
+    // ---- The total ----
+
+    /// The simulated belt or a replay is the source: nothing of it is kept.
+    pub(crate) fn simulated(&self) -> bool {
+        matches!(self.kind, Some(SourceKind::Demo | SourceKind::Replay))
+    }
+
+    /// Starts the total again at `since` with the event `text`. The start is saved, except
+    /// for the simulated belt and a replay: their total lives in memory only, and the saved
+    /// start belongs to the material counted through the serial port.
+    fn restart_total(&mut self, since: NaiveDateTime, text: &str, wall: NaiveDateTime) {
+        self.pipe.reset_total(since);
+        self.last_total_mm3 = 0.0;
+        if !self.simulated() {
+            self.settings.total_since = Some(since);
+            self.save_settings();
+        }
+        self.event("total", text, wall);
+    }
+
+    /// Starts the total again at the daily reset time once it has passed.
+    fn daily_reset(&mut self, wall: NaiveDateTime) {
+        let since = if self.simulated() {
+            Some(self.pipe.integrator.total_since)
+        } else {
+            self.settings.total_since
+        };
+        if let (Some(hhmm), Some(since)) = (self.settings.daily_reset, since)
+            && let Some(due) = daily_reset_due(hhmm, since, wall)
+        {
+            self.restart_total(due, "Daily total reset", wall);
+        }
+    }
+
+    // ---- Warning spans ----
+
+    /// Opens the span of each warning of `active` that has none and ends the spans of those
+    /// gone.
+    fn update_spans(&mut self, active: &[Warning], wall: NaiveDateTime) {
+        let gone: Vec<String> = self
+            .warn_open
+            .keys()
+            .filter(|key| !active.iter().any(|w| w.key == **key))
+            .cloned()
+            .collect();
+        for key in gone {
+            self.warn_open.remove(&key);
+            self.store.send(StoreMsg::WarningEnd { key, ended: wall });
+        }
+        for w in active {
+            if self.warn_open.contains_key(&w.key) {
+                continue;
+            }
+            self.warn_open.insert(w.key.clone(), (w.text.clone(), wall));
+            self.store.send(StoreMsg::WarningBegin {
+                key: w.key.clone(),
+                text: w.text.clone(),
+                began: wall,
+            });
+        }
+    }
+
+    /// Ends every open span, before the store changes with the source.
+    pub(crate) fn end_spans(&mut self, wall: NaiveDateTime) {
+        self.update_spans(&[], wall);
+    }
+
     /// Asks the store to drop the seconds older than the retention.
     fn trim(&mut self, wall: NaiveDateTime) {
         self.store_serial.send(StoreMsg::Trim {
@@ -632,14 +796,30 @@ impl Engine {
         });
     }
 
-    /// Encodes and publishes a snapshot.
+    /// Encodes and publishes a snapshot; the warning spans follow the warnings it carries.
     fn publish(&mut self, now: f64, wall: NaiveDateTime) {
-        let bytes = self.encode(now, wall);
+        let (bytes, active) = self.encode_with_warnings(now, wall);
+        self.update_spans(&active, wall);
         self.shared.snap.store(Arc::new(bytes));
         self.shared.seq.store(self.seq, Ordering::Release);
     }
 
     // ---- Output ----
+
+    /// Something that happened: into the snapshot's last events and the store.
+    pub(crate) fn event(&mut self, kind: &str, text: &str, wall: NaiveDateTime) {
+        self.events_recent.truncate(EVENTS_RECENT - 1);
+        self.events_recent.push_front(EventHead {
+            t_ms: local_ms(wall),
+            kind: kind.to_string(),
+            text: text.to_string(),
+        });
+        self.store.send(StoreMsg::Event {
+            t: wall,
+            kind: kind.to_string(),
+            text: text.to_string(),
+        });
+    }
 
     /// A footer message for `secs` seconds.
     pub(crate) fn flash(&mut self, text: &str, secs: f64, now: f64) {
@@ -681,8 +861,7 @@ impl Engine {
             EngineCmd::Connect(spec) => self.connect(spec, now, wall),
             EngineCmd::Pause(on) => self.pipe.set_paused(on),
             EngineCmd::ResetTotal => {
-                self.pipe.reset_total(wall);
-                self.last_total_mm3 = 0.0;
+                self.restart_total(wall, "Total reset", wall);
                 self.flash("total reset", FLASH_S, now);
                 self.dash_note = "total reset".into();
             }
@@ -781,7 +960,7 @@ impl Engine {
             }
             EngineCmd::Flash(text, secs) => self.flash(&text, secs, now),
             EngineCmd::SettingsPatch(patch, reply) => {
-                let _ = reply.send(self.settings_patch(&patch, now));
+                let _ = reply.send(self.settings_patch(&patch, now, wall));
             }
             EngineCmd::TareStart(mode, reply) => {
                 let _ = reply.send(self.tare_start(mode, now, wall));
@@ -869,11 +1048,30 @@ impl Engine {
             EngineCmd::RecordingStop(reply) => {
                 let _ = reply.send(self.stop_recording(wall));
             }
+            EngineCmd::RecordingDelete { id, reply } => {
+                let _ = reply.send(self.delete_recording(id, wall));
+            }
+            EngineCmd::SetAside { sensor, on, reply } => {
+                let _ = reply.send(self.set_aside(sensor, on, wall));
+            }
             EngineCmd::SavePng(bytes, reply) => {
                 let _ = reply.send(self.save_png(&bytes, now, wall));
             }
             EngineCmd::Stop => self.shutdown(),
         }
+    }
+
+    /// Sets `sensor` aside or takes it back; the reply says which.
+    fn set_aside(&mut self, sensor: usize, on: bool, wall: NaiveDateTime) -> String {
+        let name = format!("S{}", sensor.saturating_add(1));
+        if sensor >= self.pipe.n {
+            return format!("{name}: no such sensor");
+        }
+        let text = format!("{name} {}", if on { "set aside" } else { "in use" });
+        if self.pipe.set_aside(sensor, on) {
+            self.event("sensor", &text, wall);
+        }
+        text
     }
 
     /// New belt height and spacing; ignored where the pipeline refuses them.

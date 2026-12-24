@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use clap::Parser;
 use mining_sentry_core::demo::{DEMO_SEED, DemoScene, link_text};
 use mining_sentry_core::parser::FrameParser;
-use mining_sentry_core::settings::Settings;
+use mining_sentry_core::settings::{Palette, Settings};
 use mining_sentry_core::status::LinkState;
 use mining_sentry_core::status::Tone;
 use mining_sentry_lib::args::Args;
@@ -111,11 +111,12 @@ fn encode_roundtrip() {
         ],
         warnings: WarningsHead {
             active: vec![
-                Warning::new("no-data:2", "S2 NO DATA".into(), Tone::Bad),
+                Warning::new("no-data:2", "S2 NO DATA".into(), Tone::Bad, 1_000),
                 Warning::new(
                     "no-speed",
                     "BELT SPEED NOT SET  ·  nothing is counted".into(),
                     Tone::Warn,
+                    2_000,
                 ),
             ],
             ..WarningsHead::default()
@@ -148,14 +149,15 @@ fn encode_roundtrip() {
     assert_eq!(json["run_pill"][1], "accent");
     assert_eq!(
         json["warnings"]["active"][0],
-        serde_json::json!({"key": "no-data:2", "text": "S2 NO DATA", "tone": "bad"})
+        serde_json::json!({"key": "no-data:2", "text": "S2 NO DATA", "tone": "bad", "since_ms": 1000})
     );
     assert_eq!(
         json["warnings"]["active"][1],
         serde_json::json!({
             "key": "no-speed",
             "text": "BELT SPEED NOT SET  ·  nothing is counted",
-            "tone": "warn"
+            "tone": "warn",
+            "since_ms": 2000
         })
     );
 
@@ -175,6 +177,8 @@ fn write_fixture() {
     let args = Args::try_parse_from(["MiningSentry", "--demo"]).unwrap();
     let settings = Settings {
         speed_mms: 260.0,
+        // The interface's tests start from this palette.
+        palette: Palette::Thermal,
         ..Settings::default()
     };
     let mut engine = Engine::new(settings, &args, paths, StoreHandle::disabled(), log, None);
@@ -219,9 +223,10 @@ fn write_fixture() {
     assert_eq!(head["ny"], 33);
     assert_eq!(head["link"]["text"], "DEMO · simulated belt");
     assert!(head["kpis"]["peak_mm"].as_f64().unwrap() > 0.0);
-    assert_eq!(arrays.len(), 11);
+    assert_eq!(arrays.len(), 13);
     for w in head["warnings"]["active"].as_array().unwrap() {
         assert!(w["key"].is_string() && w["text"].is_string() && w["tone"].is_string());
+        assert!(w["since_ms"].is_i64());
     }
     let out =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/backend/__fixtures__/snapshot.bin");

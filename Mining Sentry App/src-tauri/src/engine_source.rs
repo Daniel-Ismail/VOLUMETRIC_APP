@@ -2,6 +2,8 @@
 //! or the preferred port once one appears), and draining its channel into the pipeline each
 //! tick.
 
+use std::time::Duration;
+
 use chrono::{NaiveDateTime, TimeDelta};
 use crossbeam_channel::{Receiver, TryRecvError};
 use mining_sentry_core::history::{VOLUME_LOG_DAYS, VolumeLog};
@@ -17,6 +19,8 @@ use crate::store::StoreHandle;
 
 /// While no serial port is found, the ports are listed again this often (s).
 const PORT_RETRY_S: f64 = 2.0;
+/// How long the restore of the total waits for the rows still on their way to the database.
+const FLUSH_LIMIT: Duration = Duration::from_secs(2);
 /// A finished replay's thread is waited for this long (s) after its last frame.
 const FINISH_WAIT_S: f64 = 1.0;
 
@@ -73,7 +77,7 @@ impl Engine {
             }
             ReaderMsg::Event(Event::Mode(mode), _) => self.pipe.push_mode(mode),
             ReaderMsg::Raw(line) => self.pipe.push_raw_line(line),
-            ReaderMsg::Link(link) => self.set_link(link),
+            ReaderMsg::Link(link) => self.set_link(link, wall),
             ReaderMsg::BadFrames(n) => {
                 self.bad_last = n;
                 self.pipe.note_bad_frames(self.bad_base.saturating_add(n));
@@ -86,10 +90,14 @@ impl Engine {
         }
     }
 
-    fn set_link(&mut self, link: LinkState) {
+    /// The link's new state; one that turns ok is an event.
+    fn set_link(&mut self, link: LinkState, wall: NaiveDateTime) {
         if link != self.link {
             self.log.info(&format!("link: {}", link.text));
             self.emit(EngineEvent::Link(link.clone()));
+        }
+        if link.ok && !self.link.ok {
+            self.event("source", &link.text, wall);
         }
         self.link = link;
     }
@@ -105,9 +113,18 @@ impl Engine {
 
     /// Connects a new source: the old one is stopped, a running tare test is cancelled, the
     /// pipeline forgets what it received and the outlier statistics count from now; the
-    /// total, the running minute, the motion and the tracking are kept.
+    /// motion and the tracking are kept, and the open warning spans end. The running minute is
+    /// kept from one serial port to the next only, so that no row mixes simulated or replayed
+    /// material with the real one.
+    /// The total is kept too, except that a serial port brings its stored one back.
     pub(crate) fn connect(&mut self, spec: SourceSpec, now: f64, wall: NaiveDateTime) {
         self.end_reader();
+        self.end_spans(wall);
+        self.drop_second();
+        if self.simulated() || matches!(spec, SourceSpec::Demo | SourceSpec::Replay(_)) {
+            self.drop_minute();
+            self.pipe.forget_figures();
+        }
         if self.pipe.tare_test.is_some() {
             self.tare_line("tare test cancelled · nothing changed", wall);
         }
@@ -118,7 +135,7 @@ impl Engine {
         self.bad_base = self.bad_base.saturating_add(self.bad_last);
         self.bad_last = 0;
         self.last_note = None;
-        self.set_link(not_connected("NOT CONNECTED"));
+        self.set_link(not_connected("NOT CONNECTED"), wall);
         let (h, w) = (self.pipe.geo.h_mm, self.pipe.geo.spacing_mm);
         match spec {
             SourceSpec::Demo => {
@@ -136,11 +153,12 @@ impl Engine {
                 None => match pick_default(&list_ports()) {
                     Some(p) => self.begin_serial(p.device.clone(), baud, wall),
                     None => {
-                        self.set_link(not_connected("NO COM PORT FOUND"));
+                        self.set_link(not_connected("NO COM PORT FOUND"), wall);
                         self.waiting_port = Some((baud, now));
                         self.kind = Some(SourceKind::Serial);
                         self.store = self.store_serial.clone();
                         self.reset_history(SourceKind::Serial, wall);
+                        self.restore_total(wall);
                         self.emit(EngineEvent::SourceChanged(SourceKind::Serial));
                     }
                 },
@@ -149,7 +167,7 @@ impl Engine {
     }
 
     fn begin_serial(&mut self, port: String, baud: u32, wall: NaiveDateTime) {
-        self.set_link(not_connected(&format!("{port} · connecting")));
+        self.set_link(not_connected(&format!("{port} · connecting")), wall);
         let reader = Reader::start(Box::new(SerialSource::new(port, baud)));
         self.begin(SourceKind::Serial, reader, wall);
     }
@@ -165,7 +183,39 @@ impl Engine {
             StoreHandle::disabled()
         };
         self.reset_history(kind, wall);
+        if kind == SourceKind::Serial {
+            self.restore_total(wall);
+        }
         self.emit(EngineEvent::SourceChanged(kind));
+    }
+
+    /// Takes over the total the database holds since the saved start. A start after `wall`
+    /// (the clock was set back) gives way to an empty total from `wall` on.
+    fn restore_total(&mut self, wall: NaiveDateTime) {
+        let Some(since) = self.settings.total_since else {
+            return;
+        };
+        if since > wall {
+            self.settings.total_since = Some(wall);
+            self.save_settings();
+            self.pipe.reset_total(wall);
+        } else {
+            let Some(db) = &self.db else {
+                return;
+            };
+            if !self.store_serial.flush(FLUSH_LIMIT) {
+                self.log
+                    .warn("the last rows are not in the database yet: the total may lack them");
+            }
+            match db.sum_since(since) {
+                Ok((m3, live_s)) => self.pipe.integrator.restore(m3 * 1e9, live_s, since),
+                Err(e) => {
+                    self.log.warn(&format!("could not read the total: {e}"));
+                    return;
+                }
+            }
+        }
+        self.last_total_mm3 = self.pipe.integrator.total_mm3;
     }
 
     /// Starts the volume history afresh for a source of `kind`, so that simulated or

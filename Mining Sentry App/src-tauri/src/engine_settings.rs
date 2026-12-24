@@ -1,13 +1,15 @@
 //! Settings patches from the interface: each key checked as the settings file is read, the
 //! pipeline following every value that changed, the file saved once.
 
+use chrono::NaiveDateTime;
 use mining_sentry_core::filter::FilterSettings;
 use serde_json::{Map, Value};
 
 use crate::engine::{Engine, FLASH_MODE_S, SettingsReply};
 
-/// The settings-file key of the tare, which a patch never changes.
-const TARE_KEY: &str = "tare";
+/// The settings-file keys a patch never changes: the tare has its own commands, the start of
+/// the total follows its resets, and the version is the file's.
+const PROTECTED_KEYS: [&str; 3] = ["tare", "total_since", "settings_version"];
 
 impl Engine {
     /// Gives the pipeline and the simulated belt a new belt height and spacing; false when the
@@ -28,16 +30,21 @@ impl Engine {
     }
 
     /// Takes the keys of `patch` one by one, each as the settings file is read; a key whose
-    /// value is not taken in full is rejected and leaves its stored value as it was. The tare
-    /// is always rejected: only the tare commands change it. Then
-    /// follows every value that changed as its own command does, saves the file once (when
-    /// anything changed) and returns the settings with the rejected keys.
-    pub(crate) fn settings_patch(&mut self, patch: &Value, now: f64) -> SettingsReply {
+    /// value is not taken in full is rejected and leaves its stored value as it was. The
+    /// [`PROTECTED_KEYS`] are always rejected. Then follows every value that changed as its own
+    /// command does, saves the file once with an event (when anything changed) and returns
+    /// the settings with the rejected keys.
+    pub(crate) fn settings_patch(
+        &mut self,
+        patch: &Value,
+        now: f64,
+        wall: NaiveDateTime,
+    ) -> SettingsReply {
         let before = self.settings.clone();
         let mut next = before.clone();
         let mut rejected = Vec::new();
         for (key, value) in patch.as_object().into_iter().flatten() {
-            if key == TARE_KEY {
+            if PROTECTED_KEYS.contains(&key.as_str()) {
                 rejected.push(key.clone());
                 continue;
             }
@@ -99,6 +106,14 @@ impl Engine {
         self.settings = next;
         if self.settings != before {
             self.save_settings();
+            let taken: Vec<&str> = patch
+                .as_object()
+                .into_iter()
+                .flat_map(Map::keys)
+                .map(String::as_str)
+                .filter(|key| !rejected.iter().any(|r| r == key))
+                .collect();
+            self.event("settings", &taken.join(", "), wall);
         }
         SettingsReply {
             settings: self.settings.to_json(),

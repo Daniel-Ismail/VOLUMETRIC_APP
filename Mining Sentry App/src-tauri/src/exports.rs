@@ -114,7 +114,7 @@ impl Engine {
 
     /// Writes the five sheets of `period` as CSV files to the export folder.
     pub(crate) fn export_csv(
-        &self,
+        &mut self,
         period: &str,
         now: f64,
         wall: NaiveDateTime,
@@ -165,6 +165,7 @@ impl Engine {
             write_csv(&path, rows).map_err(|e| format!("could not save: {e}"))?;
             files.push(path.display().to_string());
         }
+        self.event("export", &format!("{base}_*.csv"), wall);
         Ok(files)
     }
 
@@ -184,7 +185,7 @@ impl Engine {
             p.n,
         );
         let name = wall.format("spike_stats_%Y%m%d_%H%M%S.csv").to_string();
-        let result = self.save_in_exports(&name, |path| write_csv(path, &rows));
+        let result = self.save_in_exports(&name, wall, |path| write_csv(path, &rows));
         self.spike_note = match &result {
             Ok(_) => format!("saved {}", self.folder_and(&name)),
             Err(e) => e.clone(),
@@ -196,7 +197,7 @@ impl Engine {
     pub(crate) fn export_volume_csv(&mut self, wall: NaiveDateTime) -> Result<String, String> {
         let lines = volume_csv(&self.vlog);
         let name = wall.format("volume_log_%Y%m%d_%H%M%S.csv").to_string();
-        let result = self.save_in_exports(&name, |path| write_lines(path, &lines));
+        let result = self.save_in_exports(&name, wall, |path| write_lines(path, &lines));
         self.dash_note = match &result {
             Ok(_) => format!("saved {name}"),
             Err(e) => e.clone(),
@@ -212,7 +213,7 @@ impl Engine {
         wall: NaiveDateTime,
     ) -> Result<String, String> {
         let name = wall.format("tof_snapshot_%Y%m%d_%H%M%S.png").to_string();
-        let result = self.save_in_exports(&name, |path| std::fs::write(path, bytes));
+        let result = self.save_in_exports(&name, wall, |path| std::fs::write(path, bytes));
         match &result {
             Ok(_) => {
                 let text = format!("saved {}", self.folder_and(&name));
@@ -240,15 +241,18 @@ impl Engine {
         Path::new(&folder).join(name).display().to_string()
     }
 
-    /// Runs `write` on `name` in the export folder; the reply is the path or the error.
+    /// Runs `write` on `name` in the export folder, an event when it is written; the reply is
+    /// the path or the error.
     fn save_in_exports(
-        &self,
+        &mut self,
         name: &str,
+        wall: NaiveDateTime,
         write: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<String, String> {
         let dir = export_dir_ready(&self.paths).map_err(|e| format!("could not save: {e}"))?;
         let path = dir.join(name);
         write(&path).map_err(|e| format!("could not save: {e}"))?;
+        self.event("export", name, wall);
         Ok(path.display().to_string())
     }
 }

@@ -9,8 +9,8 @@ use mining_sentry_core::history::{Bucket, bucket_start};
 use mining_sentry_core::settings::SpeedMode;
 use mining_sentry_core::status::{
     BeltState, Tone, belt_state, dens_label, dens_text, flow_label, footer, link_pill, mode_pill,
-    outlier_counter, overlay, run_pill, sensor_health, speed_label, subtitle_3d, tare_tab_text,
-    track_text,
+    outlier_counter, overlay, run_pill, sensor_health, sensor_position_text, speed_label,
+    subtitle_3d, tare_tab_text, track_text,
 };
 use mining_sentry_core::tare::TestMode;
 use mining_sentry_core::track::TrackState;
@@ -32,6 +32,8 @@ const RAW_LINE_CHARS: usize = 60;
 const TARE_BAR: usize = 24;
 /// The dashboard's trends cover this many minutes.
 const TREND_MIN: u32 = 10;
+/// The snapshot's short trends of the load and the flow cover this many seconds.
+const SPARK_S: usize = 180;
 /// Unix ms of a local wall time (the earlier one of a doubled hour; a time in a skipped hour
 /// is read as UTC).
 pub(crate) fn local_ms(t: NaiveDateTime) -> i64 {
@@ -92,11 +94,20 @@ pub(crate) enum Data {
 impl Engine {
     /// The next snapshot at `now` and wall time `wall`, with a new sequence number.
     pub fn encode(&mut self, now: f64, wall: NaiveDateTime) -> Vec<u8> {
+        self.encode_with_warnings(now, wall).0
+    }
+
+    /// As [`Engine::encode`], with the warnings in force that the snapshot carries.
+    pub(crate) fn encode_with_warnings(
+        &mut self,
+        now: f64,
+        wall: NaiveDateTime,
+    ) -> (Vec<u8>, Vec<Warning>) {
         if !self.pipe.paused || self.raw_panels.res != self.pipe.res {
             self.refresh_raw_panels();
         }
         self.seq += 1;
-        let arrays = self.arrays();
+        let arrays = self.arrays(now);
         let refs: Vec<Array> = arrays
             .iter()
             .map(|(name, d)| match d {
@@ -106,7 +117,7 @@ impl Engine {
             .collect();
         let mut head = self.head(now, wall);
         head.arrays = refs.iter().map(Array::desc).collect();
-        encode(&head, &refs)
+        (encode(&head, &refs), head.warnings.active)
     }
 
     /// The RAW DATA contents now (kept as they are while paused).
@@ -141,9 +152,9 @@ impl Engine {
     }
 
     /// The arrays of a snapshot, in the published order.
-    fn arrays(&self) -> Vec<(&'static str, Data)> {
+    fn arrays(&self, now: f64) -> Vec<(&'static str, Data)> {
         let p = &self.pipe;
-        let geo = &p.geo;
+        let geo = p.geo_active();
         let rr = p.res * p.res;
         let size = p.n * rr;
         let surface = if p.surface.len() == geo.nx * geo.ny {
@@ -199,6 +210,7 @@ impl Engine {
                 vec![f32::NAN; size]
             }
         };
+        let (spark_load, spark_flow) = p.spark(now, SPARK_S);
         vec![
             ("surface", Data::F32(surface)),
             ("profile", Data::F32(profile)),
@@ -211,6 +223,8 @@ impl Engine {
             ("blocked", Data::U8(blocked)),
             ("tare_dist", Data::F32(tare_dist)),
             ("tare_live", Data::F32(tare_live)),
+            ("spark_load", Data::F32(spark_load)),
+            ("spark_flow", Data::F32(spark_flow)),
         ]
     }
 
@@ -292,54 +306,7 @@ impl Engine {
             minute_vol_mm3: it.running_minute_vol_mm3(),
         };
 
-        let names: Vec<String> = (1..=p.n).map(|i| format!("S{i}")).collect();
-        let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-        let blocked = p.filter.blocked_text(&name_refs);
-        let track_warn = track_text(tr, unit);
-        let flash = self
-            .flash
-            .as_ref()
-            .filter(|(_, until)| now < *until)
-            .map(|(t, _)| t.as_str());
-        let mut active: Vec<Warning> = ages
-            .iter()
-            .enumerate()
-            .filter(|(_, a)| a.is_some_and(|a| a > STALE_S))
-            .map(|(i, _)| {
-                let key = format!("no-data:{}", i + 1);
-                Warning::new(&key, format!("S{} NO DATA", i + 1), Tone::Bad)
-            })
-            .collect();
-        if let Some(text) = &blocked {
-            active.push(Warning::new(&self.blocked_key(), text.clone(), Tone::Bad));
-        }
-        if let Some(text) = &track_warn {
-            let key = if tr.state == TrackState::Wobble {
-                "wobble"
-            } else {
-                "wander"
-            };
-            active.push(Warning::new(key, text.clone(), Tone::Bad));
-        }
-        if belt.differs {
-            active.push(Warning::new("differs", "DIFFERS".into(), Tone::Bad));
-        }
-        if used <= 0.0 && !p.paused {
-            let text = no_speed_line(s.speed_mode, p.speed.no_speed_text());
-            active.push(Warning::new("no-speed", text, Tone::Warn));
-        }
-        let warnings = WarningsHead {
-            footer: toned(footer(
-                flash,
-                blocked.as_deref(),
-                track_warn.as_deref(),
-                p.frames_total,
-                p.bad_frames,
-            )),
-            blocked,
-            track: track_warn,
-            active,
-        };
+        let warnings = self.warnings_head(now, wall, belt.differs);
 
         let raw_lines = if self.raw_panels.lines.is_empty() {
             vec!["waiting for serial data…".to_string()]
@@ -370,16 +337,7 @@ impl Engine {
             running: p.running(),
             frames_total: p.frames_total,
             bad_frames: p.bad_frames,
-            sensors: (0..p.n)
-                .map(|i| {
-                    let rate = p.rate_hz(i, now);
-                    SensorHead {
-                        rate_hz: rate,
-                        age_s: ages[i],
-                        health: toned(sensor_health(ages[i], rate)),
-                    }
-                })
-                .collect(),
+            sensors: self.sensor_heads(now, &ages),
             kpis,
             belt,
             speed,
@@ -399,16 +357,127 @@ impl Engine {
                 auto: s.range_auto,
             },
             avg_used: self.raw_panels.avg_used.clone(),
+            site_name: s.site_name.clone(),
+            events_recent: self.events_recent.iter().cloned().collect(),
+            aside: p.aside.clone(),
+            recording_frames: self.rec.as_ref().map_or(0, |r| r.rec.frames),
             arrays: Vec::new(),
         }
     }
 
+    /// The warnings in force at `now` and the footer line; `differs` is the belt panel's
+    /// DIFFERS. A warning whose span is not open yet begins at `wall`. A sensor set aside
+    /// raises none.
+    pub(crate) fn warnings_head(
+        &self,
+        now: f64,
+        wall: NaiveDateTime,
+        differs: bool,
+    ) -> WarningsHead {
+        let p = &self.pipe;
+        let s = &self.settings;
+        let tr = &p.track;
+        let names: Vec<String> = (1..=p.n).map(|i| format!("S{i}")).collect();
+        let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let blocked = p.filter.blocked_text_for(&name_refs, &p.aside);
+        let track = track_text(tr, s.units);
+        let warning = |key: &str, text: String, t: Tone| {
+            let began = self.warn_open.get(key).map_or(wall, |(_, began)| *began);
+            Warning::new(key, text, t, local_ms(began))
+        };
+        let mut active: Vec<Warning> = (0..p.n)
+            .filter(|&i| !p.aside[i] && p.age_s(i, now).is_some_and(|a| a > STALE_S))
+            .map(|i| {
+                let key = format!("no-data:{}", i + 1);
+                warning(&key, format!("S{} NO DATA", i + 1), Tone::Bad)
+            })
+            .collect();
+        if let Some(text) = &blocked {
+            active.push(warning(&self.blocked_key(), text.clone(), Tone::Bad));
+        }
+        if let Some(text) = &track {
+            let key = if tr.state == TrackState::Wobble {
+                "wobble"
+            } else {
+                "wander"
+            };
+            active.push(warning(key, text.clone(), Tone::Bad));
+        }
+        if differs {
+            active.push(warning("differs", "DIFFERS".into(), Tone::Bad));
+        }
+        if p.speed.used() <= 0.0 && !p.paused {
+            let text = no_speed_line(s.speed_mode, p.speed.no_speed_text());
+            active.push(warning("no-speed", text, Tone::Warn));
+        }
+        let flash = self
+            .flash
+            .as_ref()
+            .filter(|(_, until)| now < *until)
+            .map(|(t, _)| t.as_str());
+        WarningsHead {
+            footer: toned(footer(
+                flash,
+                blocked.as_deref(),
+                track.as_deref(),
+                p.frames_total,
+                p.bad_frames,
+            )),
+            blocked,
+            track,
+            active,
+        }
+    }
+
+    /// Per sensor: its zones blocked now.
+    pub(crate) fn blocked_counts(&self) -> Vec<u32> {
+        let mut counts = vec![0; self.pipe.n];
+        for zone in self.pipe.filter.blocked_zones() {
+            counts[zone.sensor] += 1;
+        }
+        counts
+    }
+
+    /// The card of each sensor; `ages` are the seconds since their last frames.
+    fn sensor_heads(&self, now: f64, ages: &[Option<f64>]) -> Vec<SensorHead> {
+        let p = &self.pipe;
+        self.blocked_counts()
+            .into_iter()
+            .enumerate()
+            .map(|(i, blocked)| {
+                let rate = p.rate_hz(i, now);
+                let figures = p.sensor_figures[i];
+                SensorHead {
+                    rate_hz: rate,
+                    age_s: ages[i],
+                    health: toned(sensor_health(ages[i], rate)),
+                    vol_mm3: figures.vol_mm3,
+                    peak_mm: figures.peak_mm,
+                    blocked,
+                    blocked_s: p.filter.blocked_age(i, now),
+                    share_pct: figures.share_pct,
+                    aside: p.aside[i],
+                    pos_text: sensor_position_text(i, p.n, p.geo.sx[i], self.settings.units),
+                }
+            })
+            .collect()
+    }
+
     /// The key of the blocked-zone warning: "dirty" or "blocked", with the sensor's number
-    /// when the line names one sensor.
+    /// when the line names one sensor. The sensors set aside do not count.
     fn blocked_key(&self) -> String {
-        let filter = &self.pipe.filter;
-        let word = if filter.dirty() { "dirty" } else { "blocked" };
-        let mut sensors: Vec<usize> = filter.blocked_zones().iter().map(|z| z.sensor).collect();
+        let (filter, aside) = (&self.pipe.filter, &self.pipe.aside);
+        let word = if filter.dirty_for(aside) {
+            "dirty"
+        } else {
+            "blocked"
+        };
+        let mut sensors: Vec<usize> = filter
+            .blocked_zones()
+            .iter()
+            .map(|z| z.sensor)
+            .filter(|&k| !aside[k])
+            .collect();
         sensors.dedup();
         match sensors.as_slice() {
             [s] => format!("{word}:{}", s + 1),
