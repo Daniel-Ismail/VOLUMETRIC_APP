@@ -55,6 +55,10 @@ fn data_folder_beside_the_exe() {
         exe_dir.join("data").join("settings.json")
     );
     assert_eq!(
+        paths.window_path(),
+        exe_dir.join("data").join("window.json")
+    );
+    assert_eq!(
         paths.log_path(),
         exe_dir.join("data").join("mining_sentry.log")
     );

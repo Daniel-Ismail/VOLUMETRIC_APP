@@ -44,8 +44,8 @@ const RETENTION_DAYS: u32 = 30;
 const RETENTION_MAX_DAYS: f64 = 365.0;
 /// Longest site name (characters).
 const SITE_NAME_MAX: usize = 64;
-/// Layout of `total_since` in the settings file.
-const TOTAL_SINCE_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
+/// Layout of `total_since` and `daily_reset_since` in the settings file.
+const WALL_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S";
 
 /// Where the belt speed comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -267,6 +267,9 @@ pub struct Settings {
     pub total_since: Option<NaiveDateTime>,
     /// Local time of day (hour, minute) at which the total starts again; `None` is never.
     pub daily_reset: Option<(u8, u8)>,
+    /// Local time `daily_reset` was last changed at: no reset is due for a time before it.
+    /// `None` when it is not known, as in files from before the key.
+    pub daily_reset_since: Option<NaiveDateTime>,
     /// Version of the file's layout, [`SETTINGS_VERSION`] once read.
     pub settings_version: u32,
 }
@@ -301,6 +304,7 @@ impl Default for Settings {
             site_name: String::new(),
             total_since: None,
             daily_reset: None,
+            daily_reset_since: None,
             settings_version: SETTINGS_VERSION,
         }
     }
@@ -331,7 +335,8 @@ impl Settings {
     }
 
     /// The settings file's contents, keys in the viewer's order, then `theme`,
-    /// `retention_days`, `site_name`, `total_since`, `daily_reset` and `settings_version`.
+    /// `retention_days`, `site_name`, `total_since`, `daily_reset`, `daily_reset_since`
+    /// and `settings_version`.
     pub fn to_json(&self) -> Value {
         let mut m = Map::new();
         m.insert("units".into(), self.units.name().into());
@@ -371,11 +376,15 @@ impl Settings {
         m.insert("site_name".into(), self.site_name.as_str().into());
         m.insert(
             "total_since".into(),
-            self.total_since.map(total_since_text).into(),
+            self.total_since.map(wall_time_text).into(),
         );
         m.insert(
             "daily_reset".into(),
             self.daily_reset.map(daily_reset_text).into(),
+        );
+        m.insert(
+            "daily_reset_since".into(),
+            self.daily_reset_since.map(wall_time_text).into(),
         );
         m.insert("settings_version".into(), self.settings_version.into());
         Value::Object(m)
@@ -463,8 +472,9 @@ impl Settings {
                     .map(|d| d as u32),
             ),
             "site_name" => set(&mut self.site_name, text.map(site_name)),
-            "total_since" => set(&mut self.total_since, or_null(v, total_since)),
+            "total_since" => set(&mut self.total_since, or_null(v, wall_time)),
             "daily_reset" => set(&mut self.daily_reset, or_null(v, daily_reset)),
+            "daily_reset_since" => set(&mut self.daily_reset_since, or_null(v, wall_time)),
             _ => false,
         }
     }
@@ -531,15 +541,15 @@ fn site_name(text: &str) -> String {
 }
 
 /// The time stored as "YYYY-MM-DDTHH:MM:SS", every part at its full width.
-fn total_since(text: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(text, TOTAL_SINCE_FORMAT)
+fn wall_time(text: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(text, WALL_TIME_FORMAT)
         .ok()
-        .filter(|t| total_since_text(*t) == text)
+        .filter(|t| wall_time_text(*t) == text)
 }
 
-/// The text `total_since` is stored as.
-fn total_since_text(t: NaiveDateTime) -> String {
-    t.format(TOTAL_SINCE_FORMAT).to_string()
+/// The text a wall time is stored as.
+fn wall_time_text(t: NaiveDateTime) -> String {
+    t.format(WALL_TIME_FORMAT).to_string()
 }
 
 /// The hour and minute stored as "HH:MM", both of two digits.

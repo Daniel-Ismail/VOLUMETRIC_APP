@@ -20,10 +20,17 @@ pub mod settings_file;
 pub mod snapshot;
 pub mod sources;
 pub mod store;
+pub mod window_state;
+
+use std::path::Path;
+use std::time::Instant;
 
 use mining_sentry_core::settings::Settings;
 use serde_json::{Value, json};
-use tauri::{AppHandle, Emitter, RunEvent};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, WebviewWindow,
+    WindowEvent,
+};
 
 use crate::app_state::AppState;
 use crate::args::Args;
@@ -32,6 +39,10 @@ use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::sources::SourceKind;
 use crate::store::{Store, StoreHandle};
+use crate::window_state::{WindowRecord, WindowTracker};
+
+/// The window's label in `tauri.conf.json`.
+const MAIN_WINDOW: &str = "main";
 
 /// Everything `main` prepares before the window is built.
 #[derive(Debug, Clone)]
@@ -112,7 +123,8 @@ pub fn argument_error_text(e: &clap::Error) -> String {
 }
 
 /// Opens the store and starts the engine, builds the window with the commands and runs until
-/// it is closed; then stops the engine and writes the store's pending rows.
+/// it is closed; then writes the window's place, stops the engine and writes the store's
+/// pending rows.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(startup: Startup) {
     let Startup {
@@ -141,13 +153,14 @@ pub fn run(startup: Startup) {
         log.clone(),
         settings_message,
     );
+    let window_path = paths.window_path();
     let state = AppState::new(
         engine.clone(),
         paths,
         log.clone(),
         args.baud,
         bundled_engine,
-        store.is_enabled(),
+        store.clone(),
         // The engine keeps the sensor count within the same limits.
         args.sensors.clamp(1, usize::from(u8::MAX)),
     );
@@ -202,8 +215,42 @@ pub fn run(startup: Startup) {
         }
     };
     forward_events(app.handle().clone(), &engine, &log);
-    app.run(move |_, event| match event {
+    let mut tracker = None;
+    let mut save_failed = false;
+    app.run(move |app, event| match event {
+        // The window is built just before this, not with the app.
+        RunEvent::Ready => tracker = place_window(app, &window_path, &log),
+        RunEvent::WindowEvent {
+            event: WindowEvent::Moved(_) | WindowEvent::Resized(_),
+            ..
+        } => {
+            if let Some(tracker) = &mut tracker
+                && let Some(now) = app.get_webview_window(MAIN_WINDOW).and_then(window_now)
+            {
+                tracker.seen(now);
+            }
+        }
+        // After the events of a turn of the event loop: a change of the window counts whole.
+        RunEvent::MainEventsCleared => {
+            if let Some(tracker) = &mut tracker {
+                match tracker.save_due(Instant::now()) {
+                    Ok(true) => save_failed = false,
+                    Ok(false) => {}
+                    // One line for the tries that fail in a row.
+                    Err(e) => {
+                        if !std::mem::replace(&mut save_failed, true) {
+                            log.warn(&format!("could not save the window's place: {e}"));
+                        }
+                    }
+                }
+            }
+        }
         RunEvent::ExitRequested { .. } => {
+            if let Some(tracker) = &mut tracker
+                && let Err(e) = tracker.save_now()
+            {
+                log.warn(&format!("could not save the window's place: {e}"));
+            }
             if !engine.stop() {
                 log.warn("the engine did not stop within 3 s; rows it sends later are lost");
             }
@@ -212,6 +259,61 @@ pub fn run(startup: Startup) {
         RunEvent::Exit => log.info("closed"),
         _ => {}
     });
+}
+
+/// Puts the window where the record at `path` says when that fits a connected monitor, else
+/// leaves it at its default size in the centre, and the record as it is until the window is
+/// moved or resized; the tracker that keeps the record from here on. None without a window.
+fn place_window(app: &AppHandle, path: &Path, log: &Logger) -> Option<WindowTracker> {
+    let window = app.get_webview_window(MAIN_WINDOW)?;
+    let monitors = window.available_monitors().unwrap_or_else(|e| {
+        log.warn(&format!("could not list the monitors: {e}"));
+        Vec::new()
+    });
+    if monitors.is_empty() {
+        log.warn("no monitor is known; the window takes its default place");
+    }
+    let monitors: Vec<_> = monitors
+        .iter()
+        .map(|m| {
+            let (at, size) = (m.position(), m.size());
+            (at.x, at.y, size.width, size.height)
+        })
+        .collect();
+    let Some(record) = window_state::load(path).filter(|r| window_state::fits(r, &monitors)) else {
+        let mut tracker = WindowTracker::new(path.to_path_buf(), None);
+        if let Some(now) = window_now(window) {
+            tracker.seen(now);
+        }
+        return Some(tracker);
+    };
+    // The position first: the size follows the scale of the monitor the window is on.
+    let placed = window
+        .set_position(PhysicalPosition::new(record.x, record.y))
+        .and_then(|()| window.set_size(PhysicalSize::new(record.w, record.h)))
+        .and_then(|()| match record.maximised {
+            true => window.maximize(),
+            false => Ok(()),
+        });
+    if let Err(e) = placed {
+        log.warn(&format!("could not put the window back in its place: {e}"));
+    }
+    Some(WindowTracker::new(path.to_path_buf(), Some(record)))
+}
+
+/// The window's place now; None while it is minimised or cannot tell.
+fn window_now(window: WebviewWindow) -> Option<WindowRecord> {
+    if window.is_minimized().ok()? {
+        return None;
+    }
+    let (at, size) = (window.outer_position().ok()?, window.inner_size().ok()?);
+    Some(WindowRecord {
+        x: at.x,
+        y: at.y,
+        w: size.width,
+        h: size.height,
+        maximised: window.is_maximized().ok()?,
+    })
 }
 
 /// Hands the engine's events to the window, from a thread of their own that ends with the

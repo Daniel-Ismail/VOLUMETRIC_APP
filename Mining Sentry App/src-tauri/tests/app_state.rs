@@ -17,7 +17,9 @@ use mining_sentry_lib::event_payload;
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
 use mining_sentry_lib::snapshot::{MAGIC, empty};
-use mining_sentry_lib::store::{SecondRow, SensorSecondRow, Store, StoreHandle, StoreMsg};
+use mining_sentry_lib::store::{
+    RecordingRow, SecondRow, SensorSecondRow, Store, StoreHandle, StoreMsg,
+};
 use serde_json::{Value, json};
 
 /// A scratch folder, removed when the guard is dropped.
@@ -66,15 +68,7 @@ fn state_with(dir: &Path, store: StoreHandle) -> AppState {
         log.clone(),
         None,
     );
-    AppState::new(
-        engine,
-        paths,
-        log,
-        args.baud,
-        false,
-        store.is_enabled(),
-        args.sensors,
-    )
+    AppState::new(engine, paths, log, args.baud, false, store, args.sensors)
 }
 
 /// The head of a snapshot; None for the empty frame.
@@ -357,6 +351,34 @@ fn set_aside_and_recording_delete_go_through() {
     );
     assert_eq!(app.recording_delete(123).unwrap_err(), "no recording 123");
     app.engine.stop();
+}
+
+#[test]
+fn a_deleted_recording_is_gone_when_the_command_answers() {
+    let dir = scratch("deleted");
+    let log = Logger::open(&dir.0.join("store.log"));
+    let db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+    let store = StoreHandle::spawn(db, log);
+    let app = state_with(&dir.0, store.clone());
+    let row = RecordingRow {
+        id: 1,
+        started: morning(),
+        stopped: Some(morning()),
+        title: String::new(),
+        path: dir.0.join("x_frames.csv").display().to_string(),
+        frames: 3,
+    };
+    store.send(StoreMsg::RecordingStart(row));
+    // The store has just written: left alone it would keep the delete for a second.
+    assert!(store.flush(Duration::from_secs(2)));
+    let recordings = json!({"tab": "recordings"});
+    assert_eq!(app.data_count(recordings.clone()).unwrap(), 1);
+    let asked = Instant::now();
+    assert_eq!(app.recording_delete(1).unwrap(), "recording 1 deleted");
+    assert!(asked.elapsed() < Duration::from_secs(1));
+    assert_eq!(app.data_count(recordings).unwrap(), 0);
+    app.engine.stop();
+    store.flush_and_stop();
 }
 
 #[test]

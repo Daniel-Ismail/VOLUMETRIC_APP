@@ -385,7 +385,7 @@ fn csv_export_writes_every_row() {
     let text = fs::read_to_string(&path).unwrap();
     assert_eq!(text.matches("\r\n").count(), 1201);
     assert_eq!(text.matches('\n').count(), 1201);
-    assert!(text.starts_with("t,vol_mm3,load_mm3"), "{}", &text[..60]);
+    assert!(text.starts_with("t,vol_mm3,load_mm3,"), "{}", &text[..60]);
     let lines: Vec<&str> = text.lines().collect();
     // The missing centre is an empty field.
     assert_eq!(
@@ -409,6 +409,39 @@ fn csv_export_writes_every_row() {
         f.reader
             .export_csv(&q, &f.dir.join("none").join("x.csv"))
             .is_err()
+    );
+}
+
+#[test]
+fn the_csv_header_names_the_unit_of_every_measured_column() {
+    let f = Fixture::new("csv-header");
+    let path = f.dir.join("header.csv");
+    let header = |tab: &str| {
+        let q = parse(json!({"tab": tab}));
+        f.reader.export_csv(&q, &path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        text.lines().next().unwrap().to_string()
+    };
+    assert_eq!(
+        header("seconds"),
+        "t,vol_mm3,load_mm3,flow_mm3s,speed_mms,live,centre_mm,peak_mm,mean_mm,occ_pct,\
+         vol_s1_mm3,peak_s1_mm,blocked_s1,rate_s1_hz,\
+         vol_s2_mm3,peak_s2_mm,blocked_s2,rate_s2_hz,\
+         vol_s3_mm3,peak_s3_mm,blocked_s3,rate_s3_hz,warn"
+    );
+    assert_eq!(
+        header("minutes"),
+        "minute,vol_m3,mass_t,speed_mms,live_s,centre_mm,wander_mm,warn_s"
+    );
+    assert_eq!(header("warnings"), "began,ended,duration_s,key,text");
+    // The keys of the columns stay as they are.
+    let keys: Vec<String> = columns(Tab::Seconds, 1)
+        .into_iter()
+        .map(|c| c.key)
+        .collect();
+    assert_eq!(
+        keys[10..],
+        ["vol_s1", "peak_s1", "blocked_s1", "rate_s1", "warn"]
     );
 }
 

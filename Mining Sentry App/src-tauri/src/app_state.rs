@@ -4,6 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use base64::Engine as _;
 use chrono::NaiveDateTime;
@@ -18,6 +19,7 @@ use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::snapshot::empty;
 use crate::sources::{PortEntry, list_ports};
+use crate::store::StoreHandle;
 
 /// The MAX HEIGHT slider's lower end (mm); its upper end is the belt height.
 const MAX_HEIGHT_MIN_MM: f64 = 50.0;
@@ -25,6 +27,9 @@ const MAX_HEIGHT_MIN_MM: f64 = 50.0;
 const SPIKE_RANGE_MM: (f64, f64) = (20.0, 400.0);
 /// The CONFIRM slider's ends (frames).
 const CONFIRM_RANGE: (u32, u32) = (1, 10);
+
+/// How long the delete of a recording waits for the database.
+const DELETE_FLUSH_LIMIT: Duration = Duration::from_millis(500);
 
 /// The app and its folders, for the About sheet.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -58,7 +63,8 @@ pub struct AppState {
     /// Baud rate of a serial port the interface connects.
     baud: u32,
     engine_bundled: bool,
-    store_ok: bool,
+    /// The way to the thread that writes the database.
+    store: StoreHandle,
     /// Number of sensors, as the engine counts them.
     sensors: usize,
     /// The reader behind the data page, opened by the first command that needs it.
@@ -76,7 +82,7 @@ impl AppState {
         log: Logger,
         baud: u32,
         engine_bundled: bool,
-        store_ok: bool,
+        store: StoreHandle,
         sensors: usize,
     ) -> AppState {
         AppState {
@@ -85,7 +91,7 @@ impl AppState {
             log,
             baud,
             engine_bundled,
-            store_ok,
+            store,
             sensors,
             data_reader: Mutex::new(None),
         }
@@ -272,10 +278,18 @@ impl AppState {
         self.engine.request(EngineCmd::RecordingStop)?
     }
 
-    /// Deletes a finished recording: its row and its files.
+    /// Deletes a finished recording: its row and its files. The row is out of the database when
+    /// this answers, unless that takes longer than [`DELETE_FLUSH_LIMIT`].
     pub fn recording_delete(&self, id: i64) -> Result<String, String> {
-        self.engine
-            .request(|reply| EngineCmd::RecordingDelete { id, reply })?
+        let text = self
+            .engine
+            .request(|reply| EngineCmd::RecordingDelete { id, reply })??;
+        if !self.store.flush(DELETE_FLUSH_LIMIT) {
+            self.log.warn(&format!(
+                "{text}, but its row is not out of the database yet"
+            ));
+        }
+        Ok(text)
     }
 
     /// Leaves `sensor` (from 0) out of the surface, or takes it back.
@@ -392,7 +406,7 @@ impl AppState {
             webview2_version: None,
             engine_bundled: self.engine_bundled,
             build: format!("{} {profile}", env!("CARGO_PKG_VERSION")),
-            store_ok: self.store_ok,
+            store_ok: self.store.is_enabled(),
             data_bytes: self.paths.data_bytes(),
         }
     }

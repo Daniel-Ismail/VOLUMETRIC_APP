@@ -131,7 +131,7 @@ pub enum StoreMsg {
     Second(SecondRow),
     /// Insert (or replace) the rows of the sensors in a second.
     SensorSeconds(Vec<SensorSecondRow>),
-    /// Insert (or replace) the row of a minute; the running minute is sent again at each flush.
+    /// Insert (or replace) the row of a finished minute.
     /// `warn_s` counts the seconds of the minute with a warning.
     Minute { row: MinuteRow, warn_s: u32 },
     /// Append an event.

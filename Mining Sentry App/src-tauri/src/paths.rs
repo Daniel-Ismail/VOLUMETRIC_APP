@@ -129,6 +129,11 @@ impl AppPaths {
         self.data_dir.join("settings.json")
     }
 
+    /// The window's place and size.
+    pub fn window_path(&self) -> PathBuf {
+        self.data_dir.join("window.json")
+    }
+
     /// The rolling text log.
     pub fn log_path(&self) -> PathBuf {
         self.data_dir.join("mining_sentry.log")

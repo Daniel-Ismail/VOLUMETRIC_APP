@@ -8,8 +8,14 @@ use serde_json::{Map, Value};
 use crate::engine::{Engine, FLASH_MODE_S, SettingsReply};
 
 /// The settings-file keys a patch never changes: the tare has its own commands, the start of
-/// the total follows its resets, and the version is the file's.
-const PROTECTED_KEYS: [&str; 3] = ["tare", "total_since", "settings_version"];
+/// the total follows its resets, the moment of the daily reset follows its changes, and the
+/// version is the file's.
+const PROTECTED_KEYS: [&str; 4] = [
+    "tare",
+    "total_since",
+    "daily_reset_since",
+    "settings_version",
+];
 
 impl Engine {
     /// Gives the pipeline and the simulated belt a new belt height and spacing; false when the
@@ -102,6 +108,10 @@ impl Engine {
         }
         if next.tare_on != before.tare_on {
             self.pipe.set_tare_on(next.tare_on);
+        }
+        if next.daily_reset != before.daily_reset {
+            // Its first run is the next occurrence of the time, never the change itself.
+            next.daily_reset_since = Some(wall);
         }
         self.settings = next;
         if self.settings != before {

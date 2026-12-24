@@ -1061,6 +1061,119 @@ fn the_daily_reset_fires_once() {
     store.flush_and_stop();
 }
 
+#[test]
+fn turning_the_daily_reset_on_leaves_the_total_alone() {
+    let dir = scratch("daily-armed");
+    let path = paths_in(&dir.0).settings_path();
+    let yesterday = at(10, 0, 0) - TimeDelta::days(1);
+    {
+        let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+        db.apply(&[StoreMsg::Minute {
+            row: minute_row(yesterday, 1.0),
+            warn_s: 0,
+        }])
+        .unwrap();
+    }
+    let settings = Settings {
+        total_since: Some(yesterday),
+        ..Settings::default()
+    };
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, at(14, 0, 0));
+    let patch = |value| move |reply| EngineCmd::SettingsPatch(value, reply);
+    let kept = |engine: &Engine| {
+        let total = &engine.pipeline().integrator;
+        assert!((total.total_mm3 - 1e9).abs() < 1.0, "{}", total.total_mm3);
+        assert_eq!(total.total_since, yesterday);
+    };
+
+    // 06:00 has passed today: turning it on at 14:00 does not restart the total.
+    let on = patch(serde_json::json!({
+        "daily_reset": "06:00",
+        "daily_reset_since": "2020-01-01T00:00:00"
+    }));
+    let reply = ask(&mut engine, 10.0, at(14, 0, 0), on);
+    assert_eq!(reply.rejected, ["daily_reset_since"]);
+    assert_eq!(reply.settings["daily_reset_since"], "2026-12-24T14:00:00");
+    engine.tick(11.0, at(14, 0, 1));
+    kept(&engine);
+    // Nor does another time that has passed; other settings do not touch the moment.
+    let earlier = patch(serde_json::json!({"daily_reset": "13:00"}));
+    ask(&mut engine, 12.0, at(14, 5, 0), earlier);
+    engine.tick(13.0, at(14, 5, 1));
+    kept(&engine);
+    let other = patch(serde_json::json!({"site_name": "North pit", "daily_reset": "13:00"}));
+    let reply = ask(&mut engine, 14.0, at(14, 6, 0), other);
+    assert_eq!(reply.settings["daily_reset_since"], "2026-12-24T14:05:00");
+    let off = patch(serde_json::json!({"daily_reset": null}));
+    let reply = ask(&mut engine, 15.0, at(14, 7, 0), off);
+    assert_eq!(reply.settings["daily_reset_since"], "2026-12-24T14:07:00");
+    let on = patch(serde_json::json!({"daily_reset": "06:00"}));
+    ask(&mut engine, 16.0, at(14, 8, 0), on);
+    engine.tick(17.0, at(23, 59, 59));
+    kept(&engine);
+    engine.command(EngineCmd::Stop, 18.0, at(23, 59, 59));
+    store.flush_and_stop();
+
+    // The app was off at the next 06:00: the start catches it up.
+    let (mut engine, store) = stored_engine(&dir.0, load_settings(&path).0);
+    let day = TimeDelta::days(1);
+    let (six, nine) = (at(6, 0, 0) + day, at(9, 0, 0) + day);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, nine);
+    engine.tick(11.0, nine + TimeDelta::seconds(1));
+    let total = &engine.pipeline().integrator;
+    assert_eq!((total.total_mm3, total.total_since), (0.0, six));
+    assert_eq!(load_settings(&path).0.total_since, Some(six));
+    engine.command(EngineCmd::Stop, 12.0, nine);
+    store.flush_and_stop();
+}
+
+#[test]
+fn a_daily_reset_set_in_the_future_counts_from_the_connect() {
+    let dir = scratch("daily-future");
+    let settings = Settings {
+        total_since: Some(at(9, 0, 0)),
+        daily_reset: Some((11, 0)),
+        daily_reset_since: Some(at(9, 0, 0) + TimeDelta::days(400)),
+        ..Settings::default()
+    };
+    // The clock was set back since.
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, at(10, 0, 0));
+    let saved = load_settings(&paths_in(&dir.0).settings_path()).0;
+    assert_eq!(saved.daily_reset_since, Some(at(10, 0, 0)));
+    engine.tick(11.0, at(10, 59, 59));
+    assert_eq!(engine.pipeline().integrator.total_since, at(9, 0, 0));
+    engine.tick(12.0, at(11, 0, 1));
+    assert_eq!(engine.pipeline().integrator.total_since, at(11, 0, 0));
+    engine.command(EngineCmd::Stop, 13.0, at(11, 0, 2));
+    store.flush_and_stop();
+}
+
+#[test]
+fn a_new_source_starts_the_sparklines_afresh() {
+    let dir = scratch("sparks");
+    let mut engine = bare_engine(&dir.0);
+    let finite = |engine: &mut Engine, now: f64, wall| {
+        let (_, arrays) = decode(&engine.encode(now, wall)).unwrap();
+        ["spark_load", "spark_flow"].map(|name| {
+            let values = f32s(array(&arrays, name));
+            values.iter().filter(|v| v.is_finite()).count()
+        })
+    };
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 10.0, at(10, 0, 0));
+    for k in 1..=3 {
+        tick_with(&mut engine, &[1, 2, 3], 10.0 + f64::from(k), at(10, 0, k));
+    }
+    assert_eq!(finite(&mut engine, 13.0, at(10, 0, 3)), [3, 3]);
+    engine.command(EngineCmd::Connect(serial_spec()), 13.5, at(10, 0, 3));
+    assert!(engine.pipeline().hist.is_empty());
+    assert_eq!(finite(&mut engine, 13.5, at(10, 0, 3)), [0, 0]);
+    tick_with(&mut engine, &[1, 2, 3], 14.0, at(10, 0, 4));
+    assert_eq!(finite(&mut engine, 14.0, at(10, 0, 4)), [1, 1]);
+    engine.command(EngineCmd::Stop, 15.0, at(10, 0, 5));
+}
+
 /// Applies the command `f` builds around a reply channel and takes the reply.
 fn ask<T>(
     engine: &mut Engine,

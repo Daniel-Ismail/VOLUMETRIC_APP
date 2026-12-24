@@ -123,6 +123,30 @@ pub struct Column {
     pub agg: Agg,
 }
 
+impl Column {
+    /// The column's name in a CSV file: its key, with the stored unit behind it unless the key
+    /// ends with it already.
+    pub fn csv_name(&self) -> String {
+        let unit = match self.measure {
+            Measure::None => return self.key.clone(),
+            Measure::Mm3 => "_mm3",
+            Measure::Mm3s => "_mm3s",
+            Measure::M3 => "_m3",
+            Measure::T => "_t",
+            Measure::Mms => "_mms",
+            Measure::Mm => "_mm",
+            Measure::Pct => "_pct",
+            Measure::Hz => "_hz",
+            Measure::S => "_s",
+        };
+        if self.key.ends_with(unit) {
+            self.key.clone()
+        } else {
+            format!("{}{unit}", self.key)
+        }
+    }
+}
+
 fn column(
     key: impl Into<String>,
     title: impl Into<String>,

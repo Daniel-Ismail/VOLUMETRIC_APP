@@ -236,3 +236,24 @@ fn daily_reset_is_due_once() {
         Some(d("2026-12-24 23:30:00"))
     );
 }
+
+#[test]
+fn a_daily_reset_waits_for_the_next_occurrence_after_it_was_set() {
+    let d = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").unwrap();
+    let total_since = d("2026-12-23 10:00:00");
+    let due = |armed: &str, now: &str| daily_reset_due((6, 0), total_since.max(d(armed)), d(now));
+    // Set after the day's 06:00: not before tomorrow's.
+    let armed = "2026-12-24 14:00:00";
+    assert_eq!(due(armed, armed), None);
+    assert_eq!(due(armed, "2026-12-24 23:59:59"), None);
+    assert_eq!(due(armed, "2026-12-25 05:59:59"), None);
+    let tomorrow = Some(d("2026-12-25 06:00:00"));
+    assert_eq!(due(armed, "2026-12-25 06:00:00"), tomorrow);
+    // Set before it: at the time.
+    let armed = "2026-12-24 05:00:00";
+    assert_eq!(due(armed, "2026-12-24 05:59:59"), None);
+    let today = Some(d("2026-12-24 06:00:00"));
+    assert_eq!(due(armed, "2026-12-24 06:00:00"), today);
+    // The app was off across the time: at the start.
+    assert_eq!(due(armed, "2026-12-24 09:30:00"), today);
+}

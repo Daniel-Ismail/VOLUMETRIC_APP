@@ -113,7 +113,8 @@ impl Engine {
 
     /// Connects a new source: the old one is stopped, a running tare test is cancelled, the
     /// pipeline forgets what it received and the outlier statistics count from now; the
-    /// motion and the tracking are kept, and the open warning spans end. The running minute is
+    /// motion and the tracking are kept, the trend history starts afresh, and the open warning
+    /// spans end. The running minute is
     /// kept from one serial port to the next only, so that no row mixes simulated or replayed
     /// material with the real one.
     /// The total is kept too, except that a serial port brings its stored one back.
@@ -131,6 +132,7 @@ impl Engine {
         self.tare_run = None;
         self.waiting_port = None;
         self.pipe.connect_reset(now);
+        self.pipe.hist.clear();
         self.stats_since = wall;
         self.bad_base = self.bad_base.saturating_add(self.bad_last);
         self.bad_last = 0;
@@ -190,8 +192,13 @@ impl Engine {
     }
 
     /// Takes over the total the database holds since the saved start. A start after `wall`
-    /// (the clock was set back) gives way to an empty total from `wall` on.
+    /// (the clock was set back) gives way to an empty total from `wall` on, and a daily reset
+    /// changed after `wall` counts as changed at `wall`.
     fn restore_total(&mut self, wall: NaiveDateTime) {
+        if self.settings.daily_reset_since.is_some_and(|t| t > wall) {
+            self.settings.daily_reset_since = Some(wall);
+            self.save_settings();
+        }
         let Some(since) = self.settings.total_since else {
             return;
         };

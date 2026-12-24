@@ -28,8 +28,8 @@ fn parse_mesh(text: &str) -> Result<usize, String> {
     Ok(n.clamp(MESH_MIN, MESH_MAX) as usize)
 }
 
-/// The settings' ranges of the belt height and the spacing (mm), as the SETTINGS panel takes
-/// them (tof_belt_viewer.py 2214-2215).
+/// The settings' ranges of the belt height and the spacing (mm), as the SETTINGS panel of the
+/// reference viewer `tof_belt_viewer.py`, kept with the sensor firmware, takes them.
 const HEIGHT_MM: (f64, f64) = (50.0, 10000.0);
 const SPACING_MM: (f64, f64) = (0.0, 10000.0);
 

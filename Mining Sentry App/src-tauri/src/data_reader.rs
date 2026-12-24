@@ -434,7 +434,8 @@ impl DataReader {
     }
 
     /// Writes every row of the view, in its order, to the CSV file at `path` (created or
-    /// replaced), whatever the query's offset and limit. Returns the number of rows. The rows
+    /// replaced), whatever the query's offset and limit, under a header with the stored unit of
+    /// every measured column (see [`Column::csv_name`]). Returns the number of rows. The rows
     /// go to `<path>.tmp`, which takes the name when all are written: an export that fails
     /// leaves the previous file as it was.
     pub fn export_csv(&self, q: &Query, path: &Path) -> Result<u64, String> {
@@ -462,7 +463,7 @@ impl DataReader {
             .terminator(csv::Terminator::CRLF)
             .from_path(path)
             .map_err(file)?;
-        out.write_record(view.columns.iter().map(|c| &c.key))
+        out.write_record(view.columns.iter().map(Column::csv_name))
             .map_err(file)?;
         let mut written = 0;
         let mut rows = stmt.query(params_from_iter(&view.params)).map_err(db)?;

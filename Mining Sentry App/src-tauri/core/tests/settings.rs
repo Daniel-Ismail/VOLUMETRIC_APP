@@ -143,6 +143,8 @@ fn json_roundtrips() {
         site_name: "Mine A".into(),
         total_since: NaiveDate::from_ymd_opt(2026, 12, 24).and_then(|d| d.and_hms_opt(6, 0, 0)),
         daily_reset: Some((6, 30)),
+        daily_reset_since: NaiveDate::from_ymd_opt(2026, 12, 23)
+            .and_then(|d| d.and_hms_opt(14, 0, 0)),
         settings_version: SETTINGS_VERSION,
     };
     let json = s.to_json();
@@ -226,6 +228,20 @@ fn new_keys_round_trip_and_validate() {
     }
     assert_eq!(from(json!({"daily_reset": "24:00"})).daily_reset, None);
 
+    // A file from before the key has none.
+    assert_eq!(
+        from(json!({"daily_reset": "06:30"})).daily_reset_since,
+        None
+    );
+    let set_at = json!("2026-12-24T14:00:00");
+    assert_eq!(s.apply_patch(&json!({"daily_reset_since": set_at})), none);
+    assert_eq!(s.to_json()["daily_reset_since"], set_at);
+    assert_eq!(
+        s.apply_patch(&json!({"daily_reset_since": "14:00"})),
+        ["daily_reset_since"]
+    );
+    assert_eq!(s.to_json()["daily_reset_since"], set_at);
+
     assert_eq!(s.apply_patch(&json!({"palette": "AUTO"})), none);
     assert_eq!(s.palette, Palette::Auto);
     assert_eq!(s.apply_patch(&json!({"palette": "BLUE"})), none);
@@ -256,13 +272,14 @@ fn new_keys_round_trip_and_validate() {
         .map(String::as_str)
         .collect();
     assert_eq!(
-        keys[keys.len() - 6..],
+        keys[keys.len() - 7..],
         [
             "theme",
             "retention_days",
             "site_name",
             "total_since",
             "daily_reset",
+            "daily_reset_since",
             "settings_version"
         ]
     );

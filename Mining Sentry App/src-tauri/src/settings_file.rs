@@ -43,9 +43,14 @@ fn tmp_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Writes the settings to `<path>.tmp` with an indent of one space, flushes it to the disk and
-/// renames it over `path`, so a power cut leaves either the old file or the new one.
+/// Writes the settings to the file at `path`, as [`write_json`] does.
 pub fn save_settings(path: &Path, s: &Settings) -> io::Result<()> {
+    write_json(path, &s.to_json())
+}
+
+/// Writes `value` to `<path>.tmp` with an indent of one space, flushes it to the disk and
+/// renames it over `path`, so a power cut leaves either the old file or the new one.
+pub(crate) fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     let tmp = tmp_path(path);
     let result = (|| {
         let mut out = BufWriter::new(File::create(&tmp)?);
@@ -53,7 +58,7 @@ pub fn save_settings(path: &Path, s: &Settings) -> io::Result<()> {
             &mut out,
             serde_json::ser::PrettyFormatter::with_indent(b" "),
         );
-        s.to_json().serialize(&mut ser).map_err(io::Error::other)?;
+        value.serialize(&mut ser).map_err(io::Error::other)?;
         out.flush()?;
         out.get_ref().sync_all()?;
         drop(out);

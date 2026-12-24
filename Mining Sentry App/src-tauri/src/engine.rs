@@ -741,7 +741,8 @@ impl Engine {
         self.event("total", text, wall);
     }
 
-    /// Starts the total again at the daily reset time once it has passed.
+    /// Starts the total again at the daily reset time once it has passed since both the start
+    /// of the total and the last change of the setting.
     fn daily_reset(&mut self, wall: NaiveDateTime) {
         let since = if self.simulated() {
             Some(self.pipe.integrator.total_since)
@@ -749,6 +750,10 @@ impl Engine {
             self.settings.total_since
         };
         if let (Some(hhmm), Some(since)) = (self.settings.daily_reset, since)
+            && let since = self
+                .settings
+                .daily_reset_since
+                .map_or(since, |t| t.max(since))
             && let Some(due) = daily_reset_due(hhmm, since, wall)
         {
             self.restart_total(due, "Daily total reset", wall);
