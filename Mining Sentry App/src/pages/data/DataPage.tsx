@@ -1,6 +1,6 @@
 // The Data page: the stored figures as a spreadsheet over the database.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { backend } from "../../backend";
 import type { DataFilter, DataTab } from "../../backend/types";
 import { Card } from "../../components/Card";
@@ -20,8 +20,6 @@ import { RecordingActions } from "./RecordingActions";
 import { useDataView, type ViewQuery } from "./useDataView";
 
 const NO_FILTERS: DataFilter[] = [];
-/** The store writes once a second: after this long a deleted recording is gone from it (ms). */
-const DELETED_MS = 1500;
 
 function toastError(err: unknown) {
   useApp.getState().pushToast(String(err), "bad", ERROR_MS);
@@ -97,25 +95,10 @@ export function DataPage() {
       .catch(toastError);
   }
 
-  // The recordings deleted a moment ago, which the database may still list.
-  const [deleted, setDeleted] = useState<ReadonlySet<Row[number]>>(new Set());
-  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(later.current), []);
-  const onDeleted = useCallback(
-    (id: Row[number]) => {
-      setDeleted((was) => new Set(was).add(id));
-      renew();
-      clearTimeout(later.current);
-      later.current = setTimeout(() => {
-        setDeleted(new Set());
-        renew();
-      }, DELETED_MS);
-    },
-    [renew],
-  );
+  // A delete is answered once the recording is out of the database.
   const rowActions = useCallback(
-    (row: Row) => <RecordingActions columns={view.columns} row={row} deleted={deleted} onDeleted={onDeleted} />,
-    [view.columns, deleted, onDeleted],
+    (row: Row) => <RecordingActions columns={view.columns} row={row} onDeleted={renew} />,
+    [view.columns, renew],
   );
 
   return (

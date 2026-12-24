@@ -14,7 +14,7 @@ import { usePolled } from "../../lib/usePolled";
 import { Heatmap } from "../../panels/spike/Heatmap";
 import { Histogram } from "../../panels/spike/Histogram";
 import { RateChart } from "../../panels/spike/RateChart";
-import { runAndTell } from "../../shell/actions";
+import { resetSpikeCounters, runAndTell } from "../../shell/actions";
 import { useApp } from "../../state/store";
 
 /** The figures before the first answer, as the viewer opens. */
@@ -26,8 +26,6 @@ const EMPTY_TILES: SpikeTile[] = [
   ["OUTLIER SHARE", "% of zones"],
   ["RIGHT NOW", "outliers / s, last 5 s"],
 ].map(([name, hint]) => ({ name, value: "0", hint, tone: "ink" }));
-/** What a reset says when done, as the viewer's note. */
-const RESET_TEXT = "counters reset";
 
 /** The x axis of a histogram: from the first bin's start to the last bin's end. */
 function binsRange({ x }: SpikeBins): [number, number] {
@@ -39,7 +37,7 @@ function SpikeActions() {
   const [pending, run] = usePending<"reset" | "export">();
   return (
     <>
-      <Button disabled={pending.has("reset")} onClick={() => void run("reset", () => runAndTell("spike_reset", "ok", RESET_TEXT))}>
+      <Button disabled={pending.has("reset")} onClick={() => void run("reset", resetSpikeCounters)}>
         Reset counters
       </Button>
       <Button disabled={pending.has("export")} onClick={() => void run("export", () => runAndTell("export_spike_csv", "ok"))}>

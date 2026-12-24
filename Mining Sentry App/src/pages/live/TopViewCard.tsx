@@ -67,7 +67,7 @@ export function TopViewCard({ className = "" }: { className?: string }) {
       className={`short:gap-1 short:py-2 ${className}`}
       actions={
         <>
-          {track && <Chip text={track.text} tone={trackTone(track)} />}
+          {track && <Chip text={track.text} title={track.text} tone={trackTone(track)} />}
           <ViewMenu />
         </>
       }

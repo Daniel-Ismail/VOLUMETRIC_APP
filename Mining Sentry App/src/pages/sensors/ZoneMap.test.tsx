@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useApp } from "../../state/store";
 import { ZoneMap } from "./ZoneMap";
 
 const base = { label: "S1 zones", res: 8, lo: 0, hi: 400, palette: "BLUE", unit: "mm" } as const;
@@ -42,4 +43,31 @@ test("a distance is written in white on a dark cell and in black on a light one"
   // BLUE runs from a light colour to a dark one.
   expect(screen.getByTestId("zone-0-0")).toHaveStyle({ color: "#000000" });
   expect(screen.getByTestId("zone-0-1")).toHaveStyle({ color: "#ffffff" });
+});
+
+test("a blocked zone's distance reads on the warning colour", () => {
+  const blocked = new Uint8Array(64);
+  blocked[0] = 1;
+  // At the dark end of BLUE both would be written in white.
+  const map = <ZoneMap {...base} raw values={new Float32Array(64).fill(400)} blocked={blocked} />;
+  for (const [theme, ink] of [["dark", "#000000"], ["light", "#ffffff"]] as const) {
+    act(() => useApp.setState({ resolvedTheme: theme }));
+    const { unmount } = render(map);
+    expect(screen.getByTestId("zone-0-0")).toHaveStyle({ color: ink });
+    expect(screen.getByTestId("zone-0-1")).toHaveStyle({ color: "#ffffff" });
+    unmount();
+  }
+  act(() => useApp.setState({ resolvedTheme: "dark" }));
+});
+
+test("a frame of 4×4 zones has sixteen cells twice the size", () => {
+  const values = Float32Array.from({ length: 16 }, (_, i) => i * 100);
+  render(<ZoneMap {...base} res={4} raw values={values} />);
+  const map = screen.getByLabelText("S1 zones");
+  expect(map.title).toBe("S1 zones · 16 values");
+  expect(screen.getAllByTestId(/^zone-/)).toHaveLength(16);
+  expect(screen.getByTestId("zone-3-3").textContent).toBe("1500");
+  vi.spyOn(map, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 160 } as DOMRect);
+  fireEvent.mouseMove(map, { clientX: 85, clientY: 45 });
+  expect(map.title).toContain("2,3: 600 mm");
 });

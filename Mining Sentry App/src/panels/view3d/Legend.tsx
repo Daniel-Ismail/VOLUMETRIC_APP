@@ -35,7 +35,7 @@ export function Legend(spec: LegendSpec) {
           <span key={i} className="flex h-0 items-center whitespace-pre">{text}</span>
         ))}
       </div>
-      <div className="rounded-sm" style={{ width, background: `linear-gradient(to top, ${stops})` }} />
+      <div className="rounded-sm border border-control-line" style={{ width, background: `linear-gradient(to top, ${stops})` }} />
     </div>
   );
 }

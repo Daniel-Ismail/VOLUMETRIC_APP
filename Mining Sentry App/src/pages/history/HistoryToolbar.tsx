@@ -19,7 +19,12 @@ export function HistoryToolbar({ subtitle = "" }: { subtitle?: string }) {
   const [pending, run] = usePending<"centre" | "export">();
   return (
     <div className="flex shrink-0 items-center gap-4">
-      <div role="group" aria-label="Range" className="flex overflow-hidden rounded-sm border border-line bg-surface">
+      {/* Its edge is an outline over the buttons, so that both are 32 px tall. */}
+      <div
+        role="group"
+        aria-label="Range"
+        className="flex overflow-hidden rounded-sm bg-surface outline -outline-offset-1 outline-control-line"
+      >
         {RANGES.map(([key, label]) => (
           <button
             key={key}

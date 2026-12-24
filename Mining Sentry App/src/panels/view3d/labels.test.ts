@@ -40,6 +40,9 @@ test("a label's texture carries premultiplied alpha, so that it keeps its ink wh
 test("a label is shown in the colours it was drawn in, read one step finer", () => {
   const material = labelMaterial(labelMap(labelTexture("200", 11, "#94a1b2", FONT).canvas));
   const shader = { fragmentShader: ShaderLib.sprite.fragmentShader } as WebGLProgramParametersWithUniforms;
+  // What the patch replaces is there under its name.
+  expect(shader.fragmentShader).toContain("#include <map_fragment>");
+  expect(shader.fragmentShader).toContain("#include <colorspace_fragment>");
   material.onBeforeCompile(shader, {} as WebGLRenderer);
   expect(shader.fragmentShader).toContain("texture2D( map, vMapUv, -1.0 )");
   expect(shader.fragmentShader).not.toContain("<map_fragment>");

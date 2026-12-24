@@ -1,4 +1,4 @@
-// How the Settings page sends a change: a key the engine does not take is told.
+// How a typed setting is sent: a key the engine does not take is told.
 
 import type { Settings } from "../../backend/types";
 import { sendSettings } from "../../panels/sendSettings";

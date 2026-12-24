@@ -22,9 +22,7 @@ export function sensorColor(s: number, theme: ResolvedTheme): string {
   return colours[s % colours.length];
 }
 
-/** The text, edge and fill classes of each sensor's colour, S1 first; they follow the theme. */
-export const SENSOR_TEXT = ["text-s1", "text-s2", "text-s3", "text-s4", "text-s5"] as const;
-export const SENSOR_EDGE = ["border-l-s1", "border-l-s2", "border-l-s3", "border-l-s4", "border-l-s5"] as const;
+/** The fill class of each sensor's colour, S1 first; it follows the theme. */
 export const SENSOR_FILL = ["bg-s1", "bg-s2", "bg-s3", "bg-s4", "bg-s5"] as const;
 
 /** Whether `text` names sensor `k`: "S1 2  S3 3" names 1 and 3. */

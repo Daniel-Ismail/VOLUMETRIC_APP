@@ -366,6 +366,7 @@ function applyPatch(s: Settings, patch: Record<string, unknown>): string[] {
       }
     } else if (k === "daily_reset") {
       ok = v === null || (typeof v === "string" && DAILY_RESET.test(v));
+      if (ok && v !== s.daily_reset) s.daily_reset_since = localIso(Date.now());
     }
     if (ok) rec[k] = structuredClone(v);
     else rejected.push(key);

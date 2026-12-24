@@ -2,11 +2,11 @@
 // each pair measures beside the fused surface.
 
 import { Card } from "../../components/Card";
+import { Waiting } from "../../components/Waiting";
 import { UNITS, type Unit } from "../../lib/units";
 import { sensorColor } from "../../panels/sensors";
 import { useApp } from "../../state/store";
 import { fusionRows } from "./fusionRows";
-import { Waiting } from "../../components/Waiting";
 import { WeightsDiagram } from "./WeightsDiagram";
 
 const EXPLAINED =

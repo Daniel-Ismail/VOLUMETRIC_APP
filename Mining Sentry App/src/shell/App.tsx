@@ -49,6 +49,12 @@ function escape(): boolean {
   return true;
 }
 
+/** The keys of the pages rest behind an open sheet: the page behind it would change unseen. */
+function turnTo(page: PageId): void {
+  const app = useApp.getState();
+  if (app.sheet === null) app.setPage(page);
+}
+
 export default function App() {
   const page = useApp((s) => s.page);
   const maximised = useApp((s) => s.maximised[s.page]);
@@ -113,9 +119,9 @@ export default function App() {
     const handlers: KeyHandlers = {
       pause: togglePause,
       resetView: app.requestResetView,
-      page: app.setPage,
-      alerts: () => app.setPage("alerts"),
-      history: () => app.setPage("history"),
+      page: turnTo,
+      alerts: () => turnTo("alerts"),
+      history: () => turnTo("history"),
       exportSheet: () => app.openSheet("export"),
       shortcuts: () => app.openSheet("shortcuts"),
       escape,

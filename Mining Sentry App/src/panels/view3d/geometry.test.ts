@@ -123,6 +123,26 @@ test("walls stand along the covered columns only", () => {
   expect(wallsOf(new Float32Array(9).fill(NONE), axis, axis).quads).toHaveLength(0);
 });
 
+test("walls stand around a hole inside the covered region, facing into it", () => {
+  const five = new Float32Array([0, 10, 20, 30, 40]);
+  const surface = new Float32Array(25).fill(5);
+  surface[12] = NONE;
+  const { quads } = wallsOf(surface, five, five);
+  // 16 along the outside; around the missing point the 6 triangles that touch it are gone.
+  const inner = quads.filter(({ corners }) =>
+    [0, 1, 3, 4].every((k) => corners[k] > 0 && corners[k] < 40),
+  );
+  expect(quads).toHaveLength(16 + 6);
+  expect(inner).toHaveLength(6);
+  for (const { corners, winding, normals } of inner) {
+    const middle = [(corners[0] + corners[3]) / 2, (corners[1] + corners[4]) / 2];
+    // Towards the point that is missing, at 20, 20.
+    expect(winding[0] * (20 - middle[0]) + winding[1] * (20 - middle[1])).toBeGreaterThan(0);
+    winding.forEach((n, i) => expect(normals[i]).toBeCloseTo(n, 6));
+    expect([corners[8], corners[11]]).toEqual([0, 0]);
+  }
+});
+
 test("walls follow the surface in place, in the colours of its edge", () => {
   const { positions, index } = buildSurface(new Float32Array(9).fill(5), axis, axis);
   const walls = buildWalls(positions, index);

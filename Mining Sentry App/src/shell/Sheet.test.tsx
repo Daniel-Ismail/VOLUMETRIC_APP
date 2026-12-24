@@ -55,6 +55,21 @@ test("the Close button and a click beside the sheet close it", () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+test("Escape on a list of choices closes the sheet, a held one does not", () => {
+  render(
+    <Sheet id="connection" title="Connection">
+      <select aria-label="port"><option>COM3</option></select>
+    </Sheet>,
+  );
+  act(() => useApp.getState().openSheet("connection"));
+  const list = screen.getByLabelText("port");
+  // Held down since it closed the dialog that lay over the sheet.
+  fireEvent.keyDown(list, { key: "Escape", repeat: true });
+  expect(useApp.getState().sheet).toBe("connection");
+  fireEvent.keyDown(list, { key: "Escape" });
+  expect(useApp.getState().sheet).toBeNull();
+});
+
 test("Tab stays inside the sheet", () => {
   mount();
   const close = screen.getByRole("button", { name: "Close" });

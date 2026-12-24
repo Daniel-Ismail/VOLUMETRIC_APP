@@ -11,16 +11,18 @@ export interface NumberFieldProps {
   /**
    * Called with the typed value on Enter or when the field loses focus. Return false to
    * refuse it: the field shows the old value again. A promise holds the typed text until it
-   * settles; then the field shows `value` as it stands, taken or not.
+   * settles; then the field shows `value` as it stands, taken or not, unless something else is
+   * being typed by then. `waiting` says that an earlier change has not been answered, so that `value`
+   * may be about to change: equal to it is then no reason to leave a typed value out.
    */
-  onCommit(value: number | null): boolean | void | Promise<unknown>;
+  onCommit(value: number | null, waiting: boolean): boolean | void | Promise<unknown>;
   /**
    * Called when the typed text is refused: it does not parse, is empty without `allowEmpty`,
    * lies outside min..max, or `onCommit` returned false.
    */
   onRefuse?(): void;
-  /** Called with the text as it is typed, before it is committed. */
-  onText?(text: string): void;
+  /** Called with the text as it is typed, before it is committed; with null when Escape drops it. */
+  onText?(text: string | null): void;
   /**
    * Whether leaving the field commits the typed text (the default), or a test of where focus
    * goes; when it says no, the text waits for Enter or for the panel to take it.
@@ -28,6 +30,10 @@ export interface NumberFieldProps {
   commitOnBlur?: boolean | ((e: FocusEvent<HTMLInputElement>) => boolean);
   /** An empty field commits null; otherwise it is refused. */
   allowEmpty?: boolean;
+  /** A change of `value` that the field did not send itself is on its way: see `onCommit`. */
+  waiting?: boolean;
+  /** Another one shows `value` in place of what is typed. */
+  revision?: string | number;
   min?: number;
   max?: number;
   unit?: string;
@@ -53,30 +59,56 @@ export function parseNumber(text: string): number | null {
  */
 export function NumberField({
   label, "aria-label": ariaLabel, value, format = String, onCommit, onRefuse, onText, commitOnBlur = true, allowEmpty = false,
-  min, max, unit, disabled, className = "",
+  waiting = false, revision, min, max, unit, disabled, className = "",
 }: NumberFieldProps) {
   const shown = value === null ? "" : format(value);
   const [text, setText] = useState(shown);
   // The text of the value in force, for a commit that settles after a re-render.
   const latest = useRef(shown);
+  /** The text committed last, while its promise has not settled. */
+  const sent = useRef<string | null>(null);
+  const last = useRef<Promise<unknown> | null>(null);
+  /** Something is typed that has not been committed: a new value does not take its place. */
+  const typing = useRef(false);
+
+  /** Shows the value in force, or the one on its way to be it, as the viewer's boxes do after a commit. */
+  function resync() {
+    if (!typing.current) setText(sent.current ?? latest.current);
+  }
   useEffect(() => {
     latest.current = shown;
-    setText(shown);
+    resync();
   }, [shown]);
+  useEffect(() => {
+    typing.current = false;
+    sent.current = null;
+    resync();
+  }, [revision]);
 
-  /** After every commit the field shows the value in force, as the viewer's boxes do. */
   function commit() {
-    if (text === shown) return;
+    const typed = typing.current;
+    typing.current = false;
+    if (text === (sent.current ?? shown) && !(waiting && typed)) return;
     const v = parseNumber(text);
     const ok =
       v === null
         ? allowEmpty
         : !Number.isNaN(v) && (min === undefined || v >= min) && (max === undefined || v <= max);
-    const result = ok ? onCommit(v) : false;
+    const result = ok ? onCommit(v, waiting || sent.current !== null) : false;
     if (result === false) onRefuse?.();
-    const resync = () => setText(latest.current);
-    if (result instanceof Promise) void result.then(resync, resync);
-    else resync();
+    if (!(result instanceof Promise)) {
+      resync();
+      return;
+    }
+    sent.current = text;
+    const settled = () => {
+      // A later commit is on its way: its answer is the one to show.
+      if (last.current !== result) return;
+      sent.current = null;
+      resync();
+    };
+    last.current = result;
+    void result.then(settled, settled);
   }
 
   return (
@@ -90,6 +122,7 @@ export function NumberField({
           value={text}
           disabled={disabled}
           onChange={(e) => {
+            typing.current = true;
             setText(e.target.value);
             onText?.(e.target.value);
           }}
@@ -99,8 +132,9 @@ export function NumberField({
           onKeyDown={(e) => {
             if (e.key === "Enter") commit();
             if (e.key === "Escape") {
-              setText(shown);
-              onText?.(shown);
+              typing.current = false;
+              resync();
+              onText?.(null);
             }
           }}
           className={`${FIELD_CLASS} w-full`}

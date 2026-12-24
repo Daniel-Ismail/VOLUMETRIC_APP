@@ -59,13 +59,27 @@ test("an end before the cap is kept, a later one is not", () => {
   expect(upToNow({ ...early, to: "2026-12-25T00:00:00" }, at(20, 30)).to).toBe("2026-12-24T10:20:25");
 });
 
-test("a start after the cap is kept, and the view is empty", () => {
-  const from = "2026-12-24T10:20:28";
-  expect(upToNow({ tab: "seconds", from }, at(20, 30))).toEqual({ tab: "seconds", from, to: from });
-  // "Today" just after midnight.
-  const midnight = new Date(2026, 11, 24, 0, 0, 2);
-  const today = { from: "2026-12-24T00:00:00", to: "2026-12-24T00:00:00" };
-  for (const tab of ["seconds", "minutes"] as const) {
-    expect(upToNow({ tab, ...rangeBounds("today", midnight) }, midnight)).toEqual({ tab, ...today });
+const TABS = ["seconds", "events", "warnings", "recordings", "minutes", "hours", "days"] as const;
+/** No row lies between these, and midnight is no part of a minute, an hour or a day. */
+const EMPTY = { from: "2026-12-24T00:00:00", to: "2026-12-24T00:00:00" };
+
+test("a start at or after the end is an empty view on every tab", () => {
+  for (const tab of TABS) {
+    // Later than what is stored.
+    expect(upToNow({ tab, from: "2026-12-24T10:20:28" }, at(20, 30))).toEqual({ tab, ...EMPTY });
+    // The end typed before the start, and the same time twice.
+    const typed = { tab, from: "2026-12-24T09:15:00" };
+    expect(upToNow({ ...typed, to: "2026-12-23T08:00:00" }, at(20, 30))).toEqual({ tab, ...EMPTY });
+    expect(upToNow({ ...typed, to: typed.from }, at(20, 30))).toEqual({ tab, ...EMPTY });
+    // "Today" just after midnight.
+    const midnight = new Date(2026, 11, 24, 0, 0, 2);
+    expect(upToNow({ tab, ...rangeBounds("today", midnight) }, midnight)).toEqual({ tab, ...EMPTY });
+  }
+});
+
+test("a start within the running hour or day still shows it", () => {
+  const from = "2026-12-24T10:05:00";
+  for (const tab of ["minutes", "hours", "days"] as const) {
+    expect(upToNow({ tab, from }, at(20, 30))).toEqual({ tab, from, to: "2026-12-24T10:20:00" });
   }
 });

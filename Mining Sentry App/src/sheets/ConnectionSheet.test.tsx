@@ -43,7 +43,7 @@ const click = (name: string) => act(async () => void fireEvent.click(screen.getB
 const toasts = () => useApp.getState().toasts.map((t) => [t.text, t.tone]);
 
 beforeEach(() => {
-  useApp.setState({ sheet: "connection", toasts: [] });
+  useApp.setState({ sheet: "connection", toasts: [], pickedPort: null });
   show();
 });
 
@@ -78,6 +78,23 @@ test("the connection sheet connects and records", async () => {
   await click("Stop");
   expect(invoke).toHaveBeenLastCalledWith("recording_stop");
   expect(toasts()[1]).toEqual([SAVED, "ok"]);
+});
+
+test("a port picked and not connected is still picked when the sheet opens again", async () => {
+  fakeInvoke();
+  show({ text: "COM3 · 921600", ok: true });
+  const reopen = async () => {
+    act(() => useApp.getState().closeSheet());
+    act(() => useApp.getState().openSheet("connection"));
+    const list = screen.getByRole("combobox") as HTMLSelectElement;
+    await waitFor(() => expect(list).toBeEnabled());
+    return list;
+  };
+  fireEvent.change(await open(), { target: { value: "COM7" } });
+  expect((await reopen()).value).toBe("COM7");
+  // Once connected it is the port in use that counts.
+  await click("Connect");
+  expect((await reopen()).value).toBe("COM3");
 });
 
 test("the port in use is chosen and marked, and offers Reconnect", async () => {

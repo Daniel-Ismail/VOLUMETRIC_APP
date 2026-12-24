@@ -71,14 +71,15 @@ export function ConnectionControls() {
   const [pending, run] = usePending<Action>();
   const active = activePort(link);
 
-  /** Lists the ports again; the port shown stays, else the one in use, else the first. */
+  /** Lists the ports again; the port shown stays, else the one picked, the one in use or the first. */
   async function scan() {
     const list = await told(backend().invoke<PortEntry[]>("ports_list"));
     if (!list) return;
-    const inUse = activePort(useApp.getState().snapshot?.link);
+    const { snapshot, pickedPort } = useApp.getState();
+    const inUse = activePort(snapshot?.link);
     const has = (d: string | null) => d !== null && list.some((p) => p.device === d);
     setPorts(list);
-    setPort((prev) => (has(prev) ? prev : has(inUse) ? inUse : (list[0]?.device ?? null)));
+    setPort((prev) => (has(prev) ? prev : has(pickedPort) ? pickedPort : has(inUse) ? inUse : (list[0]?.device ?? null)));
   }
 
   // The list is read when the controls open; Scan and every connection read it again.
@@ -87,6 +88,7 @@ export function ConnectionControls() {
   }, []);
 
   async function connect(args: Record<string, unknown>) {
+    if (args.kind === "serial") useApp.setState({ pickedPort: null });
     await told(backend().invoke("source_connect", args));
     await scan();
   }
@@ -115,7 +117,10 @@ export function ConnectionControls() {
             value={port ?? ""}
             options={portOptions(ports, active)}
             disabled={port === null}
-            onChange={setPort}
+            onChange={(device) => {
+              setPort(device);
+              useApp.setState({ pickedPort: device });
+            }}
             className="min-w-0 flex-1"
           />
           <Button disabled={pending.has("scan")} onClick={() => void run("scan", scan)}>Scan</Button>

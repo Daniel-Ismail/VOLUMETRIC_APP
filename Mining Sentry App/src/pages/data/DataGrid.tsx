@@ -106,7 +106,6 @@ export function DataGrid({
     if (first >= 0) ensure(first, last);
   }, [ensure, first, last]);
 
-  const loaded = useMemo(() => view.loadedRows().length, [view]);
   const above = items.length > 0 ? items[0].start : 0;
   const below = items.length > 0 ? virtualizer.getTotalSize() - items[items.length - 1].end : 0;
   const span = metas.length + (rowActions ? 1 : 0);
@@ -196,7 +195,7 @@ export function DataGrid({
         <span role="status">
           {view.count === null
             ? "Reading the data"
-            : `Showing ${withSeparators(String(loaded))} of ${withSeparators(String(count))} rows`}
+            : `Showing ${withSeparators(String(view.loaded))} of ${withSeparators(String(count))} rows`}
         </span>
         {note && <span>{note}</span>}
       </footer>

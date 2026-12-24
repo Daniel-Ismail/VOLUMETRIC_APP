@@ -4,7 +4,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import type { Snapshot } from "../../backend/types";
 import type { PaletteName } from "../../lib/palette";
 import { TOKENS } from "../../lib/theme";
 import type { ResolvedTheme } from "../../state/store";
@@ -28,8 +27,14 @@ const ROUGHNESS = 0.85;
 /** How strong the mesh lines are: white on the dark theme, ink on the light one. */
 const MESH_OPACITY: Record<ResolvedTheme, number> = { dark: 0.11, light: 0.17 };
 
-interface Props {
-  snap: Snapshot;
+/** The heights (mm, NaN where nothing is covered) row by row, and the places of the columns and the rows. */
+export interface SurfaceArrays {
+  surface: Float32Array;
+  xs: Float32Array;
+  ys: Float32Array;
+}
+
+interface Props extends SurfaceArrays {
   palette: PaletteName;
   lo: number;
   hi: number;
@@ -67,8 +72,7 @@ function geometryOf(positions: Float32Array, index?: Uint32Array): THREE.BufferG
   return g;
 }
 
-export function Surface({ snap, palette, lo, hi, mesh, theme }: Props) {
-  const { surface, xs, ys } = snap.arrays as Record<string, Float32Array>;
+export function Surface({ surface, xs, ys, palette, lo, hi, mesh, theme }: Props) {
   const invalidate = useThree((s) => s.invalidate);
 
   // The triangles hold as long as the shape and the covered points stay; then only the heights

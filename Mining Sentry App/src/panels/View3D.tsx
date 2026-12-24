@@ -14,20 +14,17 @@ import { useApp } from "../state/store";
 import { CAPTURE_HEADER, composeView3D, registerView3DCapture } from "./capture";
 import { sensorColor } from "./sensors";
 import { Axes, TICK_PX } from "./view3d/Axes";
-import { clampDistance, defaultPose, FOV_DEG, labelMmPerPx } from "./view3d/camera";
+import { clampDistance, defaultPose, FAR_MM, FOV_DEG, labelMmPerPx, NEAR_MM } from "./view3d/camera";
 import { Floor } from "./view3d/Floor";
 import { floorExtent, type Extent } from "./view3d/geometry";
 import { clearLabelCache } from "./view3d/labels";
 import { Legend, type LegendSpec } from "./view3d/Legend";
-import { Surface } from "./view3d/Surface";
+import { Surface, type SurfaceArrays } from "./view3d/Surface";
 
 // z is up in this world; the orbit controls take their up from the camera when they are made.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
 
 const TITLE = "Belt in 3D";
-/** The depths the camera sees (mm): from closer than the zoom allows to far past the floor. */
-const NEAR_MM = 10;
-const FAR_MM = 1e5;
 
 /** Whether this window can draw WebGL 2. */
 function hasWebGL2(): boolean {
@@ -94,10 +91,8 @@ function Capture({ snap, legend }: { snap: Snapshot; legend: LegendSpec }) {
           title: TITLE,
           subtitle: now.subtitle_3d,
           overlay: now.overlay,
-          // The scene's own texts are part of its image.
-          labels: [],
           legend: shown,
-          colours: { ink: c.ink, muted: c.muted, raised: c.chrome, warn: c.warn },
+          colours: { ink: c.ink, muted: c.muted, raised: c.chrome, line: c["control-line"], warn: c.warn },
         });
         return out.toDataURL("image/png");
       }),
@@ -110,7 +105,7 @@ function Capture({ snap, legend }: { snap: Snapshot; legend: LegendSpec }) {
  * Mouse orbiting, and the default view at start, on a new geometry and on every reset; until the
  * camera is moved by hand the default view also follows the shape of the card.
  */
-function CameraRig({ extent }: { extent: Extent }) {
+export function CameraRig({ extent }: { extent: Extent }) {
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const camera = useThree((s) => s.camera);
   const aspect = useThree((s) => s.size.width / s.size.height);
@@ -118,6 +113,8 @@ function CameraRig({ extent }: { extent: Extent }) {
   const reset = useApp((s) => s.resetViewRequested);
   /** The reset and the geometry the camera was last moved by hand under. */
   const moved = useRef<{ reset: number; extent: Extent } | null>(null);
+  /** The mouse holds the view: a click that moves nothing leaves the default view in force. */
+  const held = useRef(false);
 
   useEffect(() => {
     const orbit = controls.current;
@@ -140,7 +137,13 @@ function CameraRig({ extent }: { extent: Extent }) {
       makeDefault
       enableDamping
       onStart={() => {
-        moved.current = { reset, extent };
+        held.current = true;
+      }}
+      onChange={() => {
+        if (held.current) moved.current = { reset, extent };
+      }}
+      onEnd={() => {
+        held.current = false;
       }}
       minDistance={clampDistance(0, extent)}
       maxDistance={clampDistance(Infinity, extent)}
@@ -156,7 +159,16 @@ function Message({ children }: { children: string }) {
   );
 }
 
-function Scene({ snap }: { snap: Snapshot }) {
+/** The arrays the scene is drawn from; null when the snapshot does not carry them whole. */
+function surfaceArrays({ arrays }: Snapshot): SurfaceArrays | null {
+  const { surface, xs, ys } = arrays;
+  const whole =
+    surface instanceof Float32Array && xs instanceof Float32Array && ys instanceof Float32Array &&
+    surface.length > 0 && surface.length === xs.length * ys.length;
+  return whole ? { surface, xs, ys } : null;
+}
+
+function Scene({ snap, arrays }: { snap: Snapshot; arrays: SurfaceArrays }) {
   const settings = useApp((s) => s.settings);
   const [lo, hi] = useApp((s) => s.range);
   const coverage = useApp((s) => s.coverage);
@@ -164,7 +176,7 @@ function Scene({ snap }: { snap: Snapshot }) {
   const theme = useApp((s) => s.resolvedTheme);
   const fontLoads = useFontLoads();
   const { n, h_mm: h, half_mm: half, spacing_mm: spacing } = snap;
-  const ys = snap.arrays.ys as Float32Array;
+  const { ys } = arrays;
 
   // The scene's shape changes only with the geometry, not with every snapshot.
   const { sx, extent } = useMemo(() => {
@@ -206,7 +218,7 @@ function Scene({ snap }: { snap: Snapshot }) {
           />
           <Axes extent={extent} unit={unit} theme={theme} />
         </group>
-        <Surface snap={snap} palette={palette} lo={lo} hi={hi} mesh={mesh} theme={theme} />
+        <Surface {...arrays} palette={palette} lo={lo} hi={hi} mesh={mesh} theme={theme} />
         <CameraRig extent={extent} />
         <Capture snap={snap} legend={legend} />
       </Canvas>
@@ -219,6 +231,7 @@ export default function View3D() {
   const snap = useApp((s) => s.snapshot);
   const [webgl] = useState(hasWebGL2);
   if (!webgl) return <Message>THE 3D VIEW NEEDS WEBGL 2</Message>;
-  if (!snap) return <Message>WAITING FOR DATA</Message>;
-  return <Scene snap={snap} />;
+  const arrays = snap && surfaceArrays(snap);
+  if (!arrays) return <Message>WAITING FOR DATA</Message>;
+  return <Scene snap={snap} arrays={arrays} />;
 }

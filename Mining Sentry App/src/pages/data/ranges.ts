@@ -76,13 +76,19 @@ const OF_MINUTES: ReadonlySet<DataTab> = new Set<DataTab>(["minutes", "hours", "
 
 /**
  * The view of `query` with only the rows sure to be stored at `now`: one that came in later
- * would move the pages of a view with the newest first.
+ * would move the pages of a view with the newest first. A range that ends where it starts, or
+ * before, is an empty view.
  */
 export function upToNow<Q extends Bounds & { tab: DataTab }>(query: Q, now: Date): Q {
   const stored = localText(new Date(now.getTime() - STORE_LAG_S * 1000));
   // `to` is exclusive: at the start of a minute the one before is the last.
   const cap = OF_MINUTES.has(query.tab) ? `${stored.substring(0, 17)}00` : stored;
-  // A query must not end before it starts; ending where it starts it is empty.
-  const end = query.from !== undefined && query.from > cap ? query.from : cap;
-  return query.to !== undefined && query.to <= end ? query : { ...query, to: end };
+  const to = query.to !== undefined && query.to <= cap ? query.to : cap;
+  if (query.from !== undefined && query.from >= to) {
+    // Nothing lies in it. The database takes the minute, hour or day an end lies in as a whole;
+    // midnight is the start of each, so that between it and itself there is no row on any tab.
+    const midnight = `${query.from.substring(0, 10)}T00:00:00`;
+    return { ...query, from: midnight, to: midnight };
+  }
+  return { ...query, to };
 }

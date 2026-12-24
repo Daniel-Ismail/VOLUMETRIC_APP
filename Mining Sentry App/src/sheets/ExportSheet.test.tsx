@@ -15,7 +15,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const toasts = () => useApp.getState().toasts.map((t) => [t.text, t.tone]);
 
 beforeEach(async () => {
-  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, sheet: "export", toasts: [] });
+  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, sheet: "export", toasts: [], exportPeriod: "reset" });
   useApp.getState().setSettings(await mockSettings());
 });
 
@@ -68,6 +68,16 @@ test("shows the period lines and switches periods", async () => {
   expect(label).toHaveTextContent("since midnight");
   expect(before(label, line1)).toBe(true);
   expect(before(line1, line2)).toBe(true);
+});
+
+test("the period stays chosen when the sheet closes", async () => {
+  render(<ExportSheet />);
+  fireEvent.click(screen.getByRole("button", { name: /^TODAY / }));
+  act(() => useApp.getState().closeSheet());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  act(() => useApp.getState().openSheet("export"));
+  expect(screen.getByRole("button", { name: /^TODAY / })).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByText(/^TODAY {2}· {2}/, exact)).toBeInTheDocument();
 });
 
 test("the export sheet writes the five sheets", async () => {

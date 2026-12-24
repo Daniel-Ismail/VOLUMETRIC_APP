@@ -1,16 +1,20 @@
 // The question asked before something that cannot be undone: a small box in the middle, the
 // action named on its button.
 
-import { useId, useRef } from "react";
+import { useId, useMemo, useRef } from "react";
 import { Button } from "../components/Button";
 import { usePending } from "../lib/usePending";
 import { useApp, type DialogSpec } from "../state/store";
 import { ERROR_MS } from "./actions";
 import { boxKeys, useFocusInside } from "./useModal";
 
+let nextKey = 1;
+
 export function Dialog() {
   const spec = useApp((s) => s.dialog);
-  return spec && <DialogBox spec={spec} />;
+  // Each question has a box of its own, so that one asked by the action of another starts afresh.
+  const key = useMemo(() => nextKey++, [spec]);
+  return spec && <DialogBox key={key} spec={spec} />;
 }
 
 function DialogBox({ spec }: { spec: DialogSpec }) {

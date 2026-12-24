@@ -1,6 +1,6 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import {
-  clampDistance, DEFAULT_AZIMUTH_DEG, defaultPose, FOV_DEG, framedPoints, labelMmPerPx, travelTitleAt, TRAVEL_TITLE_REACH,
+  clampDistance, DEFAULT_AZIMUTH_DEG, defaultPose, FAR_MM, FOV_DEG, framedPoints, labelMmPerPx, travelTitleAt, TRAVEL_TITLE_REACH,
 } from "./camera";
 
 const extent = { w: 1442, l: 743, h: 800 };
@@ -64,4 +64,11 @@ test("the camera stays between 0.6 and 3 times the default distance", () => {
   const d = distance(defaultPose(extent, 470 / 386));
   expect(clampDistance(0, extent)).toBeCloseTo(0.6 * d, 6);
   expect(clampDistance(Infinity, extent)).toBeCloseTo(3 * d, 6);
+});
+
+test("the far plane lies behind the scene at the widest zoom of the largest belt", () => {
+  // Eight sensors 10 m apart at 10 m.
+  const extent = { w: 90_000, l: 9_000, h: 10_000 };
+  const reach = clampDistance(Infinity, extent) + Math.hypot(extent.w, extent.l, extent.h);
+  expect(FAR_MM).toBeGreaterThan(reach);
 });

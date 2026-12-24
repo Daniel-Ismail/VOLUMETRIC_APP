@@ -84,5 +84,5 @@ export function columnWidth(column: DataColumn, title: string, unit: Unit): numb
   const volume = column.measure === "mm3" || column.measure === "m3";
   const least = volume ? (unit === "in" ? VOLUME_WIDTH_IN : VOLUME_WIDTH) : isFigure(column) ? FIGURE_WIDTH : 96;
   // The title at 7 px a character with its margin, the arrow of the sort and the filter button.
-  return Math.max(least, title.length * 7 + 60);
+  return Math.max(least, title.length * 7 + 58);
 }

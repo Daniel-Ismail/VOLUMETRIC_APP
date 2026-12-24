@@ -63,6 +63,7 @@ function defaultSettings(): Settings {
     site_name: "",
     total_since: null,
     daily_reset: null,
+    daily_reset_since: null,
     settings_version: 2,
   };
 }

@@ -47,6 +47,17 @@ test("a sparkline draws one polyline per run of finite values", () => {
   expect(container.querySelector("path")).toBeNull();
 });
 
+test("a sample alone between two gaps is a dot, and a single one stands at the right edge", () => {
+  const { container, rerender } = render(<Sparkline values={[1, 1, Number.NaN, 1, Number.NaN, 1, 1]} colour="red" />);
+  const dots = () => [...container.querySelectorAll("path")].map((p) => p.getAttribute("d"));
+  expect(container.querySelectorAll("polyline")).toHaveLength(2);
+  expect(dots()).toEqual(["M50,18h0", "M100,18h0"]);
+  // The latest value stands where the trend ends.
+  rerender(<Sparkline values={[7]} colour="red" />);
+  expect(container.querySelectorAll("polyline")).toHaveLength(0);
+  expect(dots()).toEqual(["M100,18h0"]);
+});
+
 test("a sparkline of one value lies in the middle", () => {
   const { container } = render(<Sparkline values={[7, 7, 7]} colour="red" />);
   expect(container.querySelector("polyline")).toHaveAttribute("points", "0,18 50,18 100,18");

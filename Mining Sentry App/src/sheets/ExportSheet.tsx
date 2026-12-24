@@ -10,7 +10,7 @@ import { Section } from "../components/Section";
 import { baseName } from "../lib/files";
 import { usePending } from "../lib/usePending";
 import { usePolled } from "../lib/usePolled";
-import { PERIODS, type Period } from "../panels/export/periods";
+import { PERIODS } from "../panels/export/periods";
 import { ERROR_MS, openFolder, TOAST_MS } from "../shell/actions";
 import { Sheet } from "../shell/Sheet";
 import { useApp } from "../state/store";
@@ -30,7 +30,7 @@ function Fact({ caption, children }: { caption: string; children: ReactNode }) {
 }
 
 function ExportControls() {
-  const [period, setPeriod] = useState<Period>("reset");
+  const period = useApp((s) => s.exportPeriod);
   /** Bumped after a recording command so the RECORDING line follows at once. */
   const [asked, setAsked] = useState(0);
   const data = usePolled<ExportData>("export_data", { period }, asked);
@@ -59,7 +59,7 @@ function ExportControls() {
               variant={key === period ? "primary" : "normal"}
               aria-pressed={key === period}
               aria-label={`${title} ${description}`}
-              onClick={() => setPeriod(key)}
+              onClick={() => useApp.setState({ exportPeriod: key })}
               className="flex-col !gap-0 py-1"
             >
               <span>{title}</span>

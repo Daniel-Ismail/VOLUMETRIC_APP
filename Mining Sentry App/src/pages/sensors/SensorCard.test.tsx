@@ -94,6 +94,8 @@ test("Raw values shows the distances with VIEW and SAMPLES", async () => {
   expect(screen.queryByLabelText("SAMPLES")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Raw values" }));
   expect(screen.getByRole("button", { name: "Raw values" })).toHaveAttribute("aria-pressed", "true");
+  // The cells are in mm whatever the display unit is.
+  expect(screen.getByText("distances in mm")).toBeInTheDocument();
   const map = screen.getByLabelText("S1 distances");
   vi.spyOn(map, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 160 } as DOMRect);
   fireEvent.mouseMove(map, { clientX: 5, clientY: 5 });

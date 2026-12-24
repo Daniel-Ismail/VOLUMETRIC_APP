@@ -400,6 +400,8 @@ export interface Settings {
   total_since: string | null;
   /** Local time "HH:MM" of the daily reset of the total; null resets by hand only. */
   daily_reset: string | null;
+  /** Local time from which that time counts, set when it is chosen; only the engine changes it. */
+  daily_reset_since: string | null;
   settings_version: number;
 }
 

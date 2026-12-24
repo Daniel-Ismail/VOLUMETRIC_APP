@@ -107,7 +107,7 @@ function record(range: [number, number | null], belt_height: number): Settings {
     raw_view: "raw", avg_samples: 20, fill_mode: "hold", fill_around: 1,
     tare_duration: [5, "s"], belt_height, spacing: 300, speed: 260, speed_mode: "manual",
     time_base: "h", density: null, track_max: 50, track_wobble: 30, track_ref: 0, tare: {},
-    theme: "light", retention_days: 30, site_name: "", total_since: null, daily_reset: null,
+    theme: "light", retention_days: 30, site_name: "", total_since: null, daily_reset: null, daily_reset_since: null,
     settings_version: 2,
   };
 }

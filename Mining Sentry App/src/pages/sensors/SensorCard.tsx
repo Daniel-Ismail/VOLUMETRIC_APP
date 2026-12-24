@@ -6,6 +6,7 @@ import type { Settings, Snapshot } from "../../backend/types";
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { Chip } from "../../components/Chip";
+import { Waiting } from "../../components/Waiting";
 import { fmtFixed } from "../../lib/format";
 import { resolvePalette } from "../../lib/palette";
 import { ulen, UNITS, uvol, type Unit } from "../../lib/units";
@@ -15,7 +16,6 @@ import { SENSOR_FILL, sensorStatus, sensorWarning } from "../../panels/sensors";
 import { ERROR_MS, TOAST_MS } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { shareText } from "./fusionRows";
-import { Waiting } from "../../components/Waiting";
 import { SamplesField } from "./SamplesField";
 import { ZoneMap } from "./ZoneMap";
 
@@ -92,16 +92,16 @@ function RawControls({ snap, k, settings }: { snap: Snapshot; k: number; setting
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
-        aria-pressed={avg}
+        pressed={avg}
         title={viewTitle(view, snap.unit as Unit)}
         disabled={pending.has("view")}
-        className={avg ? "border-accent/40! bg-accent-soft! text-accent!" : ""}
         onClick={() => void run("view", () => sendSettings({ raw_view: avg ? "raw" : "avg" }))}
       >
         {avg ? "VIEW:  AVG" : "VIEW:  RAW"}
       </Button>
       <span aria-hidden="true" className="text-xs font-semibold tracking-wide text-muted">SAMPLES</span>
       <SamplesField aria-label="SAMPLES" samples={samples} className="w-16" />
+      <span className="text-xs text-muted">distances in mm</span>
       {avg && (
         <span className="text-xs text-muted">{`average of ${snap.avg_used[k] ?? 0}/${samples} frames`}</span>
       )}
@@ -157,13 +157,7 @@ export function SensorCard({ k, className = "" }: { k: number; className?: strin
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button
-              aria-pressed={raw}
-              className={raw ? "border-accent/40! bg-accent-soft! text-accent!" : ""}
-              onClick={() => setRaw(!raw)}
-            >
-              Raw values
-            </Button>
+            <Button pressed={raw} onClick={() => setRaw(!raw)}>Raw values</Button>
             <Button onClick={() => useApp.getState().openSheet(`tare-${k + 1}`)}>Edit tare</Button>
             <Button disabled={pending.has("aside")} onClick={() => void run("aside", () => setAside(!aside))}>
               {aside ? "Use" : "Set aside"}

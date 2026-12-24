@@ -7,13 +7,13 @@ import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { NumberField } from "../../components/NumberField";
 import { Toggle } from "../../components/Toggle";
+import { Waiting } from "../../components/Waiting";
 import { g6 } from "../../lib/format";
 import { usePending } from "../../lib/usePending";
 import { sendSettings } from "../../panels/sendSettings";
 import { useApp } from "../../state/store";
 import { ConsoleLines } from "./ConsoleLines";
 import { useTareCommands } from "./useTareCommands";
-import { Waiting } from "../../components/Waiting";
 
 /** The board sends about this many frames a second: SECONDS ↔ FRAMES converts with it. */
 const FRAMES_PER_S = 15;
@@ -46,11 +46,11 @@ export function TareCard({ className = "" }: { className?: string }) {
     typed.current = null;
   }, [duration]);
 
-  function commitDuration(v: number | null, mode: DurationMode) {
+  function commitDuration(v: number | null, waiting: boolean, mode: DurationMode) {
     if (v === null) return false;
     const value = mode === "f" ? Math.round(v) : v;
     if (!(value > 0 && value <= (mode === "s" ? MAX_SECONDS : MAX_FRAMES))) return false;
-    if (value === duration) return;
+    if (value === duration && !waiting) return;
     typed.current = value;
     return sendSettings({ tare_duration: [value, mode] });
   }
@@ -62,15 +62,14 @@ export function TareCard({ className = "" }: { className?: string }) {
           aria-label="tare duration"
           value={value}
           format={g6}
-          onCommit={(v) => commitDuration(v, mode)}
+          onCommit={(v, waiting) => commitDuration(v, waiting, mode)}
           className="w-16"
         />
         {MODES.map(([m, label]) => (
           <Button
             key={m}
-            aria-pressed={m === mode}
+            pressed={m === mode}
             disabled={pending.has("mode")}
-            className={m === mode ? "border-accent/40! bg-accent-soft! text-accent!" : ""}
             onClick={() => {
               if (m === mode) return;
               void send("mode", () => sendSettings({ tare_duration: convertDuration(typed.current ?? value, mode) }));
@@ -150,12 +149,7 @@ export function TareCard({ className = "" }: { className?: string }) {
               <Button disabled={busy} onClick={clear}>Clear</Button>
             </div>
           </div>
-          {/* The progress bar takes its room from the log, so the page keeps its height. */}
-          <ConsoleLines
-            label="tare log"
-            lines={lines.slice(-CARD_LINES)}
-            className={`shrink-0 grow text-xs ${test ? "h-19" : "h-24"}`}
-          />
+          <ConsoleLines label="tare log" lines={lines.slice(-CARD_LINES)} className="h-24 shrink-0 grow text-xs" />
         </>
       ) : (
         <Waiting />

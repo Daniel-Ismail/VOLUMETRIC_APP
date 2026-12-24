@@ -118,15 +118,15 @@ export function ZoneMap({ size = 160, ...p }: ZoneMapProps) {
   if (!raw) return map;
 
   const texts = Array.from({ length: res * res }, (_, z) => zoneMm(values[z]));
-  // Four digits take a smaller size: a cell is 20 px wide.
-  const small = texts.some((t) => t.length > 3);
+  // Four digits stand closer together in the small map, where a cell is 20 px wide.
+  const tight = size / res < 24 && texts.some((t) => t.length > 3);
   const tokens = TOKENS[theme];
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       {map}
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-0 grid font-sans font-semibold tabular-nums ${small ? "text-[10px]" : "text-xs"}`}
+        className={`pointer-events-none absolute inset-0 grid font-sans text-xs font-semibold tabular-nums ${tight ? "tracking-[-0.1em]" : ""}`}
         style={{ gridTemplateColumns: `repeat(${res}, 1fr)`, gridTemplateRows: `repeat(${res}, 1fr)` }}
       >
         {texts.map((text, z) => {

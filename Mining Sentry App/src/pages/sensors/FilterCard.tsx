@@ -11,11 +11,12 @@ import { NumberField } from "../../components/NumberField";
 import { Slider } from "../../components/Slider";
 import { Toggle } from "../../components/Toggle";
 import { TONE_TEXT } from "../../components/tone";
-import { ulen, type Unit } from "../../lib/units";
-import { sendSettings } from "../../panels/sendSettings";
-import { ERROR_MS } from "../../shell/actions";
-import { useApp } from "../../state/store";
 import { Waiting } from "../../components/Waiting";
+import { ulen, type Unit } from "../../lib/units";
+import { usePending } from "../../lib/usePending";
+import { sendSettings } from "../../panels/sendSettings";
+import { ERROR_MS, resetSpikeCounters } from "../../shell/actions";
+import { useApp } from "../../state/store";
 
 /** Fill square: zones each side of a removed zone. */
 const FILL_AROUND_MIN = 1;
@@ -23,8 +24,6 @@ const FILL_AROUND_MAX = 7;
 const FILL_FLASH = `fill square: ${FILL_AROUND_MIN} .. ${FILL_AROUND_MAX} zones each side`;
 /** How long the fill square message stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;
-/** What RESET COUNTERS says when done, as the viewer's note. */
-const RESET_TEXT = "counters reset";
 
 type FillMode = Settings["fill_mode"];
 const NEXT_FILL: Record<FillMode, FillMode> = { hold: "avg", avg: "zero", zero: "hold" };
@@ -44,29 +43,26 @@ function dragLabel(key: SliderKey, value: number, unit: Unit): string {
   return value > 1 ? `CONFIRM  ${value}` : "CONFIRM  off";
 }
 
-/** Whether a filter command is on its way (its controls take no second click) and what sends one. */
-function useFilterCommand(): [busy: boolean, command: (cmd: string, args?: Record<string, unknown>) => Promise<void>] {
-  const [busy, setBusy] = useState(false);
-
-  async function command(cmd: string, args?: Record<string, unknown>) {
-    setBusy(true);
-    try {
-      await (args === undefined ? backend().invoke(cmd) : backend().invoke(cmd, args));
-      // The engine shows its note only in the spike monitor's subtitle; here the toast says it.
-      if (cmd === "spike_reset") useApp.getState().pushToast(RESET_TEXT, "ok", FLASH_MS);
-    } catch (err) {
+/** Changes the filter; the snapshots show it, only a failure is toasted. */
+function setFilter(args: Record<string, unknown>): Promise<void> {
+  return backend()
+    .invoke("filter_set", args)
+    .then(() => {})
+    .catch((err: unknown) => {
       useApp.getState().pushToast(String(err), "bad", ERROR_MS);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return [busy, command];
+    });
 }
 
 function FilterSwitch({ on }: { on: boolean }) {
-  const [busy, command] = useFilterCommand();
-  return <Toggle label="FILTER" on={on} disabled={busy} onChange={(v) => void command("filter_set", { on: v })} />;
+  const [pending, run] = usePending<"on">();
+  return (
+    <Toggle
+      label="FILTER"
+      on={on}
+      disabled={pending.has("on")}
+      onChange={(v) => void run("on", () => setFilter({ on: v }))}
+    />
+  );
 }
 
 export function FilterCard({ className = "" }: { className?: string }) {
@@ -89,9 +85,8 @@ function FilterControls({ snap }: { snap: Snapshot }) {
   const settings = useApp((s) => s.settings);
   /** The slider being moved and where it is: the filter changes when it is let go. */
   const [drag, setDrag] = useState<{ key: SliderKey; value: number } | null>(null);
-  const [busy, command] = useFilterCommand();
-  /** A FILL change is on its way: the next click cycles from the record that comes back. */
-  const [fillBusy, setFillBusy] = useState(false);
+  /** While a FILL change is on its way there is no next click: it cycles from the record that comes back. */
+  const [pending, run] = usePending<"fill" | "reset">();
 
   const f = snap.filter;
   const fill = settings?.fill_mode ?? f.fill;
@@ -99,24 +94,15 @@ function FilterControls({ snap }: { snap: Snapshot }) {
   const off = !f.on;
   const unit = (settings?.units ?? snap.unit) as Unit;
 
-  async function cycleFill() {
-    setFillBusy(true);
-    try {
-      await sendSettings({ fill_mode: NEXT_FILL[fill] });
-    } finally {
-      setFillBusy(false);
-    }
-  }
-
   async function release(key: SliderKey, value: number) {
-    if (value !== published[key]) await command("filter_set", { [SLIDERS[key].arg]: value });
+    if (value !== published[key]) await setFilter({ [SLIDERS[key].arg]: value });
     setDrag(null);
   }
 
-  function commitFillAround(v: number | null) {
+  function commitFillAround(v: number | null, waiting: boolean) {
     const n = v === null ? Number.NaN : Math.trunc(v);
     if (!(n >= FILL_AROUND_MIN && n <= FILL_AROUND_MAX)) return false;
-    if (n === settings?.fill_around) return;
+    if (n === settings?.fill_around && !waiting) return;
     return sendSettings({ fill_around: n });
   }
 
@@ -150,7 +136,11 @@ function FilterControls({ snap }: { snap: Snapshot }) {
               {f.labels.fill}
             </span>
             <div className="flex items-center gap-1">
-              <Button className="w-16" disabled={fillBusy} onClick={() => void cycleFill()}>
+              <Button
+                className="w-16"
+                disabled={pending.has("fill")}
+                onClick={() => void run("fill", () => sendSettings({ fill_mode: NEXT_FILL[fill] }))}
+              >
                 {fill.toUpperCase()}
               </Button>
               <NumberField
@@ -166,7 +156,7 @@ function FilterControls({ snap }: { snap: Snapshot }) {
         <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().setPage("alerts")}>
           SPIKE MONITOR
         </Button>
-        <Button disabled={busy} onClick={() => void command("spike_reset")}>RESET COUNTERS</Button>
+        <Button disabled={pending.has("reset")} onClick={() => void run("reset", resetSpikeCounters)}>RESET COUNTERS</Button>
       </div>
       <p className={`num whitespace-pre-wrap text-xs ${TONE_TEXT[f.counter[1]]}`}>{f.counter[0]}</p>
       {snap.warnings.blocked && (

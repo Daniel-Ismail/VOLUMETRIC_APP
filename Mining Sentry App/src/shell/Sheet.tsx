@@ -7,6 +7,11 @@ import { typing } from "../lib/keys";
 import { useApp } from "../state/store";
 import { boxKeys, useFocusInside } from "./useModal";
 
+/** A field that may hold a text not taken yet keeps Escape for itself; a list of choices holds none. */
+function holdsText(target: EventTarget): boolean {
+  return typing(target) && !(target instanceof HTMLSelectElement);
+}
+
 export interface SheetProps {
   /** Shown while the store's `sheet` is this id. */
   id: string;
@@ -28,7 +33,7 @@ function SheetBox({ title, children, width = 560 }: Omit<SheetProps, "id">) {
 
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     // A dialog over the sheet goes first: the window's keys close it.
-    if (e.key === "Escape" && !typing(e.target) && useApp.getState().dialog === null) {
+    if (e.key === "Escape" && !e.repeat && !holdsText(e.target) && useApp.getState().dialog === null) {
       e.preventDefault();
       // The window's keys must not take the same press for the card behind.
       e.stopPropagation();

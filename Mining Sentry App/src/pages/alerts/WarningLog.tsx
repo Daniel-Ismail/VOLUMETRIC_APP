@@ -66,7 +66,7 @@ function useRefreshOnChange(refresh: () => void) {
   }, [keys, refresh]);
 }
 
-/** The log's rows and how many there are in all; while it is read again, those of before. */
+/** The log's rows and how many there are in all; while it is read again, or cannot be, those of before. */
 function useLog() {
   const view = useDataView(QUERY);
   const { ensure, refresh } = view;
@@ -84,6 +84,7 @@ function useLog() {
 export function WarningLog({ className = "" }: { className?: string }) {
   const { columns, rows, count, error } = useLog();
   const entries = rows.map((row) => entryOf(columns, row));
+  const failure = error === null ? null : `Could not read the data: ${error}`;
   const now = useNow(entries.some((e) => e.ended === null));
 
   function openInData() {
@@ -104,8 +105,8 @@ export function WarningLog({ className = "" }: { className?: string }) {
         </Button>
       }
     >
-      {error !== null ? (
-        <p role="alert" className="text-sm text-bad">{`Could not read the data: ${error}`}</p>
+      {failure !== null && count === null ? (
+        <p role="alert" className="text-sm text-bad">{failure}</p>
       ) : (
         <>
           <div
@@ -141,9 +142,12 @@ export function WarningLog({ className = "" }: { className?: string }) {
             </table>
             {count === 0 && <p className="p-3 text-sm text-muted">No past warnings</p>}
           </div>
-          <p role="status" className="shrink-0 text-xs text-muted">
-            {count === null ? "Reading the data" : `Showing ${entries.length} of ${withSeparators(String(count))}`}
-          </p>
+          <footer className="flex shrink-0 flex-wrap justify-between gap-x-4 text-xs text-muted">
+            <span role="status">
+              {count === null ? "Reading the data" : `Showing ${entries.length} of ${withSeparators(String(count))}`}
+            </span>
+            {failure !== null && <span role="alert" className="text-bad">{failure}</span>}
+          </footer>
         </>
       )}
     </Card>

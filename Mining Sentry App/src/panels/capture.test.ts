@@ -2,7 +2,7 @@ import { captureView3D, composeView3D, registerView3DCapture, type View3DPicture
 
 /** A 2D context that records its calls, with the state each call was made in. */
 function recordingContext() {
-  const calls: { name: string; args: unknown[]; font?: string; fill?: unknown }[] = [];
+  const calls: { name: string; args: unknown[]; font?: string; fill?: unknown; stroke?: unknown }[] = [];
   const state: Record<string | symbol, unknown> = {
     measureText: (t: string) => ({ width: 6 * t.length }),
     createLinearGradient: (...ends: number[]) => {
@@ -14,7 +14,7 @@ function recordingContext() {
     get(t, key) {
       if (key in t) return t[key];
       return (...args: unknown[]) =>
-        calls.push({ name: String(key), args, font: t.font as string, fill: t.fillStyle });
+        calls.push({ name: String(key), args, font: t.font as string, fill: t.fillStyle, stroke: t.strokeStyle });
     },
     set(t, key, value) {
       t[key] = value;
@@ -32,15 +32,11 @@ const picture: View3DPicture = {
   title: "Belt in 3D",
   subtitle: "belt 800 mm  ·  spacing 300 mm",
   overlay: "Board is SILENT - nothing is printed.\nPress the blue USER button 1×.",
-  labels: [
-    { text: "▲ BELT TRAVEL", x: 120, y: 90, colour: "#6fa8ff", font: "700 11px Source Sans 3" },
-    { text: "S1", x: 300, y: 40, colour: "#9b8cff", font: "700 13px Source Sans 3" },
-  ],
   legend: { palette: "THERMAL", lo: 0, hi: 800, unit: "mm" },
-  colours: { ink: "#e8eef6", muted: "#94a1b2", raised: "#121820", warn: "#ffd27a" },
+  colours: { ink: "#e8eef6", muted: "#94a1b2", raised: "#121820", line: "#3a4556", warn: "#ffd27a" },
 };
 
-test("composeView3D paints the background, the image and every text of the panel", () => {
+test("composeView3D paints the background, the image and every text of the view", () => {
   const { ctx, calls } = recordingContext();
   const image = {} as CanvasImageSource;
 
@@ -57,8 +53,6 @@ test("composeView3D paints the background, the image and every text of the panel
   expect(calls.filter((c) => c.name === "fillText").map((c) => [...c.args, c.fill])).toEqual([
     ["Belt in 3D", 8, 8, "#e8eef6"],
     ["belt 800 mm  ·  spacing 300 mm", 8, 28, "#94a1b2"],
-    ["▲ BELT TRAVEL", 120, 90, "#6fa8ff"],
-    ["S1", 300, 40, "#9b8cff"],
     ["800", 766, 16, "#94a1b2"],
     ["400", 766, 76, "#94a1b2"],
     ["0 mm", 766, 136, "#94a1b2"],
@@ -66,8 +60,11 @@ test("composeView3D paints the background, the image and every text of the panel
     ["Press the blue USER button 1×.", 400, 180, "#e8eef6"],
   ]);
   // The legend's bar, 10 × 120 px at the top right, the bottom of the range at its foot.
-  const [bar, box] = calls.filter((c) => c.name === "roundRect").map((c) => c.args);
+  const [bar, edge, box] = calls.filter((c) => c.name === "roundRect").map((c) => c.args);
   expect(bar).toEqual([774, 16, 10, 120, 3]);
+  // Its edge keeps the ends of a palette off a background of the same shade.
+  expect(edge).toEqual([774.5, 16.5, 9, 119, 2.5]);
+  expect(calls.filter((c) => c.name === "stroke").map((c) => c.stroke)).toEqual(["#3a4556", "#ffd27a"]);
   const ramp = calls.find((c) => c.name === "fill")!.fill as { ends: number[]; stops: [number, string][] };
   expect(ramp.ends).toEqual([0, 136, 0, 16]);
   expect(ramp.stops[0]).toEqual([0, "#0b0b24"]);
@@ -79,7 +76,7 @@ test("without an overlay and a legend no box and no bar are drawn", () => {
   const { ctx, calls } = recordingContext();
   composeView3D(ctx, {} as CanvasImageSource, { ...picture, overlay: null, legend: null });
   expect(calls.some((c) => c.name === "roundRect")).toBe(false);
-  expect(calls.filter((c) => c.name === "fillText")).toHaveLength(4);
+  expect(calls.filter((c) => c.name === "fillText")).toHaveLength(2);
 });
 
 test("captureView3D asks the open 3D view, and gives null when it is closed", async () => {

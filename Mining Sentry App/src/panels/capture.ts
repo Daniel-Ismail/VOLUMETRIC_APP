@@ -1,5 +1,5 @@
 // The picture of the 3D view for Snapshot: the scene's background and its WebGL image with the
-// title, the subtitle, the labels, the legend and the overlay box drawn over it.
+// title, the subtitle, the legend and the overlay box drawn over it.
 
 import { chartFont } from "../lib/chartAxes";
 import { paletteStops } from "../lib/palette";
@@ -22,15 +22,6 @@ const OVERLAY_RADIUS = 8;
 const LEGEND_RADIUS = 3;
 const LEGEND_GAP = 8;
 
-/** A label as drawn: its text centred on (x, y) in CSS px of the scene. */
-export interface CaptureLabel {
-  text: string;
-  x: number;
-  y: number;
-  colour: string;
-  font: string;
-}
-
 /** Everything the picture holds besides the WebGL image. */
 export interface View3DPicture {
   /** The picture's size in pixels: the WebGL canvas's and, above it, the strip. */
@@ -43,13 +34,12 @@ export interface View3DPicture {
   title: string;
   subtitle: string;
   overlay: string | null;
-  labels: CaptureLabel[];
   legend: LegendSpec | null;
-  colours: { ink: string; muted: string; raised: string; warn: string };
+  colours: { ink: string; muted: string; raised: string; line: string; warn: string };
 }
 
 /** The legend at the top right of a picture `width` CSS px wide, as the view shows it. */
-function drawLegend(ctx: CanvasRenderingContext2D, legend: LegendSpec, width: number, ink: string): void {
+function drawLegend(ctx: CanvasRenderingContext2D, legend: LegendSpec, width: number, colours: View3DPicture["colours"]): void {
   const { width: w, height: h, inset } = LEGEND_BAR;
   const x = width - inset - w;
   const ramp = ctx.createLinearGradient(0, inset + h, 0, inset);
@@ -58,8 +48,13 @@ function drawLegend(ctx: CanvasRenderingContext2D, legend: LegendSpec, width: nu
   ctx.roundRect(x, inset, w, h, LEGEND_RADIUS);
   ctx.fillStyle = ramp;
   ctx.fill();
+  ctx.beginPath();
+  ctx.roundRect(x + 0.5, inset + 0.5, w - 1, h - 1, LEGEND_RADIUS - 0.5);
+  ctx.strokeStyle = colours.line;
+  ctx.lineWidth = 1;
+  ctx.stroke();
   ctx.font = LEGEND_FONT;
-  ctx.fillStyle = ink;
+  ctx.fillStyle = colours.muted;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   legendTexts(legend).forEach((text, i) => ctx.fillText(text, x - LEGEND_GAP, inset + (i * h) / 2));
@@ -89,15 +84,7 @@ export function composeView3D(ctx: CanvasRenderingContext2D, image: CanvasImageS
 
   // The scene starts under the strip.
   ctx.setTransform(dpr, 0, 0, dpr, 0, header);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  for (const l of pic.labels) {
-    ctx.font = l.font;
-    ctx.fillStyle = l.colour;
-    ctx.fillText(l.text, l.x, l.y);
-  }
-
-  if (pic.legend) drawLegend(ctx, pic.legend, width / dpr, colours.muted);
+  if (pic.legend) drawLegend(ctx, pic.legend, width / dpr, colours);
 
   if (pic.overlay) {
     ctx.textBaseline = "top";

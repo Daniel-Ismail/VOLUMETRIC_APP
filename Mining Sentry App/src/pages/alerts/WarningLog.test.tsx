@@ -75,6 +75,31 @@ test("a log without warnings says so, one that cannot be read tells why", async 
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not read the data: the database is locked");
 });
 
+test("a log read before keeps its rows when it cannot be read again, and says why", async () => {
+  const { pass } = await opened();
+  vi.spyOn(backend(), "invoke").mockRejectedValue("the database is locked");
+  await pass(6_100);
+  expect(rows()[0][3]).toBe("BELT WANDER");
+  expect(screen.getByRole("status")).toHaveTextContent("Showing 1 of 1");
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not read the data: the database is locked");
+  // The next reading that is answered takes the message away.
+  serve(ENDED);
+  inForce("differs");
+  await pass(6_100);
+  expect(rows()[0][1]).toBe("2026-12-24 09:00:20");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("totals that cannot be read leave the log as it is", async () => {
+  vi.spyOn(backend(), "invoke").mockImplementation(async (cmd) => {
+    if (cmd === "data_totals") throw "the totals took too long";
+    return (cmd === "data_query" ? { columns: COLUMNS, rows: ENDED } : 1) as never;
+  });
+  render(<WarningLog />);
+  expect(await screen.findByText("Showing 1 of 1")).toBeInTheDocument();
+  expect(rows()[0][3]).toBe("BELT WANDER");
+});
+
 test("Open in Data shows the Warnings tab of the Data page", async () => {
   serve([]);
   render(<WarningLog />);

@@ -131,16 +131,30 @@ test("the recordings tab replays and deletes", async () => {
   expect(path).not.toBe(page.rows[1][5]);
 });
 
-test("the recordings are read again soon after a delete", async () => {
+test("the recordings are read again once a delete is answered", async () => {
   useApp.setState({ dataTab: "recordings" });
   const { invoke } = await show("All");
   const counts = () => invoke.mock.calls.filter(([cmd]) => cmd === "data_count").length;
   fireEvent.click((await screen.findAllByRole("button", { name: "Delete" }))[0]);
   const before = counts();
   fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
-  // At once, and when the store has surely written it.
   await waitFor(() => expect(counts()).toBe(before + 1));
-  await waitFor(() => expect(counts()).toBe(before + 2), { timeout: 2500 });
+  await act(() => new Promise((r) => setTimeout(r, 1700)));
+  expect(counts()).toBe(before + 1);
+});
+
+test("a filter in force keeps its chip when its tab cannot be read", async () => {
+  const { invoke } = await show("Last 24 h");
+  fireEvent.click(screen.getByRole("button", { name: "Filter Peak (mm)" }));
+  fireEvent.change(screen.getByLabelText("Min"), { target: { value: "200" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Minutes" }));
+  await screen.findByRole("columnheader", { name: /^Minute/ });
+  invoke.mockRejectedValue("the database is locked");
+  fireEvent.click(screen.getByRole("tab", { name: "Seconds" }));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button", { name: "Peak (mm) ≥ 200" }));
+  expect(screen.queryByRole("button", { name: "Peak (mm) ≥ 200" })).toBeNull();
 });
 
 test("a recording that cannot be replayed is told and the page stays", async () => {

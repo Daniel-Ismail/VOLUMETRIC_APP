@@ -3,7 +3,7 @@
 
 import { create } from "zustand";
 import { decodeSnapshot } from "../backend/decode";
-import type { AppInfo, Backend, DashboardData, DataTab, Settings, Snapshot, Tone } from "../backend/types";
+import type { AppInfo, Backend, DashboardData, DataTab, ExportData, Settings, Snapshot, Tone } from "../backend/types";
 import type { PageId } from "../shell/pages";
 import { loadPageState, savePageState } from "../shell/persist";
 
@@ -57,6 +57,10 @@ export interface AppState {
   historyRange: HistoryRange;
   /** The sheet open over the page: "connection", "export", "shortcuts", "tare-log", "tare-1" ... */
   sheet: string | null;
+  /** The period of the export sheet. */
+  exportPeriod: ExportData["period"];
+  /** The serial port picked in the list and not connected yet. */
+  pickedPort: string | null;
   /** The question open over the page. */
   dialog: DialogSpec | null;
   /** The 3D view shows which zones the sensors cover. */
@@ -112,6 +116,8 @@ export const useApp = create<AppState>()((set, get) => ({
   dataTab: "seconds",
   historyRange: "day",
   sheet: null,
+  exportPeriod: "reset",
+  pickedPort: null,
   dialog: null,
   coverage: false,
   mesh: false,

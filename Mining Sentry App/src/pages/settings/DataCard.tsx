@@ -22,9 +22,9 @@ function recordingsDir(dataDir: string): string {
 }
 
 function Retention({ days }: { days: number }) {
-  function commit(v: number | null) {
+  function commit(v: number | null, waiting: boolean) {
     if (v === null || !Number.isInteger(v) || v < RETENTION_MIN || v > RETENTION_MAX) return false;
-    if (v === days) return;
+    if (v === days && !waiting) return;
     return save({ retention_days: v });
   }
   return (

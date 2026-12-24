@@ -105,13 +105,62 @@ test("the units menu changes the settings, and the headers follow", async () => 
 test("a custom range is asked for as typed", async () => {
   const invoke = await show();
   fireEvent.click(screen.getByRole("button", { name: "Custom" }));
-  fireEvent.change(screen.getByLabelText("From"), { target: { value: "2020-01-01T08:00" } });
-  fireEvent.change(screen.getByLabelText("To"), { target: { value: "2020-01-02T09:30" } });
+  const from = screen.getByLabelText("From");
+  const to = screen.getByLabelText("To");
+  await screen.findByText(/^Showing 500 of/);
+  await waitFor(() => expect(screen.getByRole("grid")).toHaveAttribute("aria-busy", "false"));
+  invoke.mockClear();
+  // Each part typed on the way gives a date: only the one left standing is taken.
+  for (const value of ["", "2020-01-01T00:00", "2020-01-01T08:00"]) fireEvent.change(from, { target: { value } });
+  expect(invoke).not.toHaveBeenCalled();
+  fireEvent.blur(from);
+  fireEvent.change(to, { target: { value: "2020-01-02T09:30" } });
+  fireEvent.keyDown(to, { key: "Enter" });
   await screen.findByText("No rows");
   const calls = invoke.mock.calls.filter(([cmd]) => cmd === "data_count");
   expect(calls[calls.length - 1][1]).toMatchObject({
     q: { from: "2020-01-01T08:00:00", to: "2020-01-02T09:30:00" },
   });
+});
+
+test("a date that is not complete is not taken and the one in force comes back", async () => {
+  const invoke = await show();
+  fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+  const from = screen.getByLabelText("From") as HTMLInputElement;
+  const before = from.value;
+  expect(before).not.toBe("");
+  await screen.findByText(/^Showing 500 of/);
+  invoke.mockClear();
+  // A year typed digit by digit.
+  fireEvent.change(from, { target: { value: "0202-01-01T08:00" } });
+  fireEvent.blur(from);
+  expect(from.value).toBe(before);
+  // A part cleared: the field has no value, and says that what stands in it is no date.
+  fireEvent.change(from, { target: { value: "" } });
+  const bad = vi.spyOn(from, "validity", "get").mockReturnValue({ badInput: true } as ValidityState);
+  fireEvent.blur(from);
+  expect(from.value).toBe(before);
+  fireEvent.change(from, { target: { value: "2020-01-01T08:00" } });
+  bad.mockRestore();
+  fireEvent.keyDown(from, { key: "Escape" });
+  expect(from.value).toBe(before);
+  expect(invoke).not.toHaveBeenCalled();
+  // Cleared altogether it is no bound.
+  fireEvent.change(from, { target: { value: "" } });
+  fireEvent.blur(from);
+  const calls = invoke.mock.calls.filter(([cmd]) => cmd === "data_count");
+  expect((calls[0][1] as { q: DataQuery }).q.from).toBeUndefined();
+});
+
+test("an end typed before the start shows no rows and no error", async () => {
+  await show();
+  fireEvent.click(screen.getByRole("tab", { name: "Hours" }));
+  fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+  const to = screen.getByLabelText("To");
+  fireEvent.change(to, { target: { value: "2020-01-02T09:30" } });
+  fireEvent.blur(to);
+  expect(await screen.findByText("No rows")).toBeInTheDocument();
+  expect(toasts()).toEqual([]);
 });
 
 test("the tabs are chosen with the arrows too", async () => {

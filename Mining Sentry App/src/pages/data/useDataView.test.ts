@@ -59,6 +59,7 @@ test("useDataView fetches pages of 500 once", async () => {
   expect(result.current.columns).toEqual(COLUMNS);
   const rows = result.current.loadedRows();
   expect(rows).toHaveLength(1000);
+  expect(result.current.loaded).toBe(1000);
   expect(rows[500]).toEqual(["seconds 1000"]);
 });
 

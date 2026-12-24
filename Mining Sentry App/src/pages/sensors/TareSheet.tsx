@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "../../components/Button";
 import { FIELD_CLASS, parseNumber } from "../../components/NumberField";
+import { Waiting } from "../../components/Waiting";
 import { themeColour } from "../../lib/theme";
 import { fmtIn, fromDisplayLength, type Unit } from "../../lib/units";
 import { TareGrid } from "../../panels/tare/TareGrid";
@@ -10,7 +11,6 @@ import { Sheet } from "../../shell/Sheet";
 import { useApp } from "../../state/store";
 import { ConsoleLines } from "./ConsoleLines";
 import { useTareCommands } from "./useTareCommands";
-import { Waiting } from "../../components/Waiting";
 
 const SUBTITLE = "average distance to the EMPTY belt, per zone  ·  height = tare − distance";
 /** A zone's tare lies within these distances (mm). */

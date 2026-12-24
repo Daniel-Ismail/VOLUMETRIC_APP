@@ -6,9 +6,9 @@ import type { Snapshot, SpeedHead } from "../../backend/types";
 import { Button } from "../../components/Button";
 import { Figure } from "../../components/Figure";
 import { Menu } from "../../components/Menu";
-import { fmtSig, liveTimeText, sinceText } from "../../lib/format";
+import { liveTimeText, sinceText, withSeparators } from "../../lib/format";
 import { themeColour } from "../../lib/theme";
-import { flowLabel, speedLabel, TBASE, umass, UNITS, type Unit } from "../../lib/units";
+import { flowLabel, speedLabel, speedText, TBASE, umass, UNITS, type Unit } from "../../lib/units";
 import { warningOf } from "../../panels/sensors";
 import { useApp } from "../../state/store";
 import { RESET_TOTAL } from "./resetTotal";
@@ -70,7 +70,7 @@ function BeltSpeed({ snap }: { snap: Snapshot }) {
     <Figure
       caption="Belt speed"
       qualifier={SOURCES[mode]}
-      value={used_mms > 0 ? fmtSig((used_mms * TBASE[snap.tbase]) / UNITS[unit].f, 4) : "—"}
+      value={withSeparators(speedText(used_mms, unit, snap.tbase)) || "—"}
       unit={
         <>
           {speedLabel(unit, snap.tbase)}

@@ -148,6 +148,11 @@ export function drawTopView(
     ctx.moveTo(px(sx), py(0) - 4);
     ctx.lineTo(px(sx), py(0) + 4);
     ctx.stroke();
+    // The name has an outline: the load under it takes every colour of the palette.
+    ctx.strokeStyle = themeColour("surface");
+    ctx.lineWidth = 3;
+    ctx.lineJoin = "round";
+    ctx.strokeText(`S${s + 1}`, px(sx - half + 8), py(half - 8));
     ctx.fillStyle = colour;
     ctx.fillText(`S${s + 1}`, px(sx - half + 8), py(half - 8));
   }
@@ -256,17 +261,17 @@ export function RangeControls({ autoPending, onAuto }: {
     return true;
   }
 
-  function commitFrom(v: number | null) {
+  function commitFrom(v: number | null, waiting: boolean) {
     if (v === null) return false;
     const mm = Math.round(fromDisplayLength(v, unit) * 1000) / 1000;
-    if (refused(mm, hi) || mm === lo) return false;
+    if (refused(mm, hi) || (mm === lo && !waiting)) return false;
     return sendSettings({ range: [mm, settings!.range[1]] });
   }
 
-  function commitTo(v: number | null) {
+  function commitTo(v: number | null, waiting: boolean) {
     if (v === null) return false;
     const mm = Math.round(fromDisplayLength(v, unit) * 1000) / 1000;
-    if (refused(lo, mm) || mm === hi) return false;
+    if (refused(lo, mm) || (mm === hi && !waiting)) return false;
     // A typed top is a range of its own: AUTO goes off.
     return sendSettings({ range: [settings!.range[0], mm], range_auto: false });
   }

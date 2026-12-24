@@ -156,5 +156,7 @@ test.each([
   act(() => useApp.setState({ snapshot: { ...snap, track: { ...snap.track, state, text } } }));
   const chip = screen.getByText(text).parentElement!;
   expect(chip).toHaveClass(tone);
+  // A long text is cut in the title row.
+  expect(chip).toHaveAttribute("title", text);
   expect(chip.closest("header")).not.toBeNull();
 });

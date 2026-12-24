@@ -9,6 +9,9 @@ export const DEFAULT_AZIMUTH_DEG = -43;
 export const DEFAULT_ELEVATION_DEG = 37;
 /** The view's angle from top to bottom (degrees). */
 export const FOV_DEG = 32;
+/** The depths the camera sees (mm): from closer than the zoom allows to past the largest belt. */
+export const NEAR_MM = 10;
+export const FAR_MM = 1e6;
 
 /** The share of the view, from its middle to its edge, that the floor and the height axis take. */
 const FILL = 0.9;

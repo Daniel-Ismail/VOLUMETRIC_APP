@@ -47,7 +47,13 @@ export function Card({
       <header className={`flex shrink-0 flex-wrap items-center gap-2 ${onPage ? "min-h-8" : ""}`}>
         {mark}
         <h3 id={titleId} className="text-sm font-semibold text-ink">{title}</h3>
-        {subtitle && <span className="min-w-0 flex-1 truncate text-xs text-muted">{subtitle}</span>}
+        {/* A subtitle with room for fewer than 12 characters wraps onto a line that is not shown. */}
+        {subtitle && (
+          <span className="flex h-5 min-w-0 flex-1 flex-wrap overflow-hidden text-xs leading-5 text-muted">
+            <span aria-hidden="true" className="h-5 w-0" />
+            <span className="max-w-max min-w-0 grow basis-[12ch] truncate">{subtitle}</span>
+          </span>
+        )}
         {(actions || onPage) && (
           <div className="ml-auto flex items-center gap-2">
             {actions}

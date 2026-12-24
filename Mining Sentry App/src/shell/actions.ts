@@ -1,4 +1,4 @@
-// What the toolbar and the keys do through the backend.
+// What the title bar, the pages and the keys do through the backend.
 
 import { backend } from "../backend";
 import type { Tone } from "../backend/types";
@@ -67,4 +67,9 @@ export async function runAndTell(cmd: string, tone: Tone, text?: string): Promis
   } catch (err) {
     pushToast(String(err), "bad", ERROR_MS);
   }
+}
+
+/** Sets the counters of the outlier filter back to zero and says so, as the viewer's note. */
+export function resetSpikeCounters(): Promise<void> {
+  return runAndTell("spike_reset", "ok", "counters reset");
 }

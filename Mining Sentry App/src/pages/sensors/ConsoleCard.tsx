@@ -28,8 +28,7 @@ export function ConsoleCard({ className = "" }: { className?: string }) {
       actions={
         <Button
           aria-label="Pause console"
-          aria-pressed={paused}
-          className={paused ? "border-accent/40! bg-accent-soft! text-accent!" : ""}
+          pressed={paused}
           onClick={() => setFrozen(paused ? null : arrived)}
         >
           Pause

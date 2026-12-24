@@ -34,11 +34,9 @@ export interface TrendProps {
   /** Keep the axis symmetric about zero. */
   sym?: boolean;
   levels?: TrendLevel[];
-  /** Show "minutes ago" under the x axis. */
-  xLabel?: boolean;
 }
 
-export function Trend({ label, x, y, colour, lo, hi, sym = false, levels = [], xLabel = false }: TrendProps) {
+export function Trend({ label, x, y, colour, lo, hi, sym = false, levels = [] }: TrendProps) {
   const theme = useApp((s) => s.resolvedTheme);
   const box = useRef<HTMLDivElement>(null);
   const plot = useRef<uPlot | null>(null);
@@ -66,7 +64,6 @@ export function Trend({ label, x, y, colour, lo, hi, sym = false, levels = [], x
           ...axis,
           splits: () => X_TICKS,
           values: (_u, splits) => splits.map((m) => (m === 0 ? "now" : `${-m} min`)),
-          ...(xLabel ? { label: "minutes ago", labelSize: 16 } : {}),
           size: 24,
         },
         { ...axis, size: Y_AXIS_SIZE, values: (_u, splits) => splits.map((v) => fmtCompact(v, 3)) },
@@ -103,7 +100,7 @@ export function Trend({ label, x, y, colour, lo, hi, sym = false, levels = [], x
       plot.current = null;
     };
     // The size follows in its own effect; the colours come from the theme.
-  }, [ready, theme, colour, xLabel]);
+  }, [ready, theme, colour]);
 
   useEffect(() => {
     plot.current?.setSize({ width: size.w, height: size.h });

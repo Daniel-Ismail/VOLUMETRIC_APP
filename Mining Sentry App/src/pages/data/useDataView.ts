@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { backend } from "../../backend";
-import type { DataColumn, DataPage, DataQuery } from "../../backend/types";
+import type { DataColumn, DataPage, DataQuery, DataTab } from "../../backend/types";
 import { ERROR_MS } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import type { Row } from "./cells";
@@ -16,7 +16,7 @@ const READS_MAX = 2;
 export type ViewQuery = Omit<DataQuery, "offset" | "limit">;
 
 export interface DataView {
-  /** The columns of the tab; none until its first page is in. */
+  /** The columns of the tab; none until a first page of it is in. */
   columns: DataColumn[];
   /** The rows of the whole view; null until counted. */
   count: number | null;
@@ -34,6 +34,8 @@ export interface DataView {
   error: string | null;
   /** The rows of the pages that are in, in the view's order. */
   loadedRows(): Row[];
+  /** How many rows those are. */
+  loaded: number;
 }
 
 /** What is read of one query. */
@@ -73,6 +75,12 @@ function isNear(page: number, [first, last]: Reading["view"]): boolean {
 
 const NO_COLUMNS: DataColumn[] = [];
 
+function rowsIn(of: Reading): number {
+  let n = 0;
+  for (const rows of of.pages.values()) n += rows.length;
+  return n;
+}
+
 /** Reads the view of `query`, again when it changes; `refresh` reads the same view afresh. */
 export function useDataView(query: ViewQuery): DataView & { refresh(): void } {
   const key = JSON.stringify(query);
@@ -80,8 +88,8 @@ export function useDataView(query: ViewQuery): DataView & { refresh(): void } {
   const reading = useMemo(() => newReading(JSON.parse(key) as ViewQuery), [key, revision]);
   const [version, redraw] = useReducer((n: number) => n + 1, 0);
   const work = useRef({ running: 0, queue: [] as Read[] });
-  // The columns stay while another view of the same tab is read.
-  const [known, setKnown] = useState({ tab: query.tab, columns: NO_COLUMNS });
+  // The columns of a tab stay while another view of it is read, and when the tab is left.
+  const [known, setKnown] = useState<Partial<Record<DataTab, DataColumn[]>>>({});
 
   const pump = useCallback(() => {
     const w = work.current;
@@ -126,7 +134,7 @@ export function useDataView(query: ViewQuery): DataView & { refresh(): void } {
         of.pages.set(page, rows);
         const { tab } = of.query;
         setKnown((was) =>
-          was.tab === tab && JSON.stringify(was.columns) === JSON.stringify(columns) ? was : { tab, columns },
+          JSON.stringify(was[tab]) === JSON.stringify(columns) ? was : { ...was, [tab]: columns },
         );
       },
     }),
@@ -185,7 +193,7 @@ export function useDataView(query: ViewQuery): DataView & { refresh(): void } {
     [reading, pageRead, pump],
   );
 
-  const columns = known.tab === query.tab ? known.columns : NO_COLUMNS;
+  const columns = known[query.tab] ?? NO_COLUMNS;
   return useMemo(
     () => ({
       columns,
@@ -196,6 +204,7 @@ export function useDataView(query: ViewQuery): DataView & { refresh(): void } {
       loading: reading.asked.size === 0 || reading.answered < reading.asked.size,
       error: reading.error,
       loadedRows: () => [...reading.pages.keys()].sort((a, b) => a - b).flatMap((page) => reading.pages.get(page)!),
+      loaded: rowsIn(reading),
       refresh,
     }),
     // `version` counts the answers written into `reading`.

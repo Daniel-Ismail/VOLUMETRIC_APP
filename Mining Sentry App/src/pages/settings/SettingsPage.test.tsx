@@ -139,7 +139,7 @@ test("site name and daily reset are saved", async () => {
   const time = field("Daily total reset time");
   expect(time).toBeDisabled();
   expect(time.value).toBe("06:00");
-  expect(screen.getByText("The counted total starts again at this time every day.")).toBeInTheDocument();
+  expect(screen.getByText("The counted total starts again at this time every day, from the next time on.")).toBeInTheDocument();
   await click(screen.getByRole("button", { name: "Daily total reset OFF" }));
   expect(sent(invoke).at(-1)).toEqual({ daily_reset: "06:00" });
   expect(time).toBeEnabled();
@@ -300,6 +300,78 @@ test("a field's change is sent once, and the other field's is not lost while it 
   expect(useApp.getState().settings).toMatchObject({ belt_height: 850, spacing: 450 });
 });
 
+test("a field put back to its stored value while its change is on its way is sent", async () => {
+  const { invoke } = await show({ units: "cm" });
+  const release = hold(invoke);
+  fireEvent.keyDown(typeInto("Belt height (cm)", "85"), { key: "Enter" });
+  fireEvent.keyDown(typeInto("Belt height (cm)", "80"), { key: "Enter" });
+  expect(sent(invoke)).toEqual([{ belt_height: 850 }, { belt_height: 800 }]);
+  await release();
+  await release();
+  expect(field("Belt height (cm)").value).toBe("80");
+  expect(useApp.getState().settings?.belt_height).toBe(800);
+});
+
+test("what is typed while a change is on its way stays, and Apply sends it", async () => {
+  const { invoke } = await show({ units: "cm" });
+  const release = hold(invoke);
+  const apply = screen.getByRole("button", { name: "Apply" });
+  fireEvent.keyDown(typeInto("Belt height (cm)", "85"), { key: "Enter" });
+  typeInto("Belt height (cm)", "90");
+  await release();
+  expect(field("Belt height (cm)").value).toBe("90");
+
+  typeInto("Spacing (cm)", "45");
+  await click(apply);
+  expect(sent(invoke)).toEqual([{ belt_height: 850 }, { belt_height: 900, spacing: 450 }]);
+  typeInto("Spacing (cm)", "50");
+  await release();
+  expect(field("Belt height (cm)").value).toBe("90");
+  expect(field("Spacing (cm)").value).toBe("50");
+  await click(apply);
+  expect(sent(invoke).at(-1)).toEqual({ spacing: 500 });
+});
+
+test("a field put back to its stored value while Apply is on its way is sent", async () => {
+  const { invoke } = await show({ units: "cm" });
+  const release = hold(invoke);
+  typeInto("Belt height (cm)", "85");
+  fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+  fireEvent.keyDown(typeInto("Belt height (cm)", "80"), { key: "Enter" });
+  expect(sent(invoke)).toEqual([{ belt_height: 850 }, { belt_height: 800 }]);
+  await release();
+  await release();
+  expect(field("Belt height (cm)").value).toBe("80");
+  expect(screen.getByRole("button", { name: "Apply" })).toBeEnabled();
+});
+
+test("after Escape while Apply is on its way the next Apply leaves that field out", async () => {
+  const { invoke } = await show({ units: "cm" });
+  const release = hold(invoke);
+  const apply = screen.getByRole("button", { name: "Apply" });
+  typeInto("Spacing (cm)", "45");
+  fireEvent.click(apply);
+  fireEvent.keyDown(field("Spacing (cm)"), { key: "Escape" });
+  await release();
+  expect(field("Spacing (cm)").value).toBe("45");
+
+  typeInto("Belt height (cm)", "90");
+  fireEvent.click(apply);
+  expect(sent(invoke)).toEqual([{ spacing: 450 }, { belt_height: 900 }]);
+  await release();
+  expect(field("Belt height (cm)").value).toBe("90");
+  expect(field("Spacing (cm)").value).toBe("45");
+});
+
+test("another unit takes away what was typed in the one before", async () => {
+  const { invoke } = await show({ units: "cm" });
+  typeInto("Belt height (cm)", "85");
+  act(() => useApp.getState().patchSettings({ units: "mm" }));
+  expect(field("Belt height (mm)").value).toBe("800");
+  await click(screen.getByRole("button", { name: "Apply" }));
+  expect(invoke).not.toHaveBeenCalled();
+});
+
 test("leaving a geometry field commits it, unless focus goes to Apply", async () => {
   const { invoke } = await show({ units: "cm" });
   const height = typeInto("Belt height (cm)", "85");
@@ -332,6 +404,43 @@ test("a rejected key toasts", async () => {
   const box = await enter("Belt height (cm)", "85");
   expect(toasts()).toEqual([["belt_height: value not accepted", "warn"]]);
   expect(box.value).toBe("80");
+});
+
+test("a tracking limit and a sample count that are not taken are told", async () => {
+  const { invoke } = await show({ units: "cm", track_max: 50, avg_samples: 20 });
+  for (const [label, key] of [["Wander limit (cm)", "track_max"], ["Samples", "avg_samples"]]) {
+    invoke.mockResolvedValueOnce({ settings: useApp.getState().settings!, rejected: [key] } as never);
+    await enter(label, "7");
+    expect(toasts().at(-1)).toEqual([`${key}: value not accepted`, "warn"]);
+  }
+  expect(field("Wander limit (cm)").value).toBe("5");
+  expect(field("Samples").value).toBe("20");
+});
+
+test("turning the daily reset off after typing a time sends only that", async () => {
+  const { invoke } = await show({ daily_reset: "06:00" });
+  const toggle = screen.getByRole("button", { name: "Daily total reset ON" });
+  const time = typeInto("Daily total reset time", "07:30");
+  fireEvent.blur(time, { relatedTarget: toggle });
+  await click(toggle);
+  fireEvent.blur(toggle);
+  expect(sent(invoke)).toEqual([{ daily_reset: null }]);
+});
+
+test("a time typed is sent when the focus passes over the toggle", async () => {
+  const { invoke } = await show({ daily_reset: "06:00" });
+  const toggle = screen.getByRole("button", { name: "Daily total reset ON" });
+  fireEvent.blur(typeInto("Daily total reset time", "07:30"), { relatedTarget: toggle });
+  expect(sent(invoke)).toEqual([]);
+  await act(async () => fireEvent.blur(toggle, { relatedTarget: field("Site name") }));
+  expect(sent(invoke)).toEqual([{ daily_reset: "07:30" }]);
+});
+
+test("the speed controls take the page's label style", async () => {
+  await show({ units: "m", time_base: "h", speed_mode: "manual" });
+  const belt = card("Belt");
+  for (const name of ["Speed source", "Time base"]) expect(belt.getByRole("group", { name })).toBeInTheDocument();
+  for (const name of ["Belt speed (m/h)", "Density (t/m³)"]) expect(belt.getByLabelText(name)).toBeInTheDocument();
 });
 
 test("the belt card holds the speed controls", async () => {

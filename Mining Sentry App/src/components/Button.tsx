@@ -5,6 +5,8 @@ export type ButtonVariant = "normal" | "primary" | "warn" | "bad" | "quiet";
 export interface ButtonProps extends ComponentProps<"button"> {
   /** normal: panel face; primary: accent face; warn: warning face; bad: alarm face; quiet: no face. */
   variant?: ButtonVariant;
+  /** Given: the button stays down or not, and says so. */
+  pressed?: boolean;
 }
 
 const FACES: Record<ButtonVariant, string> = {
@@ -15,12 +17,15 @@ const FACES: Record<ButtonVariant, string> = {
   quiet: "bg-transparent text-ink hover:bg-hover",
 };
 
+const PRESSED = "border-accent/40! bg-accent-soft! text-accent!";
+
 /** A button at least 32 px tall with the viewer's bold capital label. */
-export function Button({ variant = "normal", className = "", type = "button", ...rest }: ButtonProps) {
+export function Button({ variant = "normal", pressed, className = "", type = "button", ...rest }: ButtonProps) {
   return (
     <button
       type={type}
-      className={`inline-flex min-h-8 items-center justify-center gap-2 whitespace-pre rounded-sm px-3 text-xs font-semibold tracking-wide transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] disabled:opacity-50 ${FACES[variant]} ${className}`}
+      aria-pressed={pressed}
+      className={`inline-flex min-h-8 items-center justify-center gap-2 whitespace-pre rounded-sm px-3 text-xs font-semibold tracking-wide transition-colors duration-150 ease-[cubic-bezier(.2,.8,.2,1)] disabled:opacity-50 ${FACES[variant]} ${pressed ? PRESSED : ""} ${className}`}
       {...rest}
     />
   );

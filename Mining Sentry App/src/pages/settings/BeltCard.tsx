@@ -10,7 +10,6 @@ import { Toggle } from "../../components/Toggle";
 import { Waiting } from "../../components/Waiting";
 import { fmtIn, fromDisplayLength, UNITS, type Unit } from "../../lib/units";
 import { usePending } from "../../lib/usePending";
-import { sendSettings } from "../../panels/sendSettings";
 import { runAndTell } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { SpeedControls } from "../live/SpeedControls";
@@ -41,25 +40,22 @@ function inRange(key: GeometryKey, mm: number): boolean {
 
 /** The belt height and the sensor spacing, each on ENTER or both with Apply. */
 function Geometry({ settings }: { settings: Settings }) {
-  const { units: u, belt_height: height, spacing } = settings;
+  const u = settings.units;
   /** The changes on their way, from a field or from Apply: Apply waits for them. */
   const [writes, setWrites] = useState(0);
   /** The change on its way by key: ENTER and then leaving the field sends it once. */
   const sending = useRef<Partial<Record<GeometryKey, { mm: number; done: Promise<void> }>>>({});
   /** The text typed and not yet applied, by key. */
   const drafts = useRef<Partial<Record<GeometryKey, string>>>({});
-  /** Changed to show the stored geometry again in both fields. */
-  const [fieldsKey, setFieldsKey] = useState(0);
+  /** Counts how often a field was set back to the stored value, by key. */
+  const [resets, setResets] = useState<Record<GeometryKey, number>>({ belt_height: 0, spacing: 0 });
   /** Apply's id: leaving a field for Apply leaves its text to Apply. */
   const applyId = useId();
 
-  // A field shows the stored value again when it changes (or the unit does): its draft goes.
+  // What was typed in another unit is worth nothing any more; the fields drop it too.
   useEffect(() => {
-    delete drafts.current.belt_height;
-  }, [u, height]);
-  useEffect(() => {
-    delete drafts.current.spacing;
-  }, [u, spacing]);
+    drafts.current = {};
+  }, [u]);
 
   async function send(patch: Partial<Record<GeometryKey, number>>) {
     setWrites((n) => n + 1);
@@ -77,13 +73,13 @@ function Geometry({ settings }: { settings: Settings }) {
   }
 
   /** ENTER in a field, or leaving it for anything but Apply: that key alone. */
-  function commit(key: GeometryKey, v: number | null) {
+  function commit(key: GeometryKey, v: number | null, waiting: boolean) {
     delete drafts.current[key];
     const mm = typedMm(v, u);
     if (!inRange(key, mm)) return false;
     const last = sending.current[key];
     if (last?.mm === mm) return last.done;
-    if (mm === settings[key] && !last) return;
+    if (mm === settings[key] && !waiting) return;
     const change = { mm, done: send({ [key]: mm }) };
     sending.current[key] = change;
     return change.done.finally(() => {
@@ -104,23 +100,30 @@ function Geometry({ settings }: { settings: Settings }) {
   /** Apply: what was typed, in one change. A stored value is never sent, as it may be on its way out. */
   async function apply() {
     const patch = { ...typed("belt_height"), ...typed("spacing") };
-    if (Object.keys(patch).length > 0) await send(patch);
     drafts.current = {};
-    setFieldsKey((k) => k + 1);
+    if (Object.keys(patch).length > 0) await send(patch);
+    // A field that is typed in again, or has sent another value since, keeps its text.
+    const settled = (key: GeometryKey) => (drafts.current[key] === undefined && !sending.current[key] ? 1 : 0);
+    const [height, spacing] = [settled("belt_height"), settled("spacing")];
+    setResets((was) => ({ belt_height: was.belt_height + height, spacing: was.spacing + spacing }));
   }
 
   function field(key: GeometryKey, label: string) {
     return (
       <NumberField
-        key={`${key}-${fieldsKey}`}
         label={`${label} (${u})`}
         value={settings[key]}
         format={(mm) => fmtIn(mm, u)}
+        revision={`${u} ${resets[key]}`}
         commitOnBlur={(e) => (e.relatedTarget as HTMLElement | null)?.id !== applyId}
+        waiting={writes > 0}
         onText={(text) => {
-          drafts.current[key] = text;
+          // Escape leaves nothing typed. The stored text typed again is no change either, except
+          // while a change is on its way: the stored value is then not yet the one to compare with.
+          if (text === null || (writes === 0 && text === fmtIn(settings[key], u))) delete drafts.current[key];
+          else drafts.current[key] = text;
         }}
-        onCommit={(v) => commit(key, v)}
+        onCommit={(v, waiting) => commit(key, v, waiting)}
         onRefuse={() => refuse(key)}
         className="w-32"
       />
@@ -143,11 +146,11 @@ function Tracking({ settings }: { settings: Settings }) {
   const [pending, run] = usePending<"centre">();
   const u = settings.units;
 
-  function commit(key: "track_max" | "track_wobble", v: number | null) {
+  function commit(key: "track_max" | "track_wobble", v: number | null, waiting: boolean) {
     if (v === null) return false;
     const mm = Math.round(fromDisplayLength(v, u) * 1000) / 1000;
-    if (!(mm >= TRACK_MIN_MM && mm <= TRACK_MAX_MM) || mm === settings[key]) return false;
-    return sendSettings({ [key]: mm });
+    if (!(mm >= TRACK_MIN_MM && mm <= TRACK_MAX_MM) || (mm === settings[key] && !waiting)) return false;
+    return save({ [key]: mm });
   }
 
   return (
@@ -156,14 +159,14 @@ function Tracking({ settings }: { settings: Settings }) {
         label={`Wander limit (${u})`}
         value={settings.track_max}
         format={(mm) => fmtIn(mm, u)}
-        onCommit={(v) => commit("track_max", v)}
+        onCommit={(v, waiting) => commit("track_max", v, waiting)}
         className="w-32"
       />
       <NumberField
         label={`Wobble limit (${u})`}
         value={settings.track_wobble}
         format={(mm) => fmtIn(mm, u)}
-        onCommit={(v) => commit("track_wobble", v)}
+        onCommit={(v, waiting) => commit("track_wobble", v, waiting)}
         className="w-32"
       />
       {/* The reply may also be that nothing lies on the belt: it takes no tone. */}
@@ -183,18 +186,23 @@ function DailyReset({ stored }: { stored: string | null }) {
   }, [stored]);
 
   /**
-   * Sends the typed time on ENTER or on leaving the field. The field reports a time after every
-   * digit, and one passed on the way to the time meant could reset the total there and then.
+   * Sends the typed time on ENTER or on leaving the field and its switch: the field reports a time
+   * after every digit, and the switch sends what it needs of the time itself.
    */
   async function commit() {
-    if (stored === null || time === stored) return;
+    if (stored === null || time === stored || pending.has("toggle")) return;
     if (time !== "") await save({ daily_reset: time });
     setTime(useApp.getState().settings?.daily_reset ?? stored);
   }
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center gap-2">
+      <div
+        className="flex items-center gap-2"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) void commit();
+        }}
+      >
         <Toggle
           label="Daily total reset"
           on={stored !== null}
@@ -208,7 +216,6 @@ function DailyReset({ stored }: { stored: string | null }) {
           value={time}
           disabled={stored === null}
           onChange={(e) => setTime(e.target.value)}
-          onBlur={() => void commit()}
           onKeyDown={(e) => {
             if (e.key === "Enter") void commit();
             if (e.key === "Escape" && stored !== null) setTime(stored);
@@ -216,7 +223,7 @@ function DailyReset({ stored }: { stored: string | null }) {
           className={`${FIELD_CLASS} w-32`}
         />
       </div>
-      <p className="text-xs text-muted">The counted total starts again at this time every day.</p>
+      <p className="text-xs text-muted">The counted total starts again at this time every day, from the next time on.</p>
     </div>
   );
 }
@@ -230,7 +237,7 @@ export function BeltCard() {
           <Geometry settings={settings} />
           {/* The controls bring a margin of their own. */}
           <div className="-m-1">
-            <SpeedControls />
+            <SpeedControls captions="sentence" />
           </div>
           <Tracking settings={settings} />
           <DailyReset stored={settings.daily_reset} />

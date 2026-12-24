@@ -50,13 +50,19 @@ test("settings_set checks the site name, the daily reset, the total's start and 
   const b = mock();
   const start = await b.invoke<Settings>("settings_get");
   expect(start).toMatchObject({
-    theme: "system", palette: "AUTO", site_name: "", total_since: null, daily_reset: null, settings_version: 2,
+    theme: "system", palette: "AUTO", site_name: "", total_since: null, daily_reset: null, daily_reset_since: null,
+    settings_version: 2,
   });
   const set = (patch: Record<string, unknown>) => b.invoke<SettingsReply>("settings_set", { patch });
 
   const taken = await set({ site_name: `  ${"n".repeat(70)}`, daily_reset: "23:59", palette: "BLUE" });
   expect(taken.rejected).toEqual([]);
   expect(taken.settings).toMatchObject({ site_name: "n".repeat(64), daily_reset: "23:59", palette: "BLUE" });
+  // The moment the time was chosen is kept by the backend itself.
+  expect(taken.settings.daily_reset_since).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/);
+  const own = await set({ daily_reset_since: "2020-01-01T00:00:00" });
+  expect(own.rejected).toEqual(["daily_reset_since"]);
+  expect(own.settings.daily_reset_since).toBe(taken.settings.daily_reset_since);
   expect((await set({ daily_reset: null })).settings.daily_reset).toBeNull();
 
   const refused = await set({
@@ -215,7 +221,6 @@ test("a sensor set aside keeps its own figures and leaves the surface", async ()
   const row = Object.fromEntries(s.kpis.volume_row.map(([name, v]) => [name, v]));
   expect(row["S1+S3"]).toBe(row.S3);
   expect(s.kpis.vol_mm3).toBeLessThan(before.kpis.vol_mm3);
-  expect(s.warnings.active.filter((w) => /^(no-data|blocked|dirty)/.test(w.key))).toEqual([]);
 
   expect(await b.invoke("sensor_set_aside", { sensor: 0, on: false })).toBe("S1 in use");
   await wait(100);

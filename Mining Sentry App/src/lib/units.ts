@@ -84,7 +84,7 @@ export function umassKg(kg: number, unit: Unit): string {
   return fmtSig(kg / UNITS[unit].mass[1], 4);
 }
 
-/** A belt speed as the BELT SPEED box shows it: display unit per time base, "" when not set. */
+/** A belt speed in the display unit per time base, as every place writes it; "" when not set. */
 export function speedText(mms: number, unit: Unit, tb: TimeBase): string {
   return mms > 0 ? fmtPlain((mms * TBASE[tb]) / UNITS[unit].f, 5) : "";
 }

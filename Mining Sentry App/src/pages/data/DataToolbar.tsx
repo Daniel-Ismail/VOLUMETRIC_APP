@@ -159,21 +159,36 @@ function UnitsMenu({ unit, tb }: { unit: Unit; tb: TimeBase }) {
   );
 }
 
-/** A year typed digit by digit passes through 0002, 0020 and 0202: those are not taken. */
+/** A year typed digit by digit passes through 0002, 0020 and 0202: those are no dates meant. */
 const YEAR_MIN = "1970";
+/** Keeps the year to four digits. */
+const LAST_DATE = "9999-12-31T23:59";
 
-/** A local date and time; empty is no bound. */
-function DateField({ label, value, onChange }: { label: string; value?: string; onChange(value: string): void }) {
-  const [text, setText] = useState(value ?? "");
+/**
+ * A local date and time; empty is no bound. The field reports a date after every part typed, so
+ * it is taken on ENTER or on leaving the field, and only when it is complete.
+ */
+function DateField({ label, value = "", onChange }: { label: string; value?: string; onChange(value: string): void }) {
+  const [text, setText] = useState(value);
+
+  function commit(field: HTMLInputElement) {
+    // A field with a part missing has no value and says that its text is no date.
+    if (field.validity.badInput || (text !== "" && text < YEAR_MIN)) setText(value);
+    else if (text !== value) onChange(text);
+  }
+
   return (
     <label className="flex items-center gap-2 text-xs font-semibold text-muted">
       {label}
       <input
         type="datetime-local"
         value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          if (e.target.value === "" || e.target.value >= YEAR_MIN) onChange(e.target.value);
+        max={LAST_DATE}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={(e) => commit(e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") commit(e.currentTarget);
+          if (e.key === "Escape") setText(value);
         }}
         className={FIELD_CLASS}
       />

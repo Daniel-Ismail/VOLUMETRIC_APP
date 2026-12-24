@@ -57,6 +57,8 @@ test("a dialog asked for by the action of the one before stays", async () => {
   ask(() => useApp.getState().confirm({ title: "Second", text: "", action: "Go", tone: "accent", onConfirm() {} }));
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Reset total" })));
   expect(screen.getByRole("alertdialog", { name: "Second" })).toBeInTheDocument();
+  // As every question, it starts on the button that does nothing.
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancel" }));
 });
 
 test("the focus stays in the dialog when it is clicked and while its action runs", async () => {

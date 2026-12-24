@@ -1,9 +1,6 @@
 // The height palettes: THERMAL and CLASSIC as the viewer defines them and BLUE for the light
 // theme, colour stops joined linearly in RGB; and the AUTO top of the colour range.
 
-import type { ResolvedTheme } from "../state/store";
-import { contrastRatio } from "./contrast";
-import { TOKENS } from "./theme";
 import { UNITS, type Unit } from "./units";
 
 export type PaletteName = "THERMAL" | "CLASSIC" | "BLUE";
@@ -86,29 +83,9 @@ export function colorAt(name: PaletteName, t: number): Rgb {
   return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
 }
 
-/** The contrast large text needs on its background. */
-const LARGE_TEXT_CONTRAST = 3;
-/** How many steps lead from a palette colour to the ink. */
-const INK_STEPS = 50;
-
 /** A colour as "#rrggbb". */
 export function rgbHex(rgb: Rgb): string {
   return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
-}
-
-/**
- * A palette colour that reads as a large figure on a tile (its face is `chrome`) in `theme`:
- * itself when it does already, else mixed with the theme's ink just enough.
- */
-export function readable(colour: Rgb, theme: ResolvedTheme): Rgb {
-  const { chrome: face, ink } = TOKENS[theme];
-  const towards = hexRgb(ink);
-  let out = colour;
-  for (let i = 1; i <= INK_STEPS && contrastRatio(rgbHex(out), face) < LARGE_TEXT_CONTRAST; i++) {
-    const k = i / INK_STEPS;
-    out = colour.map((v, c) => v + (towards[c] - v) * k) as Rgb;
-  }
-  return out;
 }
 
 /** The round mantissas of the colour range's AUTO top. */

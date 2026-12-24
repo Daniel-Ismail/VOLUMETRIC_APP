@@ -17,16 +17,14 @@ function send(cmd: string, args: Record<string, unknown>, then?: () => void) {
     });
 }
 
-export function RecordingActions({ columns, row, deleted, onDeleted }: {
+export function RecordingActions({ columns, row, onDeleted }: {
   columns: readonly DataColumn[];
   row: Row;
-  /** The ids deleted a moment ago. */
-  deleted: ReadonlySet<Row[number]>;
-  onDeleted(id: Row[number]): void;
+  /** The recording is out of the database. */
+  onDeleted(): void;
 }) {
   const value = (key: string) => row[columns.findIndex((c) => c.key === key)] ?? null;
   const [id, path] = [value("id"), value("path")];
-  if (deleted.has(id)) return <span className="text-sm text-muted">Deleted</span>;
 
   function remove() {
     useApp.getState().confirm({
@@ -38,7 +36,7 @@ export function RecordingActions({ columns, row, deleted, onDeleted }: {
       onConfirm: () =>
         backend()
           .invoke("recording_delete", { id })
-          .then(() => onDeleted(id)),
+          .then(onDeleted),
     });
   }
 

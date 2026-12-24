@@ -52,7 +52,13 @@ function SpeedReading({ label, text, mode }: { label: string; text: string; mode
   );
 }
 
-export function SpeedControls() {
+/** What stands over each control: in capitals as the viewer writes them, or as a sentence starts. */
+const CAPTIONS = {
+  capitals: { source: "SPEED SOURCE", speed: "BELT SPEED ", density: "DENSITY ", base: "TIME BASE" },
+  sentence: { source: "Speed source", speed: "Belt speed", density: "Density", base: "Time base" },
+} as const;
+
+export function SpeedControls({ captions = "capitals" }: { captions?: keyof typeof CAPTIONS }) {
   const settings = useApp((s) => s.settings);
   const used = useApp((s) => s.snapshot?.speed.used_mms ?? 0);
   // The buttons take no second click until the settings are back.
@@ -63,25 +69,26 @@ export function SpeedControls() {
 
   const { units: u, time_base: tb, speed_mode: mode, speed, density } = settings;
   const spec = UNITS[u];
-  const speedName = `BELT SPEED  (${speedLabel(u, tb)})`;
+  const caption = CAPTIONS[captions];
+  const speedName = `${caption.speed} (${speedLabel(u, tb)})`;
 
-  function commitSpeed(v: number | null) {
+  function commitSpeed(v: number | null, waiting: boolean) {
     const mms = v === null ? 0 : fromDisplaySpeed(v, u, tb);
-    if (!(Number.isFinite(mms) && mms >= 0 && mms <= SPEED_MAX_MMS) || mms === speed) return false;
+    if (!(Number.isFinite(mms) && mms >= 0 && mms <= SPEED_MAX_MMS) || (mms === speed && !waiting)) return false;
     return sendSettings({ speed: mms });
   }
 
-  function commitDensity(v: number | null) {
+  function commitDensity(v: number | null, waiting: boolean) {
     const kgm3 = v === null ? null : v * spec.dens[1];
     if (kgm3 !== null && !(Number.isFinite(kgm3) && kgm3 > 0 && kgm3 <= DENSITY_MAX_KGM3)) return false;
-    if (kgm3 === density) return false;
+    if (kgm3 === density && !waiting) return false;
     return sendSettings({ density: kgm3 });
   }
 
   return (
     <div className="flex flex-col gap-3 p-1">
       <ChoiceRow
-        label="SPEED SOURCE"
+        label={caption.source}
         value={mode}
         options={MODES}
         disabled={pending.has("speed_mode")}
@@ -101,7 +108,7 @@ export function SpeedControls() {
           <SpeedReading label={speedName} text={speedText(used, u, tb)} mode={mode} />
         )}
         <NumberField
-          label={`DENSITY  (${spec.dens[0]})`}
+          label={`${caption.density} (${spec.dens[0]})`}
           value={density}
           format={(kgm3) => fmtPlain(kgm3 / spec.dens[1])}
           allowEmpty
@@ -110,7 +117,7 @@ export function SpeedControls() {
         />
       </div>
       <ChoiceRow
-        label="TIME BASE"
+        label={caption.base}
         value={tb}
         options={TIME_BASES}
         disabled={pending.has("time_base")}

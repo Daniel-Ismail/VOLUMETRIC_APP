@@ -60,6 +60,19 @@ test("the four figures show the fixture's texts", () => {
   expect(total.getByRole("button", { name: "Reset" })).toBeInTheDocument();
 });
 
+test("the belt speed has the digits of the box behind the gear", async () => {
+  useApp.getState().setSettings(await mockSettings({ units: "m", time_base: "min", speed_mode: "manual", speed: 1234.5678 }));
+  show((s) => {
+    s.unit = "m";
+    s.tbase = "min";
+    s.speed = { ...s.speed, mode: "manual", used_mms: 1234.5678 };
+  });
+  const speed = figure("Belt speed");
+  expect(speed.getByText("74.074")).toBeInTheDocument();
+  fireEvent.click(speed.getByRole("button", { name: "Speed settings" }));
+  expect(screen.getByLabelText(/^BELT SPEED/)).toHaveValue("74.074");
+});
+
 test("without a snapshot the figures are dashes", () => {
   render(<FigureStrip />);
   expect(screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual([

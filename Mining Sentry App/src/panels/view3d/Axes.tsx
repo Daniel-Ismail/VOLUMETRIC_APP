@@ -1,7 +1,7 @@
 // The axes of the 3D scene: across the belt along the front edge, the belt's travel on the
 // right with an arrowhead, and the height at the front left corner up to the belt height.
 
-import { useMemo } from "react";
+import { memo, useMemo } from "react";
 import { Line } from "@react-three/drei";
 import * as THREE from "three";
 import { TOKENS } from "../../lib/theme";
@@ -39,7 +39,14 @@ const ARROW_HALF_WIDTH = 5;
 
 type Point = [number, number, number];
 
-export function Axes({ extent, unit, theme }: { extent: Extent; unit: Unit; theme: ResolvedTheme }) {
+interface Props {
+  extent: Extent;
+  unit: Unit;
+  theme: ResolvedTheme;
+}
+
+/** Drawn again only when one of its props changes, not with every snapshot. */
+export const Axes = memo(function Axes({ extent, unit, theme }: Props) {
   const { muted, "ink-2": ink2 } = TOKENS[theme];
   const { w, l, h } = extent;
   const k = labelMmPerPx(extent);
@@ -104,4 +111,4 @@ export function Axes({ extent, unit, theme }: { extent: Extent; unit: Unit; them
       <Label text={`height, ${unit}`} at={[x0, front, h]} anchor={[-HEIGHT_TITLE_GAP, 0.5]} {...titleProps} />
     </group>
   );
-}
+});

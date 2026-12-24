@@ -130,6 +130,19 @@ test("digits switch pages, ? opens the shortcuts, Escape restores a maximised ca
   expect(await screen.findByRole("dialog", { name: "Export" })).toBeInTheDocument();
 });
 
+test("behind a sheet the keys of the pages rest", async () => {
+  render(<App />);
+  await screen.findByRole("button", { name: "Pause" });
+  fireEvent.keyDown(document, { key: "?" });
+  for (const key of ["2", "6", "m", "d"]) fireEvent.keyDown(document, { key });
+  expect(useApp.getState()).toMatchObject({ page: "live", sheet: "shortcuts" });
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(useApp.getState().sheet).toBeNull();
+  fireEvent.keyDown(document, { key: "2" });
+  expect(useApp.getState().page).toBe("sensors");
+  fireEvent.keyDown(document, { key: "1" });
+});
+
 test("while a dialog is open every key but Escape rests, wherever the focus is", async () => {
   render(<App />);
   await screen.findByRole("button", { name: "Pause" });
