@@ -194,3 +194,31 @@ test("a new speed source flashes its message in the footer as the engine does", 
     "muted",
   ]);
 });
+
+test("a sensor set aside keeps its own figures and leaves the surface", async () => {
+  const b = mock();
+  await b.invoke("pause", { on: true });
+  await wait(100);
+  const before = await latest(b);
+  expect(await b.invoke("sensor_set_aside", { sensor: 0, on: true })).toBe("S1 set aside");
+  await wait(100);
+  const s = await latest(b);
+  expect(s.aside).toEqual([true, false, false]);
+  expect(s.sensors.map((x) => x.aside)).toEqual([true, false, false]);
+  expect(s.sensors[0].share_pct).toBe(0);
+  expect(s.sensors[1].share_pct + s.sensors[2].share_pct).toBeCloseTo(100, 6);
+  expect(s.sensors[0].vol_mm3).toBe(before.sensors[0].vol_mm3);
+  expect(s.sensors[0].peak_mm).toBe(before.sensors[0].peak_mm);
+  // The ground only it sees is not covered, and the pairs leave it out.
+  expect(before.arrays.surface[0]).not.toBeNaN();
+  expect(s.arrays.surface[0]).toBeNaN();
+  const row = Object.fromEntries(s.kpis.volume_row.map(([name, v]) => [name, v]));
+  expect(row["S1+S3"]).toBe(row.S3);
+  expect(s.kpis.vol_mm3).toBeLessThan(before.kpis.vol_mm3);
+  expect(s.warnings.active.filter((w) => /^(no-data|blocked|dirty)/.test(w.key))).toEqual([]);
+
+  expect(await b.invoke("sensor_set_aside", { sensor: 0, on: false })).toBe("S1 in use");
+  await wait(100);
+  expect((await latest(b)).kpis.vol_mm3).toBe(before.kpis.vol_mm3);
+  await expect(b.invoke("sensor_set_aside", { sensor: 3, on: true })).rejects.toBe("S4: no such sensor");
+});

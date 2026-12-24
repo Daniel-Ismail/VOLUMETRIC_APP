@@ -1,18 +1,21 @@
-// OUTLIER FILTER: the filter switch, its three sliders, how removed zones are filled, and the
-// outlier counter, with the way to the spike monitor.
+// The outlier filter: its switch, its three sliders, how removed zones are filled, the outlier
+// counter and the warning about blocked zones, with the way to the spike monitor.
 
+import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
-import { backend } from "../backend";
-import type { Settings } from "../backend/types";
-import { Button } from "../components/Button";
-import { Card } from "../components/Card";
-import { NumberField } from "../components/NumberField";
-import { Slider } from "../components/Slider";
-import { Toggle } from "../components/Toggle";
-import { TONE_TEXT } from "../components/tone";
-import { ulen, type Unit } from "../lib/units";
-import { useApp } from "../state/store";
-import { sendSettings } from "./sendSettings";
+import { backend } from "../../backend";
+import type { Settings, Snapshot } from "../../backend/types";
+import { Button } from "../../components/Button";
+import { Card } from "../../components/Card";
+import { NumberField } from "../../components/NumberField";
+import { Slider } from "../../components/Slider";
+import { Toggle } from "../../components/Toggle";
+import { TONE_TEXT } from "../../components/tone";
+import { ulen, type Unit } from "../../lib/units";
+import { sendSettings } from "../../panels/sendSettings";
+import { ERROR_MS } from "../../shell/actions";
+import { useApp } from "../../state/store";
+import { Waiting } from "./Waiting";
 
 /** Fill square: zones each side of a removed zone. */
 const FILL_AROUND_MIN = 1;
@@ -20,7 +23,6 @@ const FILL_AROUND_MAX = 7;
 const FILL_FLASH = `fill square: ${FILL_AROUND_MIN} .. ${FILL_AROUND_MAX} zones each side`;
 /** How long the fill square message stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;
-const ERROR_MS = 6000;
 /** What RESET COUNTERS says when done, as the viewer's note. */
 const RESET_TEXT = "counters reset";
 
@@ -42,22 +44,54 @@ function dragLabel(key: SliderKey, value: number, unit: Unit): string {
   return value > 1 ? `CONFIRM  ${value}` : "CONFIRM  off";
 }
 
-export function Filter() {
+/** Whether a filter command is on its way (its controls take no second click) and what sends one. */
+function useFilterCommand(): [busy: boolean, command: (cmd: string, args?: Record<string, unknown>) => Promise<void>] {
+  const [busy, setBusy] = useState(false);
+
+  async function command(cmd: string, args?: Record<string, unknown>) {
+    setBusy(true);
+    try {
+      await (args === undefined ? backend().invoke(cmd) : backend().invoke(cmd, args));
+      // The engine shows its note only in the spike monitor's subtitle; here the toast says it.
+      if (cmd === "spike_reset") useApp.getState().pushToast(RESET_TEXT, "ok", FLASH_MS);
+    } catch (err) {
+      useApp.getState().pushToast(String(err), "bad", ERROR_MS);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return [busy, command];
+}
+
+function FilterSwitch({ on }: { on: boolean }) {
+  const [busy, command] = useFilterCommand();
+  return <Toggle label="FILTER" on={on} disabled={busy} onChange={(v) => void command("filter_set", { on: v })} />;
+}
+
+export function FilterCard({ className = "" }: { className?: string }) {
   const snap = useApp((s) => s.snapshot);
+  return (
+    <Card
+      id="filter"
+      page="sensors"
+      title="Outlier filter"
+      className={`py-2 ${className}`}
+      bodyClassName="overflow-auto gap-1!"
+      actions={snap && <FilterSwitch on={snap.filter.on} />}
+    >
+      {snap ? <FilterControls snap={snap} /> : <Waiting />}
+    </Card>
+  );
+}
+
+function FilterControls({ snap }: { snap: Snapshot }) {
   const settings = useApp((s) => s.settings);
   /** The slider being moved and where it is: the filter changes when it is let go. */
   const [drag, setDrag] = useState<{ key: SliderKey; value: number } | null>(null);
-  /** A filter command is on its way: its controls take no second click until it is answered. */
-  const [busy, setBusy] = useState(false);
+  const [busy, command] = useFilterCommand();
   /** A FILL change is on its way: the next click cycles from the record that comes back. */
   const [fillBusy, setFillBusy] = useState(false);
-  if (!snap) {
-    return (
-      <div className="flex h-full items-center justify-center text-xs font-semibold tracking-wide text-muted">
-        WAITING FOR DATA
-      </div>
-    );
-  }
 
   const f = snap.filter;
   const fill = settings?.fill_mode ?? f.fill;
@@ -71,19 +105,6 @@ export function Filter() {
       await sendSettings({ fill_mode: NEXT_FILL[fill] });
     } finally {
       setFillBusy(false);
-    }
-  }
-
-  async function command(cmd: string, args?: Record<string, unknown>) {
-    setBusy(true);
-    try {
-      await (args === undefined ? backend().invoke(cmd) : backend().invoke(cmd, args));
-      // The engine shows its note only in the spike monitor's subtitle; here the toast says it.
-      if (cmd === "spike_reset") useApp.getState().pushToast(RESET_TEXT, "ok", FLASH_MS);
-    } catch (err) {
-      useApp.getState().pushToast(String(err), "bad", ERROR_MS);
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -112,28 +133,20 @@ export function Filter() {
         muted={off}
         onChange={(value) => setDrag({ key, value })}
         onRelease={(value) => void release(key, value)}
-        className="w-36"
+        className="w-full"
       />
     );
   }
 
   return (
-    <div className="flex min-h-full flex-col gap-2 p-2">
-      <Card title="OUTLIER FILTER">
-        <div className="flex flex-wrap items-end gap-2">
-          <Toggle
-            label="FILTER"
-            on={f.on}
-            disabled={busy}
-            onChange={(on) => void command("filter_set", { on })}
-          />
-          {slider("max_h", Math.max(SLIDERS.max_h.min, snap.h_mm))}
-          {slider("spike", SLIDERS.spike.max)}
-          {slider("confirm", SLIDERS.confirm.max)}
-        </div>
+    <>
+      <div className="grid grid-cols-2 items-end gap-x-4 gap-y-1">
+        {slider("max_h", Math.max(SLIDERS.max_h.min, snap.h_mm))}
+        {slider("spike", SLIDERS.spike.max)}
+        {slider("confirm", SLIDERS.confirm.max)}
         {settings && (
           <div className="flex flex-col gap-1">
-            <span className={`whitespace-pre text-xs font-semibold tracking-wide ${off ? "text-muted/60" : "text-muted"}`}>
+            <span className="whitespace-pre text-xs font-semibold tracking-wide text-muted">
               {f.labels.fill}
             </span>
             <div className="flex items-center gap-1">
@@ -145,19 +158,26 @@ export function Filter() {
                 value={settings.fill_around}
                 onCommit={commitFillAround}
                 onRefuse={() => useApp.getState().pushToast(FILL_FLASH, "warn", FLASH_MS)}
-                className={`w-12 ${off || fill === "zero" ? "opacity-50" : ""}`}
+                className="w-12"
               />
             </div>
           </div>
         )}
-        <p className={`num whitespace-pre-wrap text-xs ${TONE_TEXT[f.counter[1]]}`}>{f.counter[0]}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="quiet" onClick={() => useApp.getState().setPage("alerts")}>
-            <span className="text-accent">SPIKE MONITOR</span>
-          </Button>
-          <Button disabled={busy} onClick={() => void command("spike_reset")}>RESET COUNTERS</Button>
-        </div>
-      </Card>
-    </div>
+        <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().setPage("alerts")}>
+          SPIKE MONITOR
+        </Button>
+        <Button disabled={busy} onClick={() => void command("spike_reset")}>RESET COUNTERS</Button>
+      </div>
+      <p className={`num whitespace-pre-wrap text-xs ${TONE_TEXT[f.counter[1]]}`}>{f.counter[0]}</p>
+      {snap.warnings.blocked && (
+        <p
+          role="status"
+          className="mt-auto flex items-start gap-2 rounded-md bg-warn-face px-3 py-2 text-sm font-semibold whitespace-pre-wrap text-warn"
+        >
+          <TriangleAlert size={16} strokeWidth={1.7} aria-hidden="true" className="mt-0.5 shrink-0" />
+          {snap.warnings.blocked}
+        </p>
+      )}
+    </>
   );
 }

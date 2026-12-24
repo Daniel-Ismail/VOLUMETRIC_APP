@@ -16,3 +16,9 @@ export function contrastRatio(fg: string, bg: string): number {
   const b = luminance(bg);
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
+
+/** The better of black and white on a cell of colour `colour` ("#rrggbb"). */
+export function cellInk(colour: string): "#000000" | "#ffffff" {
+  // Text over data colours, not a theme token: only this pair keeps 4.5:1 on every colour.
+  return contrastRatio("#000000", colour) >= contrastRatio("#ffffff", colour) ? "#000000" : "#ffffff";
+}

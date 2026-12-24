@@ -132,6 +132,12 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       st.dashNote = text;
       return text;
     },
+    sensor_set_aside: ({ sensor, on }) => {
+      const s = Number(sensor);
+      if (!(Number.isInteger(s) && s >= 0 && s < N)) throw `S${s + 1}: no such sensor`;
+      st.aside[s] = Boolean(on);
+      return `S${s + 1} ${on ? "set aside" : "in use"}`;
+    },
     tare_start: ({ mode, value }) => {
       const v = Number(value);
       if (!(Number.isFinite(v) && v > 0)) throw `'${String(value)}' is not a tare duration`;

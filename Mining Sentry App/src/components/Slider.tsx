@@ -7,7 +7,7 @@ export interface SliderProps {
   max: number;
   step?: number;
   disabled?: boolean;
-  /** Greys the label and the fill while the slider stays usable (a setting that is off). */
+  /** Greys the fill while the slider stays usable (a setting that is off). */
   muted?: boolean;
   onChange(value: number): void;
   /**
@@ -22,7 +22,6 @@ export interface SliderProps {
 export function Slider({
   label, value, min, max, step = 1, disabled, muted, onChange, onRelease, className = "",
 }: SliderProps) {
-  const grey = disabled || muted;
   const input = useRef<HTMLInputElement>(null);
   const release = useRef(onRelease);
   release.current = onRelease;
@@ -37,9 +36,7 @@ export function Slider({
   return (
     <label className={`inline-flex flex-col gap-1 ${className}`}>
       {label && (
-        <span className={`whitespace-pre text-xs font-semibold tracking-wide ${grey ? "text-muted/60" : "text-muted"}`}>
-          {label}
-        </span>
+        <span className="whitespace-pre text-xs font-semibold tracking-wide text-muted">{label}</span>
       )}
       <input
         ref={input}

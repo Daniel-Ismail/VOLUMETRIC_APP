@@ -97,7 +97,7 @@ test("digits switch pages, ? opens the shortcuts, Escape restores a maximised ca
   press("2");
   expect(useApp.getState().page).toBe("sensors");
   expect(within(nav).getByRole("button", { name: "Sensors" })).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("region", { name: "Raw data" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Serial console" })).toBeInTheDocument();
   press("m");
   expect(screen.getByRole("region", { name: "Spike monitor" })).toBeInTheDocument();
   press("d");
@@ -169,7 +169,7 @@ test("the page kept is shown at start, and a card the page does not have hides n
     </StrictMode>,
   );
   await screen.findByRole("button", { name: "Pause" });
-  expect(screen.getByRole("region", { name: "Raw data" })).not.toHaveClass("hidden");
+  expect(screen.getByRole("region", { name: "Serial console" })).not.toHaveClass("hidden");
   expect(useApp.getState().maximised).toEqual({});
 });
 

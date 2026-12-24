@@ -83,7 +83,8 @@ const LARGE_TEXT_CONTRAST = 3;
 /** How many steps lead from a palette colour to the ink. */
 const INK_STEPS = 50;
 
-function rgbHex(rgb: Rgb): string {
+/** A colour as "#rrggbb". */
+export function rgbHex(rgb: Rgb): string {
   return `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 }
 

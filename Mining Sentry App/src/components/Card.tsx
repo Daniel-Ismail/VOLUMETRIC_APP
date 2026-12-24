@@ -9,6 +9,8 @@ export interface CardProps {
   /** With `page`: the card can be maximised, and is known by this id on its page. */
   id?: string;
   page?: PageId;
+  /** What stands before the title: the colour of what the card is about. */
+  mark?: ReactNode;
   title: string;
   /** Muted text beside the title. */
   subtitle?: ReactNode;
@@ -26,7 +28,7 @@ export interface CardProps {
  * and columns are all explicit, the maximised card spans them and the page's others are hidden.
  */
 export function Card({
-  id, page, title, subtitle, actions, warning, children, className = "", bodyClassName = "",
+  id, page, mark, title, subtitle, actions, warning, children, className = "", bodyClassName = "",
 }: CardProps) {
   const titleId = useId();
   const onPage = id !== undefined && page !== undefined;
@@ -43,6 +45,7 @@ export function Card({
       } ${warning ? TONE_BORDER[warning.tone] : "border-line"} bg-surface ${className}`}
     >
       <header className={`flex shrink-0 flex-wrap items-center gap-2 ${onPage ? "min-h-8" : ""}`}>
+        {mark}
         <h3 id={titleId} className="text-sm font-semibold text-ink">{title}</h3>
         {subtitle && <span className="min-w-0 flex-1 truncate text-xs text-muted">{subtitle}</span>}
         {(actions || onPage) && (
@@ -63,7 +66,7 @@ export function Card({
         )}
       </header>
       {warning && (
-        <p role="status" className={`whitespace-pre text-xs font-semibold ${TONE_TEXT[warning.tone]}`}>
+        <p role="status" className={`whitespace-pre-wrap text-xs font-semibold ${TONE_TEXT[warning.tone]}`}>
           {warning.text}
         </p>
       )}

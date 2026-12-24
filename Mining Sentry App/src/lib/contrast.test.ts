@@ -1,4 +1,4 @@
-import { contrastRatio } from "./contrast";
+import { cellInk, contrastRatio } from "./contrast";
 import { TOKENS } from "./theme";
 
 test("white on black is 21", () => expect(contrastRatio("#ffffff", "#000000")).toBeCloseTo(21, 0));
@@ -31,4 +31,15 @@ test.each(["light", "dark"] as const)("%s theme text meets 4.5:1", (t) => {
   // The status line writes the warnings in their tones on the chrome.
   for (const fg of [c.ok, c.warn, c.bad, c.accent]) expect(contrastRatio(fg, c.chrome)).toBeGreaterThanOrEqual(4.5);
   expect(contrastRatio(c["console-ink"], c.console)).toBeGreaterThanOrEqual(4.5);
+});
+
+test("the ink over a data colour is black or white, whichever reads better, and always at 4.5:1", () => {
+  expect(cellInk("#0b0b24")).toBe("#ffffff");
+  expect(cellInk("#fff6c8")).toBe("#000000");
+  // Either side of the grey on which both read alike.
+  expect(cellInk("#757575")).toBe("#ffffff");
+  expect(cellInk("#767676")).toBe("#000000");
+  for (const colour of ["#0b0b24", "#fff6c8", "#757575", "#767676", "#e5452f"]) {
+    expect(contrastRatio(cellInk(colour), colour)).toBeGreaterThanOrEqual(4.5);
+  }
 });

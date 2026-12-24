@@ -240,7 +240,10 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
   const xs = linspace(-x1, x1, nx);
   const ys = linspace(-half, half, ny);
   const centres = Array.from({ length: N }, (_, i) => (i - (N - 1) / 2) * spacing);
-  const covered = Array.from(xs, (x) => centres.some((c) => Math.abs(x - c) <= half + 1e-6));
+  const sees = (i: number, x: number) => Math.abs(x - centres[i]) <= half + 1e-6;
+  // What the sensors see, and of that what the ones not set aside do: only this is the surface.
+  const seen = Array.from(xs, (x) => centres.some((_, i) => sees(i, x)));
+  const covered = Array.from(xs, (x) => centres.some((_, i) => !st.aside[i] && sees(i, x)));
 
   // The box runs along the belt and sways a little across it; its centre stays in view.
   const ts = st.sceneT;
@@ -257,11 +260,13 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
     return Math.min(Math.max(z + 3 * rnd(), 0), h);
   }
 
+  const ground = new Float32Array(nx * ny);
   const surface = new Float32Array(nx * ny);
   const profile = new Float32Array(nx);
   for (let r = 0; r < ny; r++) {
     for (let c = 0; c < nx; c++) {
-      const v = covered[c] ? height(xs[c], ys[r]) : Number.NaN;
+      ground[r * nx + c] = seen[c] ? height(xs[c], ys[r]) : Number.NaN;
+      const v = covered[c] ? ground[r * nx + c] : Number.NaN;
       surface[r * nx + c] = v;
       if (covered[c]) profile[c] = Math.max(profile[c], v);
       else profile[c] = Number.NaN;
@@ -335,13 +340,15 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
 
   const combos: string[][] = [["S1"], ["S2"], ["S3"], ["S1", "S2"], ["S2", "S3"], ["S1", "S3"], ["S1", "S2", "S3"]];
   const volumeRow = combos.map((names): [string, number, string] => {
-    const idx = names.map((nm) => Number(nm.substring(1)) - 1);
+    // A sensor alone keeps its own volume; the groups leave out the ones set aside.
+    const all = names.map((nm) => Number(nm.substring(1)) - 1);
+    const idx = all.length === 1 ? all : all.filter((i) => !st.aside[i]);
     let colSum = 0;
     let cols = 0;
     for (let c = 0; c < nx; c++) {
       if (!idx.some((i) => Math.abs(xs[c] - centres[i]) <= half)) continue;
       cols += 1;
-      for (let r = 0; r < ny; r++) colSum += surface[r * nx + c] || 0;
+      for (let r = 0; r < ny; r++) colSum += ground[r * nx + c] || 0;
     }
     const v = cols ? colSum * dx * dy * (nx / cols) : 0;
     return [names.join("+"), v, uvol(v, unit)];
