@@ -1,0 +1,16 @@
+# Mining Sentry desktop app: dependencies, build output and generated files
+Mining Sentry App/node_modules/
+Mining Sentry App/dist/
+Mining Sentry App/src-tauri/target/
+Mining Sentry App/src-tauri/gen/
+Mining Sentry App/engine/
+Mining Sentry App/handover/MiningSentry/
+
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
