@@ -8,7 +8,7 @@ import { usePending } from "../../lib/usePending";
 import { openFolder, STORE_FAILED, type Folder } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { Fact } from "./Fact";
-import { flash, save } from "./save";
+import { flash, save } from "../../lib/save";
 
 /** Days the per-second history is kept. */
 const RETENTION_MIN = 1;

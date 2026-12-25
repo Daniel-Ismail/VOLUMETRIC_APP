@@ -7,7 +7,7 @@ import { NumberField } from "../components/NumberField";
 import { Toggle } from "../components/Toggle";
 import { chartFont } from "../lib/chartAxes";
 import { g6 } from "../lib/format";
-import { colorAt, paletteStops, resolvePalette, type PaletteName } from "../lib/palette";
+import { BLOCKED_COLOUR, colorAt, paletteStops, resolvePalette, type PaletteName } from "../lib/palette";
 import { themeColour } from "../lib/theme";
 import { niceTicks } from "../lib/ticks";
 import { fmtIn, fromDisplayLength, UNITS, type Unit } from "../lib/units";
@@ -16,8 +16,6 @@ import { useApp, type ResolvedTheme } from "../state/store";
 import { sendSettings } from "./sendSettings";
 import { sensorColor } from "./sensors";
 
-/** The outline of a blocked zone. */
-const BLOCKED_COLOUR = "#00e5ff";
 /** How long the message about a bad range stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;
 const RANGE_MESSAGE = "colour range: TO must be above FROM";

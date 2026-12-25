@@ -1,8 +1,8 @@
 // How a typed setting is sent: a key the engine does not take is told.
 
-import type { Settings } from "../../backend/types";
-import { sendSettings } from "../../panels/sendSettings";
-import { useApp } from "../../state/store";
+import type { Settings } from "../backend/types";
+import { sendSettings } from "../panels/sendSettings";
+import { useApp } from "../state/store";
 
 /** How long a message about a setting stays (ms), as the viewer's footer. */
 const FLASH_MS = 5000;

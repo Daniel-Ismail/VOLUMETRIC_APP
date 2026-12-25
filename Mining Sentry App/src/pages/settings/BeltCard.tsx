@@ -13,7 +13,7 @@ import { usePending } from "../../lib/usePending";
 import { runAndTell } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { SpeedControls } from "../live/SpeedControls";
-import { flash, save } from "./save";
+import { flash, save } from "../../lib/save";
 
 /** The two geometry keys, their names in a message and their bounds (mm). */
 const GEOMETRY = {

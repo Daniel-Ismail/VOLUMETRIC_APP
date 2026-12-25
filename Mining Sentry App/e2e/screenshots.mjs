@@ -73,9 +73,10 @@ async function open({ page }, title) {
   await page.locator('nav[aria-label="Pages"]').getByRole("button", { name: title }).click();
 }
 
-/** The page as it opens. */
+/** The page as it opens; the Data page, which keeps its tab, on the first one. */
 async function plainPage(at, title) {
   await open(at, title);
+  if (title.startsWith("Data")) await at.page.getByRole("tab").first().click();
   await shot(at, title.toLowerCase());
 }
 
@@ -141,17 +142,26 @@ async function tareSheet(at) {
   await closeSheet(at);
 }
 
+/** The raw distances of the first sensor, its card scrolled into view. */
 async function rawValues(at) {
   await open(at, "Sensors");
-  await button(at.page, "Raw values").first().click();
+  const raw = button(at.page, "Raw values").first();
+  await raw.click();
+  await raw.evaluate((el) => el.closest("section").scrollIntoView({ block: "start" }));
   await shot(at, "sensors-raw");
-  await button(at.page, "Raw values").first().click();
+  await raw.click();
 }
 
 async function maximised3D(at) {
   await open(at, "Live");
   await button(at.page, "Maximise Belt in 3D").click();
   await shot(at, "3d");
+  for (const layer of ["Mesh", "Coverage"]) {
+    const toggle = at.page.getByRole("button", { name: new RegExp(`^${layer}`) });
+    await toggle.click();
+    await shot(at, `3d-${layer.toLowerCase()}`);
+    await toggle.click();
+  }
   await button(at.page, "Restore").click();
 }
 
@@ -184,6 +194,7 @@ const browser = await chromium.launch({
   executablePath: existsSync(CHROMIUM) ? CHROMIUM : undefined,
   args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
 });
+let failure = null;
 try {
   for (const theme of ["dark", "light"]) {
     const context = await browser.newContext({ colorScheme: theme, viewport: FULL, deviceScaleFactor: 1 });
@@ -213,6 +224,9 @@ try {
     await chosenTheme(at);
     await context.close();
   }
+} catch (e) {
+  // What the page said before it stopped is told first: it often is the reason.
+  failure = e;
 } finally {
   await browser.close();
 }
@@ -220,4 +234,5 @@ try {
 console.log(`${requests.size} addresses asked for, all told`);
 if (foreign.size) console.error(["requests outside the page's origin:", ...foreign].join("\n  "));
 if (errors.length) console.error(["errors:", ...errors].join("\n  "));
-process.exit(foreign.size || errors.length ? 1 : 0);
+if (failure) console.error(failure);
+process.exit(failure || foreign.size || errors.length ? 1 : 0);

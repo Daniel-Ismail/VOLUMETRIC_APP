@@ -81,6 +81,19 @@ test("only the rows in view are drawn, and the footer counts them", async () => 
   expect(within(totals).getAllByRole("gridcell")[0]).toHaveTextContent("Totals");
 });
 
+test("a tab without a measured column has no totals", async () => {
+  const { grid } = await show("All");
+  fireEvent.click(screen.getByRole("tab", { name: "Minutes" }));
+  await screen.findByRole("columnheader", { name: /^Minute/ });
+  expect(screen.getByText("Totals")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Events" }));
+  await screen.findByRole("columnheader", { name: /^Kind/ });
+  await waitFor(() => expect(screen.getByText(/^Showing \d+ of/)).toBeInTheDocument());
+  expect(screen.queryByText("Totals")).toBeNull();
+  const count = Number(/of ([\d,]+) rows/.exec(screen.getByText(/^Showing/).textContent!)![1].replaceAll(",", ""));
+  expect(grid.isConnected ? grid : screen.getByRole("grid")).toHaveAttribute("aria-rowcount", String(count + 1));
+});
+
 test("rows not read yet hold their place, and scrolling to the end reads the last page", async () => {
   const { invoke, grid } = await show("All");
   await waitFor(() => expect(screen.getByText(/^Showing 500 of/)).toBeInTheDocument());
@@ -165,4 +178,29 @@ test("a recording that cannot be replayed is told and the page stays", async () 
   fireEvent.click(replay);
   await waitFor(() => expect(useApp.getState().toasts.map((t) => t.text)).toContain("the file is gone"));
   expect(useApp.getState().page).toBe("data");
+});
+
+test("the export takes the rows the grid shows", async () => {
+  const { invoke } = await show("Last 24 h");
+  const exported = () => invoke.mock.calls.filter(([cmd]) => cmd === "data_export_csv");
+  const { offset: _offset, limit: _limit, ...shown } = lastQuery(invoke);
+  expect(shown.to).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(exported()).toEqual([["data_export_csv", { q: shown }]]));
+});
+
+test("a range that ends before it starts has no rows and no export", async () => {
+  const { invoke } = await show("Last 24 h");
+  fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+  const [from, to] = ["From", "To"].map((name) => screen.getByLabelText(name));
+  for (const [field, value] of [[from, "2026-02-02T10:00"], [to, "2026-02-01T10:00"]] as const) {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+  }
+  await screen.findByText("No rows");
+  const exportCsv = screen.getByRole("button", { name: "Export CSV" });
+  expect(exportCsv).toBeDisabled();
+  fireEvent.click(exportCsv);
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "data_export_csv")).toEqual([]);
+  expect(useApp.getState().toasts).toEqual([]);
 });

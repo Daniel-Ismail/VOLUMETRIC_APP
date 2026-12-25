@@ -88,8 +88,15 @@ export function ConnectionControls() {
   }, []);
 
   async function connect(args: Record<string, unknown>) {
-    if (args.kind === "serial") useApp.setState({ pickedPort: null });
-    await told(backend().invoke("source_connect", args));
+    await told(
+      backend()
+        .invoke("source_connect", args)
+        .then(() => {
+          // Connected, the pick has done its work; one made meanwhile stands.
+          const { pickedPort } = useApp.getState();
+          if (args.kind === "serial" && pickedPort === args.port) useApp.setState({ pickedPort: null });
+        }),
+    );
     await scan();
   }
 

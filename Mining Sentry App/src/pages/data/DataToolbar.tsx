@@ -36,13 +36,15 @@ export interface DataToolbarProps {
   /** Rows are in that can be copied. */
   canCopy: boolean;
   onCopy(): void;
+  /** The view has rows, or they are not counted yet. */
+  canExport: boolean;
   exporting: boolean;
   onExport(): void;
 }
 
 export function DataToolbar({
   tab, onTab, range, onRange, custom, onCustom, columns, filters, onDropFilter, sort, onDropSort, picker, unit, tb,
-  canCopy, onCopy, exporting, onExport,
+  canCopy, onCopy, canExport, exporting, onExport,
 }: DataToolbarProps) {
   const byKey = (key: string) => columns.find((c) => c.key === key);
   const sorted = sort && byKey(sort[0]);
@@ -67,7 +69,7 @@ export function DataToolbar({
           {picker}
           <UnitsMenu unit={unit} tb={tb} />
           <Button disabled={!canCopy} onClick={onCopy}>Copy</Button>
-          <Button variant="primary" disabled={exporting} onClick={onExport}>Export CSV</Button>
+          <Button variant="primary" disabled={!canExport || exporting} onClick={onExport}>Export CSV</Button>
         </div>
       </div>
       <div className="flex min-h-8 flex-wrap items-center gap-x-2">

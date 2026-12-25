@@ -101,7 +101,8 @@ connect and fill as data arrives. The volume is counted only while a belt speed 
 typed (MANUAL), sent by the board (BOARD) or measured from the load (SENSORS).
 
 The theme follows Windows unless Light or Dark is chosen in Settings. The window opens again
-where it was closed, as long as that place is still on a connected screen.
+where it was closed, as long as that place is still on a connected screen, and is made smaller
+when it is larger than every screen.
 
 ### Keyboard shortcuts
 
@@ -150,9 +151,8 @@ A tab for each kind of row and a range of time (today, yesterday, the last 24 ho
 days, all, or a custom one) choose what is shown. A click on a column's title sorts by it, the
 button beside it filters it, and Columns chooses which columns are there. The bottom row holds
 the totals of everything the filters let through, not only of the rows on the screen. Copy puts
-the rows loaded so far on the clipboard, Export CSV writes all
-the rows of the view to a file. The
-Recordings tab can replay a recording, open its folder and delete it.
+the rows loaded so far on the clipboard, Export CSV writes all the rows of the view to a file.
+The Recordings tab can replay a recording, open its folder and delete it.
 
 ### Recordings and replay
 
@@ -164,8 +164,8 @@ Record in the Connection or Export sheet writes what arrives into two CSV files 
 - `recording_YYYYmmdd_HHMMSS_kpi.csv`: one row of key figures per second.
 
 Replay in the Connection sheet, or on the Recordings tab of the Data page (or `--replay FILE`),
-plays a `*_frames.csv` file back
-at its own pace, as if the board were sending it; the link line reads `REPLAY · <name>`.
+plays a `*_frames.csv` file back at its own pace, as if the board were sending it; the link
+line reads `REPLAY · <name>`.
 
 ## Where things are kept
 
@@ -194,16 +194,19 @@ The data folder is `data\` beside `MiningSentry.exe` when it can be written, els
 
 Rows of `seconds` and `sensor_seconds`, and warnings that have ended, are kept for 30 days (1 to
 365, Retention in Settings) and are trimmed at the start and at midnight. Everything else is
-kept. The hours and days of the Data page are added up from the minutes.
+kept. The hours and days of the Data page are added up from the minutes. With three sensors 30
+days of seconds take about 1 GB and the longest retention, 365 days, about 12 GB, besides the
+database's write-ahead log (`mining_sentry.db-wal`), which lies beside it.
 
 To move the program and its history to another PC, copy the exe together with its `data\`
 folder.
 
 ### The settings file
 
-`settings.json` is the reference viewer's settings file with some keys of its own, from `theme` on. A value that is missing or
-fails its check keeps the default, except that a count out of range (`avg_samples`,
-`fill_around`) is clipped to its range; keys the program does not know are ignored.
+`settings.json` is the reference viewer's settings file with some keys of its own, from `theme`
+on. A value that is missing or fails its check keeps the default, except that a count out of
+range (`avg_samples`, `fill_around`) is clipped to its range; keys the program does not know
+are ignored.
 
 | Key | Values (default) |
 | --- | --- |
@@ -244,8 +247,10 @@ saved:
 - Export sheet, Export CSV: five files `mining_sentry_<period>_YYYYmmdd_HHMMSS_<sheet>.csv`, one
   per sheet (Summary, Minutes, Hours, Days, Settings); the period is `since_reset`,
   `last_hour`, `today`, `last_24h` or `all`.
-- Data page, Export CSV: `data_<tab>_<from>_<to>.csv`, the rows of the view
-  with all their columns.
+- Data page, Export CSV: `data_<tab>_<from>_<to>.csv`, the rows of the view with all their
+  columns. The ends of the range are days (`YYYYmmdd`), or days and times (`YYYYmmdd_HHMMSS`)
+  when it is not made of whole days; an open end reads `all`. A name that is taken gets a
+  number, so no export replaces another.
 - History page, Export volume CSV: `volume_log_YYYYmmdd_HHMMSS.csv`.
 - Alerts page, Export CSV of the spike monitor: `spike_stats_YYYYmmdd_HHMMSS.csv`.
 - Snapshot on the 3D card: `tof_snapshot_YYYYmmdd_HHMMSS.png`, a picture of the 3D view.
@@ -303,7 +308,9 @@ node e2e/screenshots.mjs http://localhost:4173 screenshots
 
 The script writes a PNG picture of every page and sheet over simulated data, in the dark and
 the light theme and at the smallest window size, into the folder named last (here
-`screenshots\`). It fails when the page reaches outside its own address or logs an error.
+`screenshots\`). The 3D view is there on its own (`<theme>-3d-…`), with its mesh
+(`<theme>-3d-mesh-…`) and with the footprints of the sensors (`<theme>-3d-coverage-…`). The
+script fails when the page reaches outside its own address or logs an error.
 
 The workflow runs the interface tests, `cargo test` and clippy on Windows before every build.
 

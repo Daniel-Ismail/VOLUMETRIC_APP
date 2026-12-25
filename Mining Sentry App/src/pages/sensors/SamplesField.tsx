@@ -1,11 +1,12 @@
 // How many frames the averaged raw view takes: the same for every sensor.
 
 import { NumberField, type NumberFieldProps } from "../../components/NumberField";
-import { flash, save } from "../settings/save";
+import { flash, save } from "../../lib/save";
 
 /** The most frames averaged. */
 const AVG_MAX = 1000;
 const SAMPLES_FLASH = `samples: a whole number 1 .. ${AVG_MAX}`;
+
 export function SamplesField({ samples, ...field }: {
   samples: number;
 } & Pick<NumberFieldProps, "label" | "aria-label" | "className">) {

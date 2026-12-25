@@ -52,7 +52,8 @@ export function DataPage() {
     }),
     [tab, range, now, custom, sort, filters],
   );
-  const view = useDataView(upToNow(query, now));
+  const shown = upToNow(query, now);
+  const view = useDataView(shown);
   const { refresh } = view;
   const visible = useMemo(() => visibleKeys(tab, view.columns, picked), [tab, view.columns, picked]);
 
@@ -88,9 +89,10 @@ export function DataPage() {
     else app.pushToast("Could not copy", "bad", ERROR_MS);
   }
 
+  /** Writes the rows the grid shows, up to the same moment. */
   function exportCsv() {
     return backend()
-      .invoke<string>("data_export_csv", { q: query })
+      .invoke<string>("data_export_csv", { q: shown })
       .then((path) => void useApp.getState().pushToast(`Exported to ${path}`, "ok", TOAST_MS))
       .catch(toastError);
   }
@@ -138,6 +140,7 @@ export function DataPage() {
           tb={tb}
           canCopy={view.count !== null && view.count > 0 && view.rowAt(0) !== undefined}
           onCopy={() => void copy()}
+          canExport={view.count !== 0}
           exporting={pending.has("export")}
           onExport={() => void run("export", exportCsv)}
         />

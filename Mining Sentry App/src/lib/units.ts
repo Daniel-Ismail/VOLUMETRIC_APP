@@ -99,16 +99,6 @@ export function flowLabel(unit: Unit, tb: TimeBase): string {
   return `${UNITS[unit].vol[0]}/${tb}`;
 }
 
-/** The unit of mass flows, e.g. "t/h". */
-export function massLabel(unit: Unit, tb: TimeBase): string {
-  return `${UNITS[unit].mass[0]}/${tb}`;
-}
-
-/** The unit of the material density, e.g. "t/m³". */
-export function densLabel(unit: Unit): string {
-  return UNITS[unit].dens[0];
-}
-
 /** A typed belt speed in the unit per time base -> mm/s. */
 export function fromDisplaySpeed(value: number, unit: Unit, tb: TimeBase): number {
   return (value * UNITS[unit].f) / TBASE[tb];

@@ -97,6 +97,25 @@ test("a port picked and not connected is still picked when the sheet opens again
   expect((await reopen()).value).toBe("COM3");
 });
 
+test("a picked port is forgotten only once its connect is answered", async () => {
+  const invoke = fakeInvoke();
+  fireEvent.change(await open(), { target: { value: "COM7" } });
+  let answer = (_: unknown) => {};
+  invoke.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  await click("Connect");
+  expect(useApp.getState().pickedPort).toBe("COM7");
+  await act(async () => answer(null));
+  await waitFor(() => expect(useApp.getState().pickedPort).toBeNull());
+
+  // A connect that fails leaves the pick as it was.
+  fireEvent.change(screen.getByRole("combobox"), { target: { value: "COM3" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Connect" })).toBeEnabled());
+  invoke.mockRejectedValueOnce("the engine is gone");
+  await click("Connect");
+  expect(toasts()).toEqual([["the engine is gone", "bad"]]);
+  expect(useApp.getState().pickedPort).toBe("COM3");
+});
+
 test("the port in use is chosen and marked, and offers Reconnect", async () => {
   fakeInvoke();
   show({ text: "COM7 · 921600", ok: true });

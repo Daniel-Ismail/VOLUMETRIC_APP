@@ -14,7 +14,7 @@ import { usePending } from "../../lib/usePending";
 import { RangeControls } from "../../panels/TopView";
 import { useApp } from "../../state/store";
 import { SamplesField } from "../sensors/SamplesField";
-import { save } from "./save";
+import { save } from "../../lib/save";
 
 const THEMES = [
   { value: "light", label: "Light" },

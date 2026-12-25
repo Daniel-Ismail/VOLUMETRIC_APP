@@ -51,7 +51,7 @@ test("the export takes the whole view and tells the path", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   expect(screen.getByRole("button", { name: "Export CSV" })).toBeDisabled();
   await waitFor(() => expect(toasts()).toHaveLength(1));
-  expect(toasts()[0][0]).toMatch(/^Exported to C:\\MiningSentry\\exports\\data_minutes_\d{8}_all\.csv$/);
+  expect(toasts()[0][0]).toMatch(/^Exported to C:\\MiningSentry\\exports\\data_minutes_\d{8}_\d{6}_\d{8}_\d{6}\.csv$/);
   expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled();
   const q = (invoke.mock.calls.find(([cmd]) => cmd === "data_export_csv")![1] as { q: DataQuery }).q;
   expect(q).toMatchObject({ tab: "minutes", sort: ["minute", "desc"] });

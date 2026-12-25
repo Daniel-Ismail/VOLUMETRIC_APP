@@ -255,8 +255,11 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
     data_totals: ({ q }) => mockTotals(q as DataQuery, deleted),
     data_export_csv: ({ q }) => {
       const { tab, from, to } = q as DataQuery;
-      const day = (t?: string) => (t ? t.substring(0, 10).replaceAll("-", "") : "all");
-      return `C:\\MiningSentry\\exports\\data_${tab}_${day(from)}_${day(to)}.csv`;
+      // The days, with the times of the day unless both ends are midnights.
+      const whole = [from, to].every((t) => !t || t.endsWith("T00:00:00"));
+      const part = (t?: string) =>
+        t ? t.substring(0, whole ? 10 : 19).replace(/[-:]/g, "").replace("T", "_") : "all";
+      return `C:\\MiningSentry\\exports\\data_${tab}_${part(from)}_${part(to)}.csv`;
     },
     save_snapshot_png: () => "C:\\MiningSentry\\exports\\tof_snapshot.png",
     open_folder: ({ kind }) => {

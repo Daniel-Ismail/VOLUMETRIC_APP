@@ -42,6 +42,9 @@ export const PALETTES: Readonly<Record<PaletteName, readonly (readonly [number, 
   ],
 };
 
+/** The outline of a blocked zone on the top view, over any of the palettes. */
+export const BLOCKED_COLOUR = "#00e5ff";
+
 /** The choices of the palette setting, in the order the palette button takes them. */
 export const PALETTE_ORDER: PaletteSetting[] = ["THERMAL", "CLASSIC", "BLUE", "AUTO"];
 

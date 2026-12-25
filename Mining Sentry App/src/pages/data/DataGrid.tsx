@@ -108,6 +108,8 @@ export function DataGrid({
 
   const above = items.length > 0 ? items[0].start : 0;
   const below = items.length > 0 ? virtualizer.getTotalSize() - items[items.length - 1].end : 0;
+  // Texts and times alone have nothing to add up.
+  const totalled = view.columns.some((c) => c.agg !== "none");
   const span = metas.length + (rowActions ? 1 : 0);
   const width = metas.reduce((sum, m) => sum + m.width, rowActions ? ACTIONS_WIDTH : 0);
 
@@ -127,7 +129,7 @@ export function DataGrid({
         {metas.length > 0 && (
           <table
             role="grid"
-            aria-rowcount={count + 2}
+            aria-rowcount={count + (totalled ? 2 : 1)}
             aria-busy={view.loading}
             style={{ width }}
             className="min-w-full table-fixed border-separate border-spacing-0 text-sm"
@@ -169,7 +171,7 @@ export function DataGrid({
               ))}
               <Spacer height={below} span={span} />
             </tbody>
-            {count > 0 && (
+            {totalled && count > 0 && (
               <tfoot className="sticky bottom-0 z-20">
                 <tr role="row" aria-rowindex={count + 2}>
                   {metas.map((m, i) => (

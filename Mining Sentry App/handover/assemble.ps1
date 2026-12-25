@@ -151,9 +151,10 @@ $data = Join-Path $folder 'data'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $data 'README.txt') -Encoding ascii -Value @(
     'This folder holds the data of Mining Sentry: the database (mining_sentry.db),',
-    'the settings (settings.json), the recordings, the program log and the window',
-    'engine''s cache. Keep it beside MiningSentry.exe; copy it together with the',
-    'program to move the history to another PC.'
+    'the settings (settings.json), the place of the window (window.json), the',
+    'recordings, the program log and the window engine''s cache. Keep it beside',
+    'MiningSentry.exe; copy it together with the program to move the history to',
+    'another PC.'
 )
 Get-Content -LiteralPath (Join-Path $PSScriptRoot 'README.txt') |
     Set-Content -LiteralPath (Join-Path $folder 'README.txt') -Encoding ascii
