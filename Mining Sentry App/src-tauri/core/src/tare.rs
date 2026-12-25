@@ -631,7 +631,7 @@ fn trimmed_mean(frames: &[Vec<f64>], rr: usize) -> Trimmed {
         sd_sum += var.sqrt();
         sd_count += 1;
     }
-    let sd = (sd_count > 0).then(|| sd_sum / sd_count as f64);
+    let sd = (sd_count > 0).then_some(sd_sum / sd_count as f64);
     Trimmed { mean, sd, dropped }
 }
 
