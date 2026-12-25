@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - desktop-app
+      - main
     tags:
       - "app-v*"
   workflow_dispatch:
