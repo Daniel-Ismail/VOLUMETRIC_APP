@@ -62,6 +62,33 @@ pub fn fits(r: &WindowRecord, monitors: &[(i32, i32, u32, u32)]) -> bool {
         })
 }
 
+/// `r` for these monitors: a window larger than every one of them (from another screen) is cut
+/// to the size of the largest, though not below the smallest window, and lies within it as far
+/// as it can, its title bar in any case. Any other record stays as it is.
+pub fn fitted(r: WindowRecord, monitors: &[(i32, i32, u32, u32)]) -> WindowRecord {
+    let area = |&(_, _, w, h): &(i32, i32, u32, u32)| u64::from(w) * u64::from(h);
+    let Some(&largest) = monitors.iter().max_by_key(|m| area(m)) else {
+        return r;
+    };
+    if monitors.iter().any(|&(_, _, w, h)| r.w <= w && r.h <= h) {
+        return r;
+    }
+    let (x, y, w, h) = largest;
+    let cut = |len: u32, room: u32, least: u32| if len > room { room.max(least) } else { len };
+    let within = |at: i32, len: u32, start: i32, room: u32| {
+        let last = start.saturating_add_unsigned(room.saturating_sub(len));
+        at.clamp(start, last)
+    };
+    let (new_w, new_h) = (cut(r.w, w, MIN_SIZE.0), cut(r.h, h, MIN_SIZE.1));
+    WindowRecord {
+        x: within(r.x, new_w, x, w),
+        y: within(r.y, new_h, y, h),
+        w: new_w,
+        h: new_h,
+        maximised: r.maximised,
+    }
+}
+
 /// Follows the window and keeps its record on the disk.
 #[derive(Debug)]
 pub struct WindowTracker {

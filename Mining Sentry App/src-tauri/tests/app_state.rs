@@ -327,8 +327,109 @@ fn data_commands_read_the_database() {
     let part =
         json!({"tab": "seconds", "from": "2026-03-01T08:00:10", "to": "2026-03-02T00:00:00"});
     let path = PathBuf::from(app.data_export_csv(part).unwrap());
-    assert_eq!(path, exports.join("data_seconds_20260301_20260302.csv"));
+    assert_eq!(
+        path,
+        exports.join("data_seconds_20260301_080010_20260302_000000.csv")
+    );
     assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 21);
+    app.engine.stop();
+}
+
+/// The export writes into a pipe that nobody empties, so that it stands still in the middle of
+/// its rows for as long as the test wants.
+#[cfg(unix)]
+#[test]
+fn a_page_is_read_while_an_export_runs() {
+    use std::io::Read;
+
+    let dir = scratch("export-runs");
+    let mut app = state(&dir.0);
+    app.paths.data_dir = dir.0.join("later");
+    let batch: Vec<StoreMsg> = (0..3000).flat_map(second_msgs).collect();
+    Store::open(&app.paths.db_path())
+        .unwrap()
+        .apply(&batch)
+        .unwrap();
+    let csv = dir.0.join("exports").join("data_seconds_all_all.csv");
+    fs::create_dir_all(csv.parent().unwrap()).unwrap();
+    let pipe = csv.with_extension("csv.tmp");
+    let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+    // SAFETY: `name` is a C string that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+
+    let app = &app;
+    let all = json!({"tab": "seconds"});
+    std::thread::scope(|scope| {
+        let export = scope.spawn(|| app.data_export_csv(all.clone()));
+        // Opens once the export has.
+        let mut pipe = fs::File::open(&pipe).unwrap();
+        let mut head = [0; 2];
+        pipe.read_exact(&mut head).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let q = all.clone();
+        scope.spawn(move || {
+            let rows = app.data_query(q.clone()).unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .len();
+            let totals = app.data_totals(q).unwrap().len();
+            let _ = tx.send((rows, totals));
+        });
+        let answer = rx.recv_timeout(Duration::from_secs(5));
+        let waiting = !export.is_finished();
+        let mut rest = String::new();
+        pipe.read_to_string(&mut rest).unwrap();
+        assert_eq!(export.join().unwrap().unwrap(), csv.display().to_string());
+        assert_eq!(rest.lines().count(), 3001);
+        assert!(waiting);
+        assert_eq!(answer, Ok((500, 23)));
+    });
+    app.engine.stop();
+}
+
+#[test]
+fn an_exported_file_is_named_after_its_range() {
+    let dir = scratch("export-names");
+    let mut app = state(&dir.0);
+    app.paths.data_dir = dir.0.join("later");
+    let batch: Vec<StoreMsg> = (0..30).flat_map(second_msgs).collect();
+    Store::open(&app.paths.db_path())
+        .unwrap()
+        .apply(&batch)
+        .unwrap();
+    let export = |from: Option<&str>, to: Option<&str>| {
+        let q = json!({"tab": "seconds", "from": from, "to": to});
+        let path = PathBuf::from(app.data_export_csv(q).unwrap());
+        assert!(path.is_file());
+        path.file_name().unwrap().to_str().unwrap().to_string()
+    };
+    let (first, next) = ("2026-03-01T00:00:00", "2026-03-02T00:00:00");
+    // Whole days need no time; a file that is there stays, and the next one has a number.
+    assert_eq!(
+        export(Some(first), Some(next)),
+        "data_seconds_20260301_20260302.csv"
+    );
+    assert_eq!(
+        export(Some(first), Some(next)),
+        "data_seconds_20260301_20260302_2.csv"
+    );
+    assert_eq!(
+        export(Some(first), Some(next)),
+        "data_seconds_20260301_20260302_3.csv"
+    );
+    assert_eq!(export(None, Some(next)), "data_seconds_all_20260302.csv");
+    // Else both ends have theirs.
+    assert_eq!(
+        export(Some(first), Some("2026-03-01T08:00:10")),
+        "data_seconds_20260301_000000_20260301_080010.csv"
+    );
+    assert_eq!(
+        export(Some("2026-03-01T08:00:10"), None),
+        "data_seconds_20260301_080010_all.csv"
+    );
+    let exports = dir.0.join("exports");
+    assert_eq!(fs::read_dir(&exports).unwrap().count(), 6);
     app.engine.stop();
 }
 

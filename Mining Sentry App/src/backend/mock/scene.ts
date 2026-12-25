@@ -212,7 +212,7 @@ export function emptyBeltTare(h: number): Float32Array {
 }
 
 const TARE_HELP = [
-  "Belt EMPTY -> set the time -> START TARE.",
+  "Belt EMPTY -> set the time -> Take tare.",
   "Every zone's distance is averaged and saved;",
   "height = tare - distance from then on.",
 ];

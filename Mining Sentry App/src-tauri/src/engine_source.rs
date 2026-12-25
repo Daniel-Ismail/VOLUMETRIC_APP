@@ -157,10 +157,10 @@ impl Engine {
                     None => {
                         self.set_link(not_connected("NO COM PORT FOUND"), wall);
                         self.waiting_port = Some((baud, now));
-                        self.kind = Some(SourceKind::Serial);
+                        let before = self.kind.replace(SourceKind::Serial);
                         self.store = self.store_serial.clone();
                         self.reset_history(SourceKind::Serial, wall);
-                        self.restore_total(wall);
+                        self.restore_total(before, wall);
                         self.emit(EngineEvent::SourceChanged(SourceKind::Serial));
                     }
                 },
@@ -178,7 +178,7 @@ impl Engine {
     /// port writes, and only its minutes are kept with the database's).
     fn begin(&mut self, kind: SourceKind, reader: Reader, wall: NaiveDateTime) {
         self.reader = Some(reader);
-        self.kind = Some(kind);
+        let before = self.kind.replace(kind);
         self.store = if kind == SourceKind::Serial {
             self.store_serial.clone()
         } else {
@@ -186,15 +186,17 @@ impl Engine {
         };
         self.reset_history(kind, wall);
         if kind == SourceKind::Serial {
-            self.restore_total(wall);
+            self.restore_total(before, wall);
         }
         self.emit(EngineEvent::SourceChanged(kind));
     }
 
     /// Takes over the total the database holds since the saved start. A start after `wall`
     /// (the clock was set back) gives way to an empty total from `wall` on, and a daily reset
-    /// changed after `wall` counts as changed at `wall`.
-    fn restore_total(&mut self, wall: NaiveDateTime) {
+    /// changed after `wall` counts as changed at `wall`. Without a database the total goes on
+    /// from one serial port to the next; `before`, the source until now, takes its own with it
+    /// when it was the simulated belt or a replay.
+    fn restore_total(&mut self, before: Option<SourceKind>, wall: NaiveDateTime) {
         if self.settings.daily_reset_since.is_some_and(|t| t > wall) {
             self.settings.daily_reset_since = Some(wall);
             self.save_settings();
@@ -206,10 +208,7 @@ impl Engine {
             self.settings.total_since = Some(wall);
             self.save_settings();
             self.pipe.reset_total(wall);
-        } else {
-            let Some(db) = &self.db else {
-                return;
-            };
+        } else if let Some(db) = &self.db {
             if !self.store_serial.flush(FLUSH_LIMIT) {
                 self.log
                     .warn("the last rows are not in the database yet: the total may lack them");
@@ -221,6 +220,21 @@ impl Engine {
                     return;
                 }
             }
+        } else {
+            let from = match before {
+                Some(SourceKind::Demo) => "DEMO",
+                Some(SourceKind::Replay) => "REPLAY",
+                Some(SourceKind::Serial) => {
+                    self.log
+                        .warn("no database: total kept across the reconnect");
+                    return;
+                }
+                None => return,
+            };
+            self.log.warn(&format!(
+                "no database: total restarted at the switch from {from}"
+            ));
+            self.pipe.reset_total(wall);
         }
         self.last_total_mm3 = self.pipe.integrator.total_mm3;
     }

@@ -3,7 +3,7 @@ import { fixtureSnapshot } from "../../panels/testing";
 import { terminalLines } from "./tareLines";
 
 const HELP = [
-  "Belt EMPTY -> set the time -> START TARE.",
+  "Belt EMPTY -> set the time -> Take tare.",
   "Every zone's distance is averaged and saved;",
   "height = tare - distance from then on.",
 ];

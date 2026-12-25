@@ -568,8 +568,7 @@ fn the_reader_is_read_only() {
     let f = Fixture::new("read-only");
     assert!(
         f.reader
-            .conn()
-            .execute("INSERT INTO events(t, kind, text) VALUES ('x','y','z')", [])
+            .read(|conn| conn.execute("INSERT INTO events(t, kind, text) VALUES ('x','y','z')", []))
             .is_err()
     );
     assert_eq!(f.count(json!({"tab": "events"})), 5);
@@ -618,5 +617,206 @@ fn every_tab_names_its_columns() {
             cols.iter()
                 .all(|c| c.kind != Kind::Time || c.agg == Agg::None)
         );
+    }
+}
+
+/// Seconds of the database of [`uneven`], with the gaps.
+const UNEVEN: u32 = 2400;
+
+/// A database whose seconds are not all alike: gaps, missing figures, seconds without a row of a
+/// sensor, and an hour written before the one it follows, as after the clock was set back.
+fn uneven(name: &str) -> Fixture {
+    let mut f = Fixture::new(name);
+    let path = f.dir.join("uneven.db");
+    let msgs = |i: u32| {
+        let t = at(12, 23, 10, 0, 0) + Duration::seconds(i64::from(i));
+        // Values without a pattern, many of them alike.
+        let x = f64::from(i.wrapping_mul(2_654_435_761) >> 20) / 7.0;
+        let some = |every: u32, v: f64| (!i.is_multiple_of(every)).then_some(v);
+        let mut msgs = vec![StoreMsg::Second(SecondRow {
+            t_wall: t,
+            flow_mm3s: x * 1.1,
+            speed_mms: 1500.0 + x,
+            vol_mm3: x / 3.0,
+            live: !i.is_multiple_of(3),
+            centre_mm: some(5, x - 200.0),
+            peak_mm: some(7, f64::from(i % 90)),
+            mean_mm: some(7, x / 9.0),
+            occ_pct: some(7, x / 11.0),
+            load_mm3: some(4, x * 0.7),
+            warn: ["", "wander", "wander,blocked"][(i / 50 % 3) as usize].to_string(),
+        })];
+        // S2 came later than the others, S3 misses a second here and there.
+        let rows = (1..=SENSORS as u8)
+            .filter(|&k| !(k == 2 && i < 500) && !(k == 3 && i.is_multiple_of(13)))
+            .map(|k| SensorSecondRow {
+                t_wall: t,
+                sensor: k,
+                vol_mm3: some(6 + u32::from(k), x * f64::from(k)),
+                peak_mm: some(6 + u32::from(k), f64::from((i + u32::from(k)) % 77)),
+                blocked: i / 9 % 5,
+                rate_hz: 14.0 + x / 100.0,
+            })
+            .collect();
+        msgs.push(StoreMsg::SensorSeconds(rows));
+        msgs
+    };
+    let order = (1200..UNEVEN).chain(0..1200).filter(|i| i % 1000 > 20);
+    let batch: Vec<StoreMsg> = order.flat_map(msgs).collect();
+    Store::open(&path).unwrap().apply(&batch).unwrap();
+    f.reader = DataReader::open(&path, SENSORS).unwrap();
+    f
+}
+
+/// The seconds as one table, a figure of a sensor looked up for each of them: slow over a month,
+/// but plain, so the reader's own statements are held against it.
+fn seconds_table() -> String {
+    let figures = [
+        ("vol_mm3", "vol"),
+        ("peak_mm", "peak"),
+        ("blocked", "blocked"),
+        ("rate_hz", "rate"),
+    ];
+    let lookups: String = (1..=SENSORS)
+        .flat_map(|k| figures.map(|(stored, shown)| (k, stored, shown)))
+        .map(|(k, stored, shown)| {
+            format!(
+                ", (SELECT ss.{stored} FROM sensor_seconds ss \
+                 WHERE ss.t = s.t AND ss.sensor = {k}) AS {shown}_s{k}"
+            )
+        })
+        .collect();
+    format!(
+        "(SELECT s.t, s.vol_mm3, s.load_mm3, s.flow_mm3s, s.speed_mms, s.live, s.centre_mm, \
+         s.peak_mm, s.mean_mm, s.occ_pct{lookups}, s.warn FROM seconds s) v"
+    )
+}
+
+/// What `sql` gives, as the reader gives values.
+fn plain(conn: &rusqlite::Connection, sql: &str) -> Vec<Vec<Value>> {
+    use rusqlite::types::Value as Sql;
+    let mut stmt = conn.prepare(sql).unwrap();
+    let len = stmt.column_count();
+    stmt.query_map([], |r| {
+        (0..len)
+            .map(|i| {
+                Ok(match r.get(i)? {
+                    Sql::Integer(n) => json!(n),
+                    Sql::Real(x) => json!(x),
+                    Sql::Text(s) => json!(s),
+                    _ => Value::Null,
+                })
+            })
+            .collect()
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+#[test]
+fn the_seconds_are_those_of_one_plain_table() {
+    let f = uneven("uneven");
+    let conn = rusqlite::Connection::open(f.dir.join("uneven.db")).unwrap();
+    let cols = columns(Tab::Seconds, SENSORS);
+    let table = seconds_table();
+    let list = |of: &dyn Fn(&str, Agg) -> String| -> String {
+        let list: Vec<String> = cols.iter().map(|c| of(&c.key, c.agg)).collect();
+        list.join(", ")
+    };
+    let names = list(&|key, _| key.to_string());
+    let totals = list(&|key, agg| match agg {
+        Agg::None => "NULL".to_string(),
+        Agg::Sum => format!("SUM({key})"),
+        Agg::Mean => format!("AVG({key})"),
+        Agg::Max => format!("MAX({key})"),
+        Agg::Count => format!("COUNT(NULLIF({key}, ''))"),
+    });
+
+    let min = |column: &str, value: f64| json!({"column": column, "op": "min", "value": value});
+    let views = [
+        (json!([]), "1"),
+        (json!([min("peak_mm", 40.0)]), "peak_mm >= 40"),
+        (json!([min("peak_s1", 40.0)]), "peak_s1 >= 40"),
+        (
+            json!([min("vol_s3", 900.0), {"column": "blocked_s2", "op": "max", "value": 2}]),
+            "vol_s3 >= 900 AND blocked_s2 <= 2",
+        ),
+        (
+            json!([{"column": "warn", "op": "contains", "value": "blocked"}, min("rate_s2", 15.5)]),
+            "warn LIKE '%blocked%' AND rate_s2 >= 15.5",
+        ),
+        (
+            json!([{"column": "blocked_s3", "op": "in", "value": [1, 3]}]),
+            "blocked_s3 IN (1, 3)",
+        ),
+        (json!([min("peak_s1", 1000.0)]), "peak_s1 >= 1000"),
+    ];
+    let ranges = [
+        (json!({}), "1"),
+        (
+            json!({"from": "2026-12-23T10:05:00", "to": "2026-12-23T11:00:00"}),
+            "t >= '2026-12-23 10:05:00' AND t < '2026-12-23 11:00:00'",
+        ),
+        (
+            json!({"from": "2026-12-23T10:30:00", "to": "2026-12-23T10:36:00"}),
+            "t >= '2026-12-23 10:30:00' AND t < '2026-12-23 10:36:00'",
+        ),
+        (
+            json!({"from": "2026-12-24T10:00:00", "to": "2026-12-24T10:00:00"}),
+            "0",
+        ),
+    ];
+    let sorts = [
+        "t",
+        "peak_mm",
+        "centre_mm",
+        "warn",
+        "peak_s1",
+        "vol_s2",
+        "blocked_s3",
+    ];
+    let path = f.dir.join("view.csv");
+    for (filters, passes) in &views {
+        for (range, within) in &ranges {
+            let of = format!("FROM {table} WHERE ({passes}) AND ({within})");
+            let mut query = range.clone();
+            query["tab"] = json!("seconds");
+            query["filters"] = filters.clone();
+            let n = plain(&conn, &format!("SELECT COUNT(*) {of}"))[0][0].clone();
+            assert_eq!(json!(f.count(query.clone())), n, "{query}");
+            assert_eq!(
+                f.reader.totals(&parse(query.clone())).unwrap(),
+                plain(&conn, &format!("SELECT {totals} {of}"))[0],
+                "{query}"
+            );
+            for sort in sorts {
+                for direction in ["asc", "desc"] {
+                    let order = format!("ORDER BY {sort} {direction}, t {direction}");
+                    let expected = plain(&conn, &format!("SELECT {names} {of} {order}"));
+                    query["sort"] = json!([sort, direction]);
+                    for (offset, limit) in [(0, 500), (170, 100), (1500, 1000)] {
+                        query["offset"] = json!(offset);
+                        query["limit"] = json!(limit);
+                        let page: Vec<_> =
+                            expected.iter().skip(offset).take(limit).cloned().collect();
+                        assert_eq!(f.rows(query.clone()), page, "{query}");
+                    }
+                    if sort != "peak_s1" && sort != "t" {
+                        continue;
+                    }
+                    let rows = f.reader.export_csv(&parse(query.clone()), &path).unwrap();
+                    assert_eq!(json!(rows), n);
+                    let text = fs::read_to_string(&path).unwrap();
+                    let mut lines = text.lines();
+                    let header: Vec<String> = cols.iter().map(|c| c.csv_name()).collect();
+                    assert_eq!(lines.next(), Some(header.join(",").as_str()));
+                    let times: Vec<&str> = lines.map(|l| l.split(',').next().unwrap()).collect();
+                    let expected: Vec<&str> =
+                        expected.iter().map(|r| r[0].as_str().unwrap()).collect();
+                    assert_eq!(times, expected, "{query}");
+                }
+            }
+        }
     }
 }

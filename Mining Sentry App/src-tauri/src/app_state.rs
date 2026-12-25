@@ -2,12 +2,12 @@
 //! the method of the same name, so the logic is tested without a window.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use base64::Engine as _;
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, NaiveTime};
 use mining_sentry_core::tare::TestMode;
 use serde::Serialize;
 use serde_json::Value;
@@ -67,12 +67,40 @@ pub struct AppState {
     store: StoreHandle,
     /// Number of sensors, as the engine counts them.
     sensors: usize,
-    /// The reader behind the data page, opened by the first command that needs it.
-    data_reader: Mutex<Option<DataReader>>,
+    /// The reader behind the data page, opened by the first command that needs it; locked only
+    /// to take it, never while it reads.
+    data_reader: Mutex<Option<Arc<DataReader>>>,
+    /// Held by the export that runs: a second one waits, and then finds its name taken.
+    exporting: Mutex<()>,
 }
 
 fn read_error(e: rusqlite::Error) -> String {
     format!("could not read the data: {e}")
+}
+
+/// The name of an export of `q` without its extension: the tab and the days of the time range,
+/// with the times of the day unless the range is made of whole days; "all" for an open end.
+fn export_name(q: &Query) -> String {
+    let whole = |t: Option<NaiveDateTime>| t.is_none_or(|t| t.time() == NaiveTime::MIN);
+    let format = if whole(q.from) && whole(q.to) {
+        "%Y%m%d"
+    } else {
+        "%Y%m%d_%H%M%S"
+    };
+    let [from, to] = [q.from, q.to]
+        .map(|t| t.map_or_else(|| "all".to_string(), |t| t.format(format).to_string()));
+    format!("data_{}_{from}_{to}", q.tab.key())
+}
+
+/// `<name>.csv` in `dir`, with a number behind the name when that is taken.
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let mut path = dir.join(format!("{name}.csv"));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{name}_{n}.csv"));
+        n += 1;
+    }
+    path
 }
 
 impl AppState {
@@ -94,6 +122,7 @@ impl AppState {
             store,
             sensors,
             data_reader: Mutex::new(None),
+            exporting: Mutex::new(()),
         }
     }
 
@@ -305,57 +334,51 @@ impl AppState {
     /// The page of stored rows that `q` asks for (see [`Query::from_json`]): `{columns, rows}`.
     pub fn data_query(&self, q: Value) -> Result<Value, String> {
         let q = Query::from_json(&q, self.sensors)?;
-        let page = self.with_reader(|r| r.query(&q).map_err(read_error))?;
+        let page = self.reader()?.query(&q).map_err(read_error)?;
         serde_json::to_value(page).map_err(|e| format!("could not encode the data: {e}"))
     }
 
     /// The number of rows of the whole view of `q`.
     pub fn data_count(&self, q: Value) -> Result<u64, String> {
         let q = Query::from_json(&q, self.sensors)?;
-        self.with_reader(|r| r.count(&q).map_err(read_error))
+        self.reader()?.count(&q).map_err(read_error)
     }
 
     /// The total of each column over the whole view of `q`, null for a column without one.
     pub fn data_totals(&self, q: Value) -> Result<Vec<Value>, String> {
         let q = Query::from_json(&q, self.sensors)?;
-        self.with_reader(|r| r.totals(&q).map_err(read_error))
+        self.reader()?.totals(&q).map_err(read_error)
     }
 
-    /// Writes every row of the view of `q` to a CSV file in the export folder, named after the
-    /// tab and the days of the time range; the path of the file.
+    /// Writes every row of the view of `q` to a new CSV file in the export folder, named after
+    /// the tab and the time range (see [`export_name`]); the path of the file.
     pub fn data_export_csv(&self, q: Value) -> Result<String, String> {
         let q = Query::from_json(&q, self.sensors)?;
-        let day = |t: Option<NaiveDateTime>| {
-            t.map_or_else(|| "all".to_string(), |t| t.format("%Y%m%d").to_string())
-        };
-        let name = format!("data_{}_{}_{}.csv", q.tab.key(), day(q.from), day(q.to));
-        self.with_reader(|r| {
-            let path = export_dir_ready(&self.paths)
-                .map_err(|e| format!("could not create the export folder: {e}"))?
-                .join(name);
-            r.export_csv(&q, &path)?;
-            Ok(path.display().to_string())
-        })
+        let reader = self.reader()?;
+        let _running = self
+            .exporting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let dir = export_dir_ready(&self.paths)
+            .map_err(|e| format!("could not create the export folder: {e}"))?;
+        let path = free_path(&dir, &export_name(&q));
+        reader.export_csv(&q, &path)?;
+        Ok(path.display().to_string())
     }
 
-    /// Calls `f` with the reader of the database, opened if it is not yet; when that fails, the
-    /// next call tries again.
-    fn with_reader<T>(
-        &self,
-        f: impl FnOnce(&DataReader) -> Result<T, String>,
-    ) -> Result<T, String> {
+    /// The reader of the database, opened if it is not yet; when that fails, the next call tries
+    /// again.
+    fn reader(&self) -> Result<Arc<DataReader>, String> {
         let mut reader = self
             .data_reader
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let reader = match &mut *reader {
-            Some(reader) => reader,
-            none => none.insert(
-                DataReader::open(&self.paths.db_path(), self.sensors)
-                    .map_err(|e| format!("could not open the database: {e}"))?,
-            ),
-        };
-        f(reader)
+        if let Some(reader) = &*reader {
+            return Ok(Arc::clone(reader));
+        }
+        let opened = DataReader::open(&self.paths.db_path(), self.sensors)
+            .map_err(|e| format!("could not open the database: {e}"))?;
+        Ok(Arc::clone(reader.insert(Arc::new(opened))))
     }
 
     /// Saves a PNG picture, given as a data URL or as bare base64, in the export folder; the

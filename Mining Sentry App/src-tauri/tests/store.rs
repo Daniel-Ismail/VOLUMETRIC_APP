@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use mining_sentry_core::flow::MinuteRow;
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::store::{
@@ -988,5 +988,99 @@ fn a_flush_waits_for_queued_rows() {
     handle.flush_and_stop();
     assert!(!ended.flush(limit), "the thread is gone");
     assert!(StoreHandle::disabled().flush(limit));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A second and two sensors every hour for `days` days before `now`, each with a warning that
+/// has ended, and nothing on the fifth day.
+fn hourly(days: i64, now: NaiveDateTime) -> Vec<StoreMsg> {
+    (1..=days * 24)
+        .filter(|h| !(96..120).contains(h))
+        .map(|h| now - TimeDelta::hours(h))
+        .flat_map(|t| {
+            [
+                StoreMsg::Second(second(t)),
+                StoreMsg::SensorSeconds(vec![sensor_second(t, 1), sensor_second(t, 2)]),
+                warning_begin("wander", t),
+                StoreMsg::WarningEnd {
+                    key: "wander".to_string(),
+                    ended: t,
+                },
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn a_long_trim_ends_as_one_delete_would() {
+    let dir = scratch("trim-long");
+    let now = at(31, 12, 0, 0);
+    let tables = ["seconds", "sensor_seconds", "warnings"];
+    let [trimmed, plain] = ["trimmed.db", "plain.db"].map(|name| {
+        let path = dir.join(name);
+        Store::open(&path).unwrap().apply(&hourly(20, now)).unwrap();
+        path
+    });
+    let deleted = Store::open(&trimmed).unwrap().trim(3, now).unwrap();
+    let conn = rusqlite::Connection::open(&plain).unwrap();
+    let cutoff = "2026-03-28 12:00:00";
+    let expected = conn
+        .execute("DELETE FROM seconds WHERE t < ?1", [cutoff])
+        .unwrap()
+        + conn
+            .execute("DELETE FROM sensor_seconds WHERE t < ?1", [cutoff])
+            .unwrap()
+        + conn
+            .execute("DELETE FROM warnings WHERE began < ?1", [cutoff])
+            .unwrap();
+    assert_eq!(deleted, expected);
+    // Twenty days without the fifth and the three that stay, four rows an hour.
+    assert_eq!(deleted, 16 * 24 * 4);
+    let times = |path: &std::path::Path, table: &str| -> Vec<String> {
+        let time = if table == "warnings" { "began" } else { "t" };
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .prepare(&format!("SELECT {time} FROM {table} ORDER BY 1"))
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    for table in tables {
+        assert_eq!(times(&trimmed, table), times(&plain, table), "{table}");
+    }
+    // Nothing is left to do.
+    assert_eq!(Store::open(&trimmed).unwrap().trim(3, now).unwrap(), 0);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_long_trim_takes_a_day_at_a_time() {
+    let dir = scratch("trim-days");
+    let path = dir.join("mining_sentry.db");
+    let now = at(31, 12, 0, 0);
+    let mut store = Store::open(&path).unwrap();
+    store.apply(&hourly(20, now)).unwrap();
+    // The delete of one row fails and takes its transaction with it: the rows around it that
+    // stay show how much one transaction covers.
+    let conn = rusqlite::Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER stop BEFORE DELETE ON seconds WHEN old.t = '2026-03-20 12:00:00'
+         BEGIN SELECT RAISE(ABORT, 'stop'); END;",
+    )
+    .unwrap();
+    assert!(store.trim(3, now).is_err());
+    for table in ["seconds", "sensor_seconds"] {
+        let first: String = conn
+            .query_row(&format!("SELECT MIN(t) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        // At most a day before the row, and the days before that are gone.
+        assert!(
+            ("2026-03-19 13:00:00".to_string()..="2026-03-20 12:00:00".to_string())
+                .contains(&first),
+            "{table}: {first}"
+        );
+    }
     let _ = fs::remove_dir_all(&dir);
 }

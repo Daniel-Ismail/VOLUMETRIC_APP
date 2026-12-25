@@ -597,7 +597,7 @@ impl Engine {
             ));
         } else if log.is_empty() {
             log = vec![
-                "Belt EMPTY -> set the time -> START TARE.".into(),
+                "Belt EMPTY -> set the time -> Take tare.".into(),
                 "Every zone's distance is averaged and saved;".into(),
                 "height = tare - distance from then on.".into(),
             ];

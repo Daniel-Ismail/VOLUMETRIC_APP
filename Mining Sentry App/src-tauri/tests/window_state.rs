@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use mining_sentry_lib::window_state::{
-    SAVE_INTERVAL, WindowRecord, WindowTracker, fits, load, save,
+    SAVE_INTERVAL, WindowRecord, WindowTracker, fits, fitted, load, save,
 };
 
 /// A scratch folder, removed when the guard is dropped.
@@ -103,6 +103,50 @@ fn a_record_needs_its_title_strip_on_one_monitor() {
     assert!(!fits(&PLACE, &[]));
     assert!(!fits(&normal(0, 0, 1280, 719), &one));
     assert!(!fits(&normal(i32::MAX, i32::MAX, u32::MAX, u32::MAX), &one));
+}
+
+#[test]
+fn a_record_larger_than_every_monitor_is_cut_to_the_largest() {
+    let laptop = (0, 0, 1366, 768);
+    let desk = (1366, 0, 1920, 1080);
+    // From a 2560 by 1440 monitor: the whole window is on the laptop's.
+    let large = normal(300, 200, 2400, 1300);
+    let cut = fitted(large, &[laptop]);
+    assert_eq!(cut, normal(0, 0, 1366, 768));
+    assert!(fits(&cut, &[laptop]));
+    // The largest of two, wherever the record was; the flag stays.
+    assert_eq!(
+        fitted(maximised(large), &[laptop, desk]),
+        maximised(normal(1366, 0, 1920, 1080))
+    );
+    // Too wide alone: the height stays, and the place as far as the window lies within.
+    assert_eq!(
+        fitted(normal(1500, 100, 2000, 800), &[laptop, desk]),
+        normal(1366, 100, 1920, 800)
+    );
+    assert_eq!(
+        fitted(normal(1500, 600, 2000, 800), &[laptop, desk]),
+        normal(1366, 280, 1920, 800)
+    );
+    // Not below the smallest window: the title bar is on the monitor all the same.
+    let small = [(100, 50, 1024, 600)];
+    let cut = fitted(large, &small);
+    assert_eq!(cut, normal(100, 50, 1280, 720));
+    assert!(fits(&cut, &small));
+    assert!(fits(
+        &fitted(normal(i32::MIN, i32::MAX, u32::MAX, u32::MAX), &small),
+        &small
+    ));
+    // A window that one of the monitors holds is left as it is, off the screen or not.
+    for r in [PLACE, normal(3000, 0, 1440, 900), normal(0, 0, 1000, 700)] {
+        assert_eq!(fitted(r, &[laptop, desk]), r);
+    }
+    // A window below the smallest in one direction is no record, too large or not.
+    assert!(!fits(
+        &fitted(normal(0, 0, 3000, 100), &[laptop]),
+        &[laptop]
+    ));
+    assert_eq!(fitted(large, &[]), large);
 }
 
 #[test]

@@ -297,10 +297,15 @@ fn a_finished_replay_keeps_its_picture() {
 
 /// An engine without a source, its folders in `dir`.
 fn bare_engine(dir: &Path) -> Engine {
+    unstored_engine(dir, Settings::default())
+}
+
+/// An engine without a source that writes no rows, its folders in `dir`.
+fn unstored_engine(dir: &Path, settings: Settings) -> Engine {
     let args = Args::try_parse_from(["MiningSentry"]).unwrap();
     let log = Logger::open(&dir.join("test.log"));
     Engine::new(
-        Settings::default(),
+        settings,
         &args,
         paths_in(dir),
         StoreHandle::disabled(),
@@ -997,6 +1002,91 @@ fn the_total_survives_a_restart() {
     );
     engine.command(EngineCmd::Stop, 11.0, at(10, 6, 0));
     store.flush_and_stop();
+}
+
+/// An engine whose database cannot be opened, with a typed belt speed and a total that is saved
+/// to count from 9:00.
+fn engine_without_database(dir: &Path) -> Engine {
+    // A folder in the place of the database.
+    fs::create_dir_all(paths_in(dir).db_path()).unwrap();
+    let settings = Settings {
+        total_since: Some(at(9, 0, 0)),
+        ..Settings::default()
+    };
+    let mut engine = unstored_engine(dir, settings);
+    engine.command(EngineCmd::SetSpeed(500.0), 10.0, at(10, 0, 0));
+    engine
+}
+
+/// Connects `spec` and has three seconds of load counted; the total then.
+fn count_some(engine: &mut Engine, spec: SourceSpec) -> f64 {
+    engine.command(EngineCmd::Connect(spec), 10.0, at(10, 0, 0));
+    for k in 1..=3 {
+        tick_with(engine, &[1, 2, 3], 10.0 + f64::from(k), at(10, 0, k));
+    }
+    let total = engine.pipeline().integrator.total_mm3;
+    assert!(total > 0.0);
+    total
+}
+
+/// What the log says of a connect without a database.
+fn no_database_lines(dir: &Path) -> Vec<String> {
+    let log = fs::read_to_string(dir.join("test.log")).unwrap();
+    log.lines()
+        .filter_map(|l| l.find("no database: ").map(|i| l[i..].to_string()))
+        .collect()
+}
+
+/// The total restarts at the serial port that takes the place of `spec`.
+fn restarts_at_the_switch(name: &str, spec: impl FnOnce(&Path) -> SourceSpec, line: &str) {
+    let dir = scratch(name);
+    let mut engine = engine_without_database(&dir.0);
+    let spec = spec(&dir.0);
+    count_some(&mut engine, spec);
+    engine.command(EngineCmd::Connect(serial_spec()), 40.0, at(10, 20, 0));
+    let total = &engine.pipeline().integrator;
+    assert_eq!(total.total_mm3, 0.0);
+    assert_eq!(total.total_live_s, 0.0);
+    assert_eq!(total.total_since, at(10, 20, 0));
+    assert_eq!(no_database_lines(&dir.0), [line]);
+    engine.command(EngineCmd::Stop, 41.0, at(10, 20, 1));
+}
+
+#[test]
+fn without_a_database_the_total_restarts_at_the_switch_from_demo() {
+    restarts_at_the_switch(
+        "total-no-db-demo",
+        |_| SourceSpec::Demo,
+        "no database: total restarted at the switch from DEMO",
+    );
+}
+
+#[test]
+fn without_a_database_the_total_restarts_at_the_switch_from_a_replay() {
+    restarts_at_the_switch(
+        "total-no-db-replay",
+        |dir| SourceSpec::Replay(frames_file(dir, 5)),
+        "no database: total restarted at the switch from REPLAY",
+    );
+}
+
+#[test]
+fn without_a_database_a_serial_reconnect_keeps_the_total() {
+    let dir = scratch("total-no-db-serial");
+    let mut engine = engine_without_database(&dir.0);
+    let counted = count_some(&mut engine, serial_spec());
+    let since = engine.pipeline().integrator.total_since;
+    // The first connect of the program is no reconnect.
+    assert!(no_database_lines(&dir.0).is_empty());
+    engine.command(EngineCmd::Connect(serial_spec()), 40.0, at(10, 20, 0));
+    let total = &engine.pipeline().integrator;
+    assert_eq!(total.total_mm3, counted);
+    assert_eq!(total.total_since, since);
+    assert_eq!(
+        no_database_lines(&dir.0),
+        ["no database: total kept across the reconnect"]
+    );
+    engine.command(EngineCmd::Stop, 41.0, at(10, 20, 1));
 }
 
 #[test]

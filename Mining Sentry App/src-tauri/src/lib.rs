@@ -261,9 +261,9 @@ pub fn run(startup: Startup) {
     });
 }
 
-/// Puts the window where the record at `path` says when that fits a connected monitor, else
-/// leaves it at its default size in the centre, and the record as it is until the window is
-/// moved or resized; the tracker that keeps the record from here on. None without a window.
+/// Puts the window where the record at `path` says when that fits a connected monitor, cut to
+/// the largest one when it is larger than all of them, else leaves it at its default size in the
+/// centre, and the record as it is until the window is moved or resized; the tracker that keeps the record from here on. None without a window.
 fn place_window(app: &AppHandle, path: &Path, log: &Logger) -> Option<WindowTracker> {
     let window = app.get_webview_window(MAIN_WINDOW)?;
     let monitors = window.available_monitors().unwrap_or_else(|e| {
@@ -280,7 +280,10 @@ fn place_window(app: &AppHandle, path: &Path, log: &Logger) -> Option<WindowTrac
             (at.x, at.y, size.width, size.height)
         })
         .collect();
-    let Some(record) = window_state::load(path).filter(|r| window_state::fits(r, &monitors)) else {
+    let Some(record) = window_state::load(path)
+        .map(|r| window_state::fitted(r, &monitors))
+        .filter(|r| window_state::fits(r, &monitors))
+    else {
         let mut tracker = WindowTracker::new(path.to_path_buf(), None);
         if let Some(now) = window_now(window) {
             tracker.seen(now);

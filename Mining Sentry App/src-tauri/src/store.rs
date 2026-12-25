@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, TimeDelta};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use mining_sentry_core::flow::MinuteRow;
 use rusqlite::types::Type;
@@ -235,17 +235,15 @@ fn ensure_columns(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Deletes what is older than `now - retention_days` (days clamped to 1..=365) from `seconds`,
-/// `sensor_seconds` and the ended `warnings`.
-fn trim_old_rows(
-    tx: &Transaction<'_>,
-    retention_days: u32,
-    now: NaiveDateTime,
-) -> rusqlite::Result<usize> {
+/// The time before which a trim deletes: `now - retention_days` (days clamped to 1..=365).
+fn trim_cutoff(retention_days: u32, now: NaiveDateTime) -> NaiveDateTime {
     let days = retention_days.clamp(RETENTION_DAYS_MIN, RETENTION_DAYS_MAX);
-    let cutoff = (now - chrono::Duration::days(i64::from(days)))
-        .format(TIME_FORMAT)
-        .to_string();
+    now - TimeDelta::days(i64::from(days))
+}
+
+/// Deletes what is older than `cutoff` from `seconds`, `sensor_seconds` and the ended
+/// `warnings`.
+fn trim_old_rows(tx: &Transaction<'_>, cutoff: &str) -> rusqlite::Result<usize> {
     let mut deleted = 0;
     for sql in [
         "DELETE FROM seconds WHERE t < ?1",
@@ -255,6 +253,17 @@ fn trim_old_rows(
         deleted += tx.execute(sql, params![cutoff])?;
     }
     Ok(deleted)
+}
+
+/// The oldest time among the rows that [`trim_old_rows`] deletes from.
+fn oldest_row(tx: &Transaction<'_>) -> rusqlite::Result<Option<String>> {
+    tx.query_row(
+        "SELECT MIN(t) FROM (SELECT MIN(t) AS t FROM seconds
+         UNION ALL SELECT MIN(t) FROM sensor_seconds
+         UNION ALL SELECT MIN(began) FROM warnings WHERE ended IS NOT NULL)",
+        [],
+        |r| r.get(0),
+    )
 }
 
 impl Store {
@@ -495,7 +504,8 @@ impl Store {
                     retention_days,
                     now,
                 } => {
-                    trim_old_rows(&tx, *retention_days, *now)?;
+                    let cutoff = trim_cutoff(*retention_days, *now);
+                    trim_old_rows(&tx, &cutoff.format(TIME_FORMAT).to_string())?;
                 }
                 StoreMsg::Flush(_) | StoreMsg::Stop => {}
             }
@@ -506,12 +516,24 @@ impl Store {
 
     /// Deletes the seconds, sensor seconds and ended warnings older than `retention_days`
     /// (clamped to 1..=365) before `now`; open warnings, minutes, events and recordings are
-    /// kept. Returns the number of rows deleted.
+    /// kept. A day of rows goes in a transaction of its own: the write-ahead log grows by what a
+    /// transaction changes, and months of seconds are gigabytes. When a day fails, the days
+    /// before it stay deleted. Returns the number of rows deleted.
     pub fn trim(&mut self, retention_days: u32, now: NaiveDateTime) -> rusqlite::Result<usize> {
-        let tx = self.conn.transaction()?;
-        let n = trim_old_rows(&tx, retention_days, now)?;
-        tx.commit()?;
-        Ok(n)
+        let cutoff = trim_cutoff(retention_days, now);
+        let end = cutoff.format(TIME_FORMAT).to_string();
+        let mut deleted = 0;
+        loop {
+            let tx = self.conn.transaction()?;
+            let Some(oldest) = oldest_row(&tx)?.filter(|t| *t < end) else {
+                return Ok(deleted);
+            };
+            // A time that cannot be read is no start of a day: all goes at once.
+            let day_end = parse_time(&oldest, 0, TIME_FORMAT)
+                .map_or(cutoff, |t| cutoff.min(t + TimeDelta::days(1)));
+            deleted += trim_old_rows(&tx, &day_end.format(TIME_FORMAT).to_string())?;
+            tx.commit()?;
+        }
     }
 }
 
@@ -658,7 +680,7 @@ struct Writer {
     writes: Arc<AtomicU64>,
     /// Rows, events and recording changes waiting for the next transaction.
     pending: Vec<StoreMsg>,
-    /// Trims waiting for the next write; each runs in its own transaction.
+    /// Trims waiting for the next write; each runs in transactions of its own.
     trims: Vec<(u32, NaiveDateTime)>,
     /// The flushes the next write answers.
     answers: Vec<Sender<()>>,

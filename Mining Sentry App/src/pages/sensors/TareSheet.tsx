@@ -91,7 +91,7 @@ function TareEditor({ k }: { k: number }) {
 
   const noTare =
     `no tare for ${res}×${res}\nevery zone uses the belt height\n(${fmtIn(snap.h_mm, unit)} ${unit})\n\n` +
-    "START TARE with the belt EMPTY";
+    "Take tare with the belt EMPTY";
   const [title, right] = snap.tare.per_sensor[k] ?? [`S${k + 1}`, ""];
   return (
     <div className="flex h-full flex-col gap-2 p-2">

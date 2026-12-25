@@ -6,7 +6,7 @@ import type { Snapshot } from "../../backend/types";
 const LOG_LINES = 10;
 /** What the engine shows while the tare log is empty. */
 const HELP = [
-  "Belt EMPTY -> set the time -> START TARE.",
+  "Belt EMPTY -> set the time -> Take tare.",
   "Every zone's distance is averaged and saved;",
   "height = tare - distance from then on.",
 ];
