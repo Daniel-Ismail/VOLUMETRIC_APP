@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { backend } from "../../backend";
-import type { Settings, SettingsReply } from "../../backend/types";
+import type { Settings, SettingsReply, TrackHead } from "../../backend/types";
 import { PALETTES } from "../../lib/palette";
 import { fixtureSnapshot, mockSettings } from "../../panels/testing";
 import { useApp } from "../../state/store";
@@ -144,19 +144,43 @@ test("with AUTO the colour bar follows the theme", async () => {
   }
 });
 
+/** Puts a track of `patch` into the snapshot. */
+function setTrack(patch: Partial<TrackHead>) {
+  const snap = fixtureSnapshot();
+  act(() => useApp.setState({ snapshot: { ...snap, track: { ...snap.track, ...patch } } }));
+}
+
 test.each([
-  ["ok", "centred", "text-ok"],
+  ["ok", "centred", "text-muted"],
   ["ok", "+12 mm right", "text-muted"],
   ["none", "no load", "text-muted"],
   ["wander", "BELT WANDER 60 mm left", "text-bad"],
   ["wobble", "BELT WOBBLE ±40 mm", "text-bad"],
-] as const)("the tracking text (%s, %s) stands in the title row in its tone", async (state, text, tone) => {
+] as const)("the tracking (%s, %s) stands under the map as a gauge and a line", async (state, text, tone) => {
+  await renderWith({ units: "mm" });
+  setTrack({ state, text, pp_mm: 40, max_mm: 50, wobble_mm: 30 });
+
+  const gauge = screen.getByRole("img", { name: "Belt tracking" });
+  const line = screen.getByText(`${text} · swing ±20 · limits wander 50 · wobble 30`);
+  expect(line).toHaveClass(tone);
+  expect(gauge.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const bar = screen.getByRole("group", { name: "object height (mm)" });
+  expect(bar.compareDocumentPosition(gauge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Nothing of the tracking is left in the title row.
+  const header = screen.getByRole("heading", { name: "From above" }).closest("header")!;
+  expect(header).not.toHaveTextContent(text);
+});
+
+test("the tracking line follows the display unit", async () => {
+  await renderWith({ units: "cm" });
+  setTrack({ state: "ok", text: "centred", pp_mm: 40, max_mm: 50, wobble_mm: 30 });
+  expect(screen.getByText("centred · swing ±2.0 · limits wander 5.0 · wobble 3.0")).toBeInTheDocument();
+});
+
+test.each(["wander", "wobble"])("a %s warning stands on the card", async (key) => {
   await renderWith({});
   const snap = fixtureSnapshot();
-  act(() => useApp.setState({ snapshot: { ...snap, track: { ...snap.track, state, text } } }));
-  const chip = screen.getByText(text).parentElement!;
-  expect(chip).toHaveClass(tone);
-  // A long text is cut in the title row.
-  expect(chip).toHaveAttribute("title", text);
-  expect(chip.closest("header")).not.toBeNull();
+  const active = [{ key, text: `BELT ${key.toUpperCase()} warning`, tone: "bad" as const, since_ms: 0 }];
+  act(() => useApp.setState({ snapshot: { ...snap, warnings: { ...snap.warnings, active } } }));
+  expect(screen.getByRole("status")).toHaveTextContent(`BELT ${key.toUpperCase()} warning`);
 });

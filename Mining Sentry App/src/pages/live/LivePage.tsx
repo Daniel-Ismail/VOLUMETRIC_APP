@@ -13,8 +13,8 @@ import { View3DCard } from "./View3DCard";
 /** The rows: figures, from above, profile, sensors, events. The 3D card stands beside the middle three. */
 const GRID =
   "grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] " +
-  "grid-rows-[max-content_minmax(152px,1fr)_minmax(152px,1fr)_max-content_max-content] " +
-  "short:gap-y-2 short:grid-rows-[max-content_minmax(120px,1fr)_minmax(120px,1fr)_max-content_max-content]";
+  "grid-rows-[max-content_minmax(min-content,1fr)_minmax(152px,1fr)_max-content_max-content] " +
+  "short:gap-y-2 short:grid-rows-[max-content_minmax(min-content,1fr)_minmax(120px,1fr)_max-content_max-content]";
 
 export function LivePage() {
   const maximised = useApp((s) => s.maximised.live !== undefined);

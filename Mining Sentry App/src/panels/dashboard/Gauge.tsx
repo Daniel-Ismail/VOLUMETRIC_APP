@@ -22,7 +22,7 @@ const BAND_Y = 7;
 const BAND_H = 18;
 const MARK_Y = 16;
 
-export function Gauge({ gauge }: { gauge: DashboardData["gauge"] }) {
+export function Gauge({ gauge, label = "BELT TRACKING gauge" }: { gauge: DashboardData["gauge"]; label?: string }) {
   /** The x range in the display unit, kept between updates; the viewer starts at ±100. */
   const [[lo, hi], setRange] = useState<[number, number]>([-100, 100]);
   useEffect(() => setRange((r) => fitRange(r, -gauge.reach, gauge.reach, true)), [gauge.reach]);
@@ -33,7 +33,7 @@ export function Gauge({ gauge }: { gauge: DashboardData["gauge"] }) {
 
   return (
     <div className="flex flex-col gap-1">
-      <svg role="img" aria-label="BELT TRACKING gauge" width="100%" height={STRIP_H} className="block overflow-visible">
+      <svg role="img" aria-label={label} width="100%" height={STRIP_H} className="block overflow-visible">
         <rect x="0.5" y="0.5" width="100%" height={STRIP_H - 1} className="fill-chrome stroke-line" strokeWidth={1} />
         <line x1={at(0)} x2={at(0)} y1={0} y2={STRIP_H} className="stroke-muted" strokeWidth={1} />
         {[lim, -lim].map((v, i) => (
