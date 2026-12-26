@@ -11,6 +11,7 @@ pub mod motion;
 pub mod parser;
 pub mod pipeline;
 pub mod recording;
+pub mod report;
 pub mod settings;
 pub mod status;
 pub mod tare;

@@ -240,6 +240,32 @@ fn export_workbook_writes_a_file() {
 }
 
 #[test]
+fn export_report_writes_pdf_and_png() {
+    let dir = scratch("report");
+    let mut engine = bare_engine(&dir.0);
+    let wall = at(10, 0, 0);
+    let files = ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ExportReport("24h".into(), tx)
+    })
+    .unwrap();
+    let base = wall.format("report_last_24h_%Y%m%d_%H%M%S").to_string();
+    let exports = dir.0.join("exports");
+    let expected = ["pdf", "png"].map(|ext| exports.join(format!("{base}.{ext}")));
+    assert_eq!(files, expected.each_ref().map(|p| p.display().to_string()));
+    assert!(fs::read(&expected[0]).unwrap().starts_with(b"%PDF-"));
+    assert!(fs::read(&expected[1]).unwrap().starts_with(b"\x89PNG"));
+    let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
+    let events = recent(&head);
+    let exported: Vec<_> = events.iter().filter(|e| e.0 == "export").collect();
+    assert_eq!(exported, [&("export", format!("{base}.*").as_str())]);
+
+    let refused = ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ExportReport("year".into(), tx)
+    });
+    assert_eq!(refused, Err("no such period: year".to_string()));
+}
+
+#[test]
 fn flood_never_stalls_the_engine() {
     let dir = scratch("flood");
     let args = Args::try_parse_from(["MiningSentry"]).unwrap();

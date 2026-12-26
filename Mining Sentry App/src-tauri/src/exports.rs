@@ -1,7 +1,7 @@
 //! Files written to the export folder: CSV tables as the viewer's Python `csv` module writes
-//! them (comma, CRLF, UTF-8 without BOM, quotes only where needed), Excel workbooks and
-//! pictures, and the engine's export actions that write them (the export window, the spike statistics, the
-//! volume history, the picture of the window).
+//! them (comma, CRLF, UTF-8 without BOM, quotes only where needed), Excel workbooks, the
+//! report page and pictures, and the engine's export actions that write them (the export
+//! window, the spike statistics, the volume history, the picture of the window).
 
 use std::fs;
 use std::io;
@@ -13,7 +13,12 @@ use mining_sentry_core::export::{
     stamp_name, volume_csv, window_lines,
 };
 use mining_sentry_core::flow::fmt_hms;
-use mining_sentry_core::status::belt_state;
+use mining_sentry_core::history::VolumeLog;
+use mining_sentry_core::report::{
+    ReportInput, ReportStatus, render_report, report_bucket, report_svg,
+};
+use mining_sentry_core::status::{BeltState, belt_state};
+use mining_sentry_core::units::length_text;
 use mining_sentry_core::workbook::workbook_bytes;
 use serde_json::{Value, json};
 
@@ -125,6 +130,50 @@ impl Engine {
         )
     }
 
+    /// What the sheets and the report show that the settings do not hold.
+    fn sheet_context(&self) -> SheetContext {
+        SheetContext {
+            n: self.pipe.n,
+            res: self.pipe.res,
+            mesh: self.mesh,
+            link: self.link.text.clone(),
+            settings_file: self.paths.settings_path().display().to_string(),
+            volume_log: self.paths.db_path().display().to_string(),
+            export_dir: self.paths.exports_dir.display().to_string(),
+        }
+    }
+
+    /// The status rows of the report, from the belt figures `st`.
+    fn report_status(&self, st: &BeltState) -> ReportStatus {
+        let p = &self.pipe;
+        let unit = self.settings.units;
+        let u = unit.name();
+        let len = |mm: f64| length_text(mm, unit, None);
+        ReportStatus {
+            speed_row: self.speed_row(st),
+            direction_row: without_symbols(&format!(
+                "{}  ·  {}",
+                st.direction.value, st.direction.sub
+            )),
+            centre_row: self.centre_row(),
+            limits_row: format!(
+                "wander {}  ·  wobble {} {u}  ·  reference {} {u} from the sensor row",
+                len(p.track.max_mm),
+                len(p.track.wobble_mm),
+                len(p.track.ref_mm)
+            ),
+            total_row: format!(
+                "{} {} since {}  ·  {} live",
+                st.total.value,
+                st.total.unit,
+                p.integrator.total_since.format("%H:%M"),
+                fmt_hms(p.integrator.total_live_s)
+            ),
+            source_row: self.link.text.clone(),
+            log_row: self.log_row(),
+        }
+    }
+
     /// The five sheets of `period` with the belt as it is `now`.
     fn period_sheets(&self, period: Period, now: f64, wall: NaiveDateTime) -> Vec<Sheet> {
         let p = &self.pipe;
@@ -139,20 +188,11 @@ impl Engine {
             direction_sub: st.direction.sub.clone(),
             offset_mm: figures.offset_mm.unwrap_or(f64::NAN),
         };
-        let ctx = SheetContext {
-            n: p.n,
-            res: p.res,
-            mesh: self.mesh,
-            link: self.link.text.clone(),
-            settings_file: self.paths.settings_path().display().to_string(),
-            volume_log: self.paths.db_path().display().to_string(),
-            export_dir: self.paths.exports_dir.display().to_string(),
-        };
         sheets(
             &f,
             s,
             &p.filter_settings,
-            &ctx,
+            &self.sheet_context(),
             s.units,
             s.time_base,
             p.density_kgm3,
@@ -198,6 +238,52 @@ impl Engine {
             .map_err(|e| format!("could not save: {e}"))?;
         let name = stamp_name(&format!("workbook_{}", period.file_part()), wall, "xlsx");
         self.save_in_exports(&name, wall, |path| fs::write(path, &bytes))
+    }
+
+    /// Writes the throughput report of `period` as a PDF and a PNG to the export folder.
+    pub(crate) fn export_report(
+        &mut self,
+        period: &str,
+        now: f64,
+        wall: NaiveDateTime,
+    ) -> Result<Vec<String>, String> {
+        let period = known_period(period)?;
+        let p = &self.pipe;
+        let s = &self.settings;
+        let f = self.period_figures(period, wall);
+        let t0 = f.t0.unwrap_or(f.t1);
+        let bucket = report_bucket(t0, f.t1);
+        // The period's minutes, the running one included, bucketed as the volume log buckets.
+        let period_log = VolumeLog {
+            rows: f.rows.clone(),
+            version: 0,
+        };
+        let st = belt_state(p, now, s.units, s.time_base, wall);
+        let svg = report_svg(&ReportInput {
+            figures: &f,
+            buckets: &period_log.bucket_rows(t0, f.t1, bucket),
+            bucket,
+            settings: s,
+            ctx: &self.sheet_context(),
+            density: p.density_kgm3,
+            speed_used_mms: p.speed.used(),
+            unit: s.units,
+            tb: s.time_base,
+            now: wall,
+            status: self.report_status(&st),
+        });
+        let report = render_report(&svg).map_err(|e| format!("could not save: {e}"))?;
+
+        let dir = export_dir_ready(&self.paths).map_err(|e| format!("could not save: {e}"))?;
+        let prefix = format!("report_{}", period.file_part());
+        let mut files = Vec::new();
+        for (ext, bytes) in [("pdf", &report.pdf), ("png", &report.png)] {
+            let path = dir.join(stamp_name(&prefix, wall, ext));
+            fs::write(&path, bytes).map_err(|e| format!("could not save: {e}"))?;
+            files.push(path.display().to_string());
+        }
+        self.event("export", &stamp_name(&prefix, wall, "*"), wall);
+        Ok(files)
     }
 
     /// Writes the spike statistics to the export folder.
@@ -288,6 +374,13 @@ impl Engine {
     }
 }
 
+/// `text` without the direction symbols, which the report's font does not have.
+fn without_symbols(text: &str) -> String {
+    ["▲ ", "▼ ", "■ "]
+        .iter()
+        .fold(text.to_string(), |t, symbol| t.replace(symbol, ""))
+}
+
 /// The period of its key.
 fn parse_period(key: &str) -> Option<Period> {
     [
@@ -304,4 +397,68 @@ fn parse_period(key: &str) -> Option<Period> {
 /// The period of its key, or the refusal of an export.
 fn known_period(key: &str) -> Result<Period, String> {
     parse_period(key).ok_or_else(|| format!("no such period: {key}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use clap::Parser;
+    use mining_sentry_core::settings::Settings;
+
+    use super::*;
+    use crate::args::Args;
+    use crate::logging::Logger;
+    use crate::store::StoreHandle;
+
+    #[test]
+    fn the_report_has_no_direction_symbols() {
+        assert_eq!(
+            without_symbols("▲ FORWARD  ·  along the belt (▲ arrow)"),
+            "FORWARD  ·  along the belt (arrow)"
+        );
+        assert_eq!(without_symbols("■ STOPPED"), "STOPPED");
+        assert_eq!(without_symbols("▼ REVERSE"), "REVERSE");
+    }
+
+    #[test]
+    fn the_status_rows_of_an_idle_engine() {
+        let dir = std::env::temp_dir().join(format!("mining-sentry-status-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let paths = AppPaths {
+            exe_dir: dir.clone(),
+            data_dir: dir.join("data"),
+            exports_dir: dir.join("exports"),
+            fallback: false,
+        };
+        let engine = Engine::new(
+            Settings::default(),
+            &Args::try_parse_from(["MiningSentry"]).unwrap(),
+            paths,
+            StoreHandle::disabled(),
+            Logger::open(&dir.join("test.log")),
+            None,
+        );
+        let wall = NaiveDate::from_ymd_opt(2026, 12, 24)
+            .unwrap()
+            .and_hms_opt(10, 0, 0)
+            .unwrap();
+        let s = &engine.settings;
+        let st = belt_state(&engine.pipe, 10.0, s.units, s.time_base, wall);
+        let since = engine.pipe.integrator.total_since.format("%H:%M");
+        assert_eq!(
+            engine.report_status(&st),
+            ReportStatus {
+                speed_row: "MANUAL  ·  — mm/h  ·  measured —".to_string(),
+                direction_row: "—  ·  no moving load seen".to_string(),
+                centre_row: "no load".to_string(),
+                limits_row: "wander 50  ·  wobble 30 mm  ·  reference 0 mm from the sensor row"
+                    .to_string(),
+                total_row: format!("0 L since {since}  ·  0:00:00 live"),
+                source_row: engine.link.text.clone(),
+                log_row: "0 minutes  ·  mining_sentry.db".to_string(),
+            }
+        );
+        drop(engine);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

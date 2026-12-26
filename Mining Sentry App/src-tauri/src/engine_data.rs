@@ -742,6 +742,82 @@ impl Engine {
 
     // ---- The dashboard ----
 
+    /// The belt speed in words, for the status rows of the dashboard and the report: the
+    /// source, the speed in use and the measured one.
+    pub(crate) fn speed_row(&self, st: &BeltState) -> String {
+        let p = &self.pipe;
+        let (unit, tb, mode) = (
+            self.settings.units,
+            self.settings.time_base,
+            self.settings.speed_mode,
+        );
+        let used = p.speed.used();
+        let label = speed_label(unit, tb);
+        let or = |t: String, alt: &str| if t.is_empty() { alt.to_string() } else { t };
+        match (mode, p.speed.live) {
+            (SpeedMode::Manual, _) => format!(
+                "MANUAL  ·  {} {label}  ·  measured {}",
+                or(speed_text(p.speed.manual_mms, unit, tb), "—"),
+                st.spd_text
+            ),
+            (_, None) => {
+                let measured = if mode == SpeedMode::Board {
+                    format!("  ·  measured {}", st.spd_text)
+                } else {
+                    String::new()
+                };
+                format!("{}  ·  {}{measured}", mode.name(), p.speed.no_speed_text())
+            }
+            (SpeedMode::Board, Some(_)) => format!(
+                "BOARD  ·  {} {label}  ·  measured {}",
+                or(speed_text(used, unit, tb), "0"),
+                st.spd_text
+            ),
+            (SpeedMode::Sensors, Some(_)) => {
+                let var = if st.var_text.is_empty() {
+                    String::new()
+                } else {
+                    format!("  {}", st.var_text)
+                };
+                format!(
+                    "SENSORS  ·  {} {label}{var}",
+                    or(speed_text(used, unit, tb), "0")
+                )
+            }
+        }
+    }
+
+    /// The load centre in words, with its swing while there is a load and it does not wobble.
+    pub(crate) fn centre_row(&self) -> String {
+        let tr = &self.pipe.track;
+        let unit = self.settings.units;
+        let len = |mm: f64| format!("{} {}", length_text(mm, unit, None), unit.name());
+        let mut centre = tr.text(&len);
+        if matches!(tr.state, TrackState::Ok | TrackState::Wander) {
+            centre += &format!("  ·  swing ±{}", len(tr.pp_mm / 2.0));
+        }
+        centre
+    }
+
+    /// The volume history in words: its minutes and its file, or that it is not saved.
+    pub(crate) fn log_row(&self) -> String {
+        match self.kind {
+            Some(crate::sources::SourceKind::Demo) => "demo  ·  history is not saved".to_string(),
+            Some(crate::sources::SourceKind::Replay) => {
+                "replay  ·  history is not saved".to_string()
+            }
+            _ => format!(
+                "{} minutes  ·  {}",
+                commas(self.vlog.rows.len() as u64),
+                self.paths
+                    .db_path()
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            ),
+        }
+    }
+
     /// The dashboard's figures for `range` ("hour", "day", "week", "month"; anything else is
     /// "day"): seven tiles, the volume buckets, the trends, the gauge, the status and the
     /// subtitle.
@@ -848,7 +924,6 @@ impl Engine {
         let off_bad = matches!(tr.state, TrackState::Wander | TrackState::Wobble);
 
         // Status.
-        let mode_name = mode.name();
         let no_speed = p.speed.no_speed_text();
         let (state, scol) = if used <= 0.0 {
             (no_speed_line(mode, no_speed), Tone::Warn)
@@ -865,70 +940,18 @@ impl Engine {
         } else {
             ("LIVE  ·  counting".to_string(), Tone::Ok)
         };
-        let label = speed_label(unit, tb);
-        let or = |t: String, alt: &str| if t.is_empty() { alt.to_string() } else { t };
-        let spd_row = match (mode, p.speed.live) {
-            (SpeedMode::Manual, _) => format!(
-                "MANUAL  ·  {} {label}  ·  measured {}",
-                or(speed_text(p.speed.manual_mms, unit, tb), "—"),
-                st.spd_text
-            ),
-            (_, None) => {
-                let measured = if mode == SpeedMode::Board {
-                    format!("  ·  measured {}", st.spd_text)
-                } else {
-                    String::new()
-                };
-                format!("{mode_name}  ·  {no_speed}{measured}")
-            }
-            (SpeedMode::Board, Some(_)) => format!(
-                "BOARD  ·  {} {label}  ·  measured {}",
-                or(speed_text(used, unit, tb), "0"),
-                st.spd_text
-            ),
-            (SpeedMode::Sensors, Some(_)) => {
-                let var = if st.var_text.is_empty() {
-                    String::new()
-                } else {
-                    format!("  {}", st.var_text)
-                };
-                format!(
-                    "SENSORS  ·  {} {label}{var}",
-                    or(speed_text(used, unit, tb), "0")
-                )
-            }
-        };
-        let mut centre = tr.text(&fmt_u);
-        if matches!(tr.state, TrackState::Ok | TrackState::Wander) {
-            centre += &format!("  ·  swing ±{} {u}", len(tr.pp_mm / 2.0));
-        }
-        let log = match self.kind {
-            Some(crate::sources::SourceKind::Demo) => "demo  ·  history is not saved".to_string(),
-            Some(crate::sources::SourceKind::Replay) => {
-                "replay  ·  history is not saved".to_string()
-            }
-            _ => format!(
-                "{} minutes  ·  {}",
-                commas(self.vlog.rows.len() as u64),
-                self.paths
-                    .db_path()
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-            ),
-        };
         let density = match p.density_kgm3 {
             Some(_) => format!("{} {}", dens_text(p.density_kgm3, unit), dens_label(unit)),
             None => "not set  ·  no mass figures".to_string(),
         };
         let rows = vec![
-            ("BELT SPEED", spd_row),
+            ("BELT SPEED", self.speed_row(&st)),
             (
                 "DIRECTION",
                 format!("{}  ·  {}", st.direction.value, st.direction.sub),
             ),
             ("DENSITY", density),
-            ("LOAD CENTRE", centre),
+            ("LOAD CENTRE", self.centre_row()),
             (
                 "LIMITS",
                 format!(
@@ -945,7 +968,7 @@ impl Engine {
                     fmt_hms(p.integrator.total_live_s)
                 ),
             ),
-            ("LOG", log),
+            ("LOG", self.log_row()),
         ];
         let per = if tb == TimeBase::Min {
             "PER MIN"

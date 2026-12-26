@@ -230,6 +230,12 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       if (part === undefined) throw `no such period: ${String(period)}`;
       return `C:\\MiningSentry\\exports\\workbook_${part}_${stamp()}.xlsx`;
     },
+    export_report: ({ period }) => {
+      const part = EXPORT_FILE_PARTS[String(period)];
+      if (part === undefined) throw `no such period: ${String(period)}`;
+      const base = `C:\\MiningSentry\\exports\\report_${part}_${stamp()}`;
+      return [`${base}.pdf`, `${base}.png`];
+    },
     export_spike_csv: () => {
       const name = `spike_stats_${stamp()}.csv`;
       st.spikeNote = `saved exports\\${name}`;

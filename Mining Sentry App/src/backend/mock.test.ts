@@ -244,3 +244,12 @@ test("a workbook is one file named after its period", async () => {
   expect(path).toMatch(/^C:\\MiningSentry\\exports\\workbook_last_24h_\d{8}_\d{6}\.xlsx$/);
   await expect(b.invoke("export_workbook", { period: "year" })).rejects.toBe("no such period: year");
 });
+
+test("a report is a PDF and a PNG named after their period", async () => {
+  const b = mock();
+  const paths = await b.invoke<string[]>("export_report", { period: "24h" });
+  expect(paths).toHaveLength(2);
+  expect(paths[0]).toMatch(/^C:\\MiningSentry\\exports\\report_last_24h_\d{8}_\d{6}\.pdf$/);
+  expect(paths[1]).toBe(paths[0].replace(/pdf$/, "png"));
+  await expect(b.invoke("export_report", { period: "year" })).rejects.toBe("no such period: year");
+});

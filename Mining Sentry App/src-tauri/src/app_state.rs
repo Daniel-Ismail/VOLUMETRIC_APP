@@ -298,6 +298,13 @@ impl AppState {
             .request(|tx| EngineCmd::ExportWorkbook(period, tx))?
     }
 
+    /// Writes the throughput report of `period`; the paths of the PDF and the PNG.
+    pub fn export_report(&self, period: &str) -> Result<Vec<String>, String> {
+        let period = period.to_string();
+        self.engine
+            .request(|tx| EngineCmd::ExportReport(period, tx))?
+    }
+
     pub fn export_spike_csv(&self) -> Result<String, String> {
         self.engine.request(EngineCmd::ExportSpikeCsv)?
     }

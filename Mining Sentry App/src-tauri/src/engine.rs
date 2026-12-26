@@ -150,6 +150,8 @@ pub enum EngineCmd {
     ExportCsv(String, Sender<Result<Vec<String>, String>>),
     /// The five sheets of the period as one Excel workbook; the reply is its path.
     ExportWorkbook(String, Sender<Result<String, String>>),
+    /// The throughput report of the period; the reply lists the paths of the PDF and the PNG.
+    ExportReport(String, Sender<Result<Vec<String>, String>>),
     ExportSpikeCsv(Sender<Result<String, String>>),
     ExportVolumeCsv(Sender<Result<String, String>>),
     RecordingStart(Sender<Result<String, String>>),
@@ -1045,6 +1047,9 @@ impl Engine {
             }
             EngineCmd::ExportWorkbook(period, reply) => {
                 let _ = reply.send(self.export_workbook(&period, now, wall));
+            }
+            EngineCmd::ExportReport(period, reply) => {
+                let _ = reply.send(self.export_report(&period, now, wall));
             }
             EngineCmd::ExportSpikeCsv(reply) => {
                 let _ = reply.send(self.export_spike_csv(wall));

@@ -123,7 +123,7 @@ pub struct PeriodFigures {
 
 impl PeriodFigures {
     /// Mean flow over the live time (mm³/s), 0 without live time.
-    fn mean_flow_mm3s(&self) -> f64 {
+    pub(crate) fn mean_flow_mm3s(&self) -> f64 {
         if self.live_s > 0.0 {
             self.vol_mm3 / self.live_s
         } else {
@@ -132,7 +132,7 @@ impl PeriodFigures {
     }
 
     /// The peak flow, or the mean flow when no minute had enough live time (mm³/s).
-    fn peak_or_mean_mm3s(&self) -> f64 {
+    pub(crate) fn peak_or_mean_mm3s(&self) -> f64 {
         self.peak_flow_mm3s.unwrap_or_else(|| self.mean_flow_mm3s())
     }
 }
@@ -270,7 +270,7 @@ pub fn export_period(
 // ---------------------------------------------------------------- texts
 
 /// "1234567" -> "1,234,567".
-fn thousands(n: usize) -> String {
+pub(crate) fn thousands(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {

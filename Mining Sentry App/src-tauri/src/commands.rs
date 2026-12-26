@@ -135,6 +135,11 @@ pub fn export_workbook(state: State<'_, AppState>, period: String) -> Result<Str
 }
 
 #[tauri::command(async)]
+pub fn export_report(state: State<'_, AppState>, period: String) -> Result<Vec<String>, String> {
+    state.export_report(&period)
+}
+
+#[tauri::command(async)]
 pub fn export_spike_csv(state: State<'_, AppState>) -> Result<String, String> {
     state.export_spike_csv()
 }
