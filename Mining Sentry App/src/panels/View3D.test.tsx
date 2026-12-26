@@ -227,3 +227,28 @@ test("the camera is kept above the floor", () => {
   render(<CameraRig extent={{ w: 1442, l: 742, h: 800 }} />);
   expect(three.controls.maxPolarAngle).toBeCloseTo((88 * Math.PI) / 180, 9);
 });
+
+test("the default view places its texts afresh; only a view turned by hand holds them where they are", () => {
+  const onView = vi.fn();
+  const rig = () => <CameraRig extent={extent} onView={onView} />;
+  const extent = { w: 1442, l: 742, h: 800 };
+  const turned = () => onView.mock.lastCall![1];
+  const { rerender } = render(rig());
+  expect(turned()).toBe(false);
+  three.size = { width: 709, height: 543 };
+  rerender(rig());
+  expect(turned()).toBe(false);
+
+  act(() => {
+    three.controls.onStart();
+    three.controls.onChange();
+    three.controls.onEnd();
+    // What is left of the drag moves the view on.
+    three.controls.onChange();
+  });
+  expect(turned()).toBe(true);
+
+  act(() => useApp.getState().requestResetView());
+  act(() => three.controls.onChange());
+  expect(turned()).toBe(false);
+});

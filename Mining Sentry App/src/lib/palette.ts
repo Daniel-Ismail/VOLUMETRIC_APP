@@ -53,7 +53,7 @@ export const PALETTE_NAMES: Readonly<Record<PaletteSetting, string>> = {
   THERMAL: "THERMAL",
   CLASSIC: "CLASSIC",
   BLUE: "BLUE",
-  AUTO: "Auto (by theme)",
+  AUTO: "By theme",
 };
 
 /** The palette to draw with on a dark or a light theme: AUTO is THERMAL on dark, BLUE on light. */

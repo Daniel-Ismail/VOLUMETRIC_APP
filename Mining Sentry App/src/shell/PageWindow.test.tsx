@@ -76,3 +76,32 @@ test.each(["history", "alerts"] as const)("the window of %s offers no way to a p
   expect(screen.queryByRole("button", { name: "Open in a window" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Open in Data" })).toBeNull();
 });
+
+test("Escape closes the question, and only that", async () => {
+  render(<PageWindow page="history" />);
+  await started();
+  fireEvent.click(screen.getByRole("button", { name: "Maximise Trends" }));
+  fireEvent.click(screen.getByRole("button", { name: "Reset total" }));
+  const cancel = screen.getByRole("button", { name: "Cancel" });
+  expect(fireEvent.keyDown(cancel, { key: "Escape" })).toBe(false);
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(fireEvent.keyDown(document, { key: "Escape" })).toBe(true);
+  expect(useApp.getState().maximised).toEqual({ history: "trends" });
+});
+
+test("its first frame is that of a page window already", async () => {
+  savePageState({ page: "sensors", maximised: { history: "gauge" }, coverage: false, mesh: true });
+  window.history.replaceState(null, "", "?window=history");
+  vi.resetModules();
+  try {
+    const { useApp: fresh } = await import("../state/store");
+    expect(fresh.getState()).toMatchObject({ windowPage: "history", maximised: {} });
+    window.history.replaceState(null, "", "/");
+    vi.resetModules();
+    const { useApp: main } = await import("../state/store");
+    expect(main.getState()).toMatchObject({ windowPage: null, page: "sensors", maximised: { history: "gauge" } });
+  } finally {
+    window.history.replaceState(null, "", "/");
+    vi.resetModules();
+  }
+});

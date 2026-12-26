@@ -107,8 +107,8 @@ function Capture({ snap, legend }: { snap: Snapshot; legend: LegendSpec }) {
   return null;
 }
 
-/** Told of every move of the camera and every new size of the canvas. */
-type OnView = (eye: Eye) => void;
+/** Told of every move of the camera and every new size of the canvas; `turned`: by hand, away from the default view. */
+type OnView = (eye: Eye, turned: boolean) => void;
 
 /**
  * Mouse orbiting, and the default view at start, on a new geometry and on every reset; until the
@@ -128,8 +128,8 @@ export function CameraRig({ extent, onView }: { extent: Extent; onView?: OnView 
   const report = useCallback(() => {
     const target = controls.current?.target;
     if (!target) return;
-    onView?.(eyeOf(camera, target, width, height));
-  }, [camera, width, height, onView]);
+    onView?.(eyeOf(camera, target, width, height), moved.current?.reset === reset && moved.current.extent === extent);
+  }, [camera, width, height, reset, extent, onView]);
 
   useEffect(() => {
     const orbit = controls.current;
@@ -204,12 +204,13 @@ function Viewed({ scene, children }: { scene: LayoutScene; children: (axes: Axes
   const [view, setView] = useState(FIRST_VIEW);
   const [axes, setAxes] = useState<AxesView>();
   // Nothing is drawn anew until a text or an axis has to move.
-  const follow = useCallback<OnView>((eye) => {
+  const follow = useCallback<OnView>((eye, turned) => {
     const next: LabelView = { fovDeg: FOV_DEG, heightPx: eye.height, distanceMm: eye.distanceMm };
     setView((held) => (sameView(held, next) ? held : next));
     if (!inFront(eye, scene.extent)) return;
     setAxes((held) => {
-      const placed = viewOf(eye, scene, held);
+      // The default view always looks the same, whatever the view before it held.
+      const placed = viewOf(eye, scene, turned ? held : undefined);
       if (JSON.stringify(placed) === JSON.stringify(held)) return held;
       // The axes themselves are built anew only when they move.
       if (held && JSON.stringify(placed.placement) === JSON.stringify(held.placement)) placed.placement = held.placement;

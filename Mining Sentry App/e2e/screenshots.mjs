@@ -20,8 +20,14 @@ const SMALLEST = { width: 1280, height: 720 };
 const SCALED = { width: 1536, height: 864 };
 /** The window of a page of its own. */
 const PAGE_WINDOW = { width: 1100, height: 760 };
-/** The least height of the profile's plot without a warning (px), by the height of the window. */
-const LEAST_PLOT = { 900: 80, 720: 40 };
+/** The same at its smallest. */
+const SMALLEST_PAGE_WINDOW = { width: 960, height: 600 };
+/** The least height of the profile's plot (px), by the picture's name and the height of the window. */
+const LEAST_PLOT = {
+  live: { 900: 80, 720: 40 },
+  "no-speed": { 900: 80, 864: 60 },
+  "no-speed-wander": { 900: 80, 864: 40 },
+};
 /** Long enough for the cards that ask once a second to show their data. */
 const SETTLE_MS = 2000;
 /** Long enough for the next snapshot, short enough that the warning's toast is still up. */
@@ -83,11 +89,11 @@ async function open({ page }, title) {
   await page.locator('nav[aria-label="Pages"]').getByRole("button", { name: title }).click();
 }
 
-/** A page in the window of its own, in the size the app opens it with. */
-async function pageWindow({ page: main, theme }, name) {
+/** A page in the window of its own, in the size the app opens it with unless another is given. */
+async function pageWindow({ page: main, theme }, name, size = PAGE_WINDOW) {
   const page = await main.context().newPage();
   watch(page);
-  await page.setViewportSize(PAGE_WINDOW);
+  await page.setViewportSize(size);
   await page.goto(new URL(`?window=${name}`, url).href);
   await page.getByRole("heading", { name: `Mining Sentry · ${name === "history" ? "History" : "Alerts"}` }).waitFor();
   await shot({ page, theme }, `window-${name}`);
@@ -108,7 +114,7 @@ async function liveShot(at, name, settle) {
   if (sensors.content > sensors.room) {
     misfits.push(`${where}: the sensors take ${sensors.content} px, their card has ${sensors.room}`);
   }
-  const least = name === "live" ? LEAST_PLOT[height] : undefined;
+  const least = LEAST_PLOT[name]?.[height];
   if (least === undefined) return;
   const plot = await at.page.getByRole("region", { name: "Profile across the belt" }).locator(".u-over").boundingBox();
   if (plot.height < least) misfits.push(`${where}: the profile's plot is ${plot.height} px high, less than ${least}`);
@@ -279,11 +285,11 @@ async function wanderLimit(at, mm) {
 }
 
 /** The Live page while the load lies outside the wander limit: the simulated load is always more than 1 mm off. */
-async function wander(at) {
+async function wander(at, name = "live-wander") {
   const warning = at.page.getByRole("region", { name: "From above" }).getByRole("status").filter({ hasText: "BELT WANDER" });
   const before = await wanderLimit(at, "1");
   await warning.waitFor();
-  await liveShot(at, "live-wander", TOAST_GONE_MS);
+  await liveShot(at, name, TOAST_GONE_MS);
   await wanderLimit(at, before);
   await warning.waitFor({ state: "detached" });
 }
@@ -333,6 +339,7 @@ try {
     }
     for (const title of ["Sensors", "History", "Alerts", "Settings"]) await pageEnd(at, title);
     for (const name of ["history", "alerts"]) await pageWindow(at, name);
+    await pageWindow(at, "history", SMALLEST_PAGE_WINDOW);
     await turned3D(at, "3d-turned", -300, 80);
     await turned3D(at, "3d-sideways", -300, 0);
     await rawValues(at);
@@ -357,6 +364,10 @@ try {
     await page.setViewportSize(FULL);
     await wander(at);
     await noSpeed(at);
+    await wander(at, "no-speed-wander");
+    await page.setViewportSize(SCALED);
+    await liveShot(at, "no-speed");
+    await wander(at, "no-speed-wander");
     await page.setViewportSize(SMALLEST);
     await liveShot(at, "no-speed");
     await page.setViewportSize(FULL);

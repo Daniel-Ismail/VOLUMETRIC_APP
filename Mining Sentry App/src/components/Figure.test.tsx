@@ -86,3 +86,18 @@ test("a compact figure has no box of its own", () => {
   expect(screen.getByRole("group", { name: "Total" })).not.toHaveClass("border");
   expect(screen.getByText("12.6")).toHaveClass("text-lg");
 });
+
+test("a warning takes the place of the trend, whatever the height of the window", () => {
+  const figure = (warning: { text: string; tone: "warn" } | null) => (
+    <Figure caption="Flow" value="—" spark={[1, 2]} warning={warning} />
+  );
+  const { container, rerender } = render(figure({ text: "BELT SPEED NOT SET", tone: "warn" }));
+  expect(container.querySelector("svg")).toHaveClass("hidden");
+  rerender(figure(null));
+  expect(container.querySelector("svg")).not.toHaveClass("hidden");
+});
+
+test("a compact figure is drawn smaller in a narrow window, so that its unit and the next one keep their room", () => {
+  render(<Figure compact caption="Belt speed" value="936000" unit="mm/h" />);
+  expect(screen.getByText("936000")).toHaveClass("narrow:text-md");
+});

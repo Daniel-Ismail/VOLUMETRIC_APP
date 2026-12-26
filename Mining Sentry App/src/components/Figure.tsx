@@ -13,7 +13,7 @@ export interface FigureProps {
   /** A muted line under the value. */
   sub?: ReactNode;
   tone?: Tone;
-  /** One of several inside a card: no box of its own, and a smaller value. */
+  /** One of several inside a card: no box of its own, and a smaller value, smaller still in a narrow window. */
   compact?: boolean;
   /** The trend below the value, with its colour. */
   spark?: ArrayLike<number> | null;
@@ -52,18 +52,18 @@ export function Figure({
       </div>
       {value !== undefined && (
         <div className={`flex min-w-0 items-baseline gap-2 whitespace-nowrap ${compact ? "min-h-8" : "min-h-10 short:min-h-8"}`}>
-          <span className={`num ${compact ? "text-lg leading-8" : "text-xl leading-10 short:leading-8"} font-semibold ${TONE_TEXT[tone]}`}>{value}</span>
+          <span className={`num ${compact ? "text-lg leading-8 narrow:text-md" : "text-xl leading-10 short:leading-8"} font-semibold ${TONE_TEXT[tone]}`}>{value}</span>
           {unit && <span className={`truncate text-muted ${compact ? "text-sm" : "text-md"}`}>{unit}</span>}
         </div>
       )}
       {/* The line shares the room of the trend, so a card with both is no higher than one with either. */}
       {sub && <p className="text-sm leading-4 text-muted short:-mt-1 short:text-xs short:leading-3">{sub}</p>}
-      {/* Where there is little room the warning takes the place of the trend. */}
+      {/* A warning takes the place of the trend, so that the card does not grow with it. */}
       {spark && (
         <Sparkline
           values={spark}
           colour={sparkColour}
-          className={`${sub ? "h-4 short:-mt-0.5 short:h-2.5" : "h-9 short:h-5"} ${warning ? "short:hidden" : ""}`}
+          className={`${sub ? "h-4 short:-mt-0.5 short:h-2.5" : "h-9 short:h-5"} ${warning ? "hidden" : ""}`}
         />
       )}
       {warning && (

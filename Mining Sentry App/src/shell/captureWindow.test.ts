@@ -1,4 +1,4 @@
-import { domToPng } from "modern-screenshot";
+import { domToPng, type Options } from "modern-screenshot";
 import { captureWindow } from "./captureWindow";
 
 vi.mock("modern-screenshot", () => ({ domToPng: vi.fn() }));
@@ -45,4 +45,16 @@ test("no timer is left behind by a drawing that is done", async () => {
   draw.mockResolvedValue("data:image/png;base64,V0lO");
   await captureWindow();
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test("scrolled areas are drawn as they stand, and the button that asked is not greyed", async () => {
+  draw.mockResolvedValue("data:image/png;base64,V0lO");
+  await captureWindow();
+  const { features, onCloneNode } = (draw.mock.calls[0] as unknown as [Node, Options])[1];
+  expect(features).toMatchObject({ restoreScrollPosition: true });
+  const copy = document.createElement("div");
+  copy.innerHTML = '<button data-snapshot-button style="opacity: 0.5"></button><button style="opacity: 0.5"></button>';
+  await onCloneNode!(copy);
+  // Another button that is off stays greyed.
+  expect([...copy.children].map((b) => (b as HTMLElement).style.opacity)).toEqual(["1", "0.5"]);
 });

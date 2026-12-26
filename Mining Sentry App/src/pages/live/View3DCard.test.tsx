@@ -36,6 +36,8 @@ test("the 3D card holds the switches, the camera reset and the snapshot", async 
 
   // No second click until the app has answered.
   const snapshot = screen.getByRole("button", { name: "Snapshot" });
+  // By this mark the picture finds it.
+  expect(snapshot).toHaveAttribute("data-snapshot-button");
   fireEvent.click(snapshot);
   fireEvent.click(snapshot);
   expect(snapshot).toBeDisabled();

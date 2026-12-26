@@ -114,3 +114,33 @@ test("while the keys rest only Escape is heard", () => {
   unbind();
   expect(h.pause).toHaveBeenCalledTimes(1);
 });
+
+/** The window's keys heard while `el` has the focus. */
+function heard(el: HTMLElement): string[] {
+  const h = handlers();
+  const unbind = bindKeys(h);
+  document.body.append(el);
+  try {
+    for (const key of ["Escape", " ", "r", "1"]) press(el, key);
+  } finally {
+    unbind();
+    el.remove();
+  }
+  return Object.entries(h).filter(([, fn]) => vi.mocked(fn).mock.calls.length > 0).map(([name]) => name).sort();
+}
+
+function input(type: string): HTMLInputElement {
+  return Object.assign(document.createElement("input"), { type });
+}
+
+test("a slider, a checkbox and a list leave the window the keys they do not use", () => {
+  expect(heard(input("range"))).toEqual(["escape", "page", "pause", "resetView"]);
+  // Space ticks a checkbox.
+  expect(heard(input("checkbox"))).toEqual(["escape", "page", "resetView"]);
+  // A list opens on Space and picks by letters.
+  expect(heard(document.createElement("select"))).toEqual(["escape"]);
+});
+
+test.each(["text", "number", "time", "date", "datetime-local"])("a field of type %s keeps every key", (type) => {
+  expect(heard(input(type))).toEqual([]);
+});

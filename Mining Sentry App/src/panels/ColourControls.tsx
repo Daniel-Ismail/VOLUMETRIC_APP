@@ -11,8 +11,7 @@ import { useApp } from "../state/store";
 import { sendSettings } from "./sendSettings";
 import { RangeControls } from "./TopView";
 
-/** The palettes by name; the one that follows the theme has a shorter name, for the room on the line. */
-const PALETTES = PALETTE_ORDER.map((p) => ({ value: p, label: p === "AUTO" ? "By theme" : PALETTE_NAMES[p] }));
+const PALETTES = PALETTE_ORDER.map((p) => ({ value: p, label: PALETTE_NAMES[p] }));
 
 /** Takes the load's place now as the centre; the app reports it in the status line. */
 function setCentre(): Promise<void> {

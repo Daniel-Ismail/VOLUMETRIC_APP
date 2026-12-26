@@ -1,7 +1,8 @@
 // A page in a window of its own: a bar with its title and the window buttons, the page below it,
-// and what opens over it. The keys of the main window are not bound here.
+// and what opens over it. The keys of the main window are not bound here; only Escape closes a
+// question, as it does there.
 
-import { useLayoutEffect, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, type ComponentType } from "react";
 import { AlertsPage } from "../pages/alerts/AlertsPage";
 import { HistoryPage } from "../pages/history/HistoryPage";
 import { useApp } from "../state/store";
@@ -19,13 +20,24 @@ const VIEWS: Record<WindowPage, readonly [title: string, view: ComponentType]> =
 export function PageWindow({ page }: { page: WindowPage }) {
   const [title, Page] = VIEWS[page];
 
-  // The card maximised in the main window is that window's own.
+  // The store starts so in this window; the card maximised in the main window is that window's own.
   useLayoutEffect(() => {
     useApp.setState({ windowPage: page, maximised: {} });
     return () => useApp.setState({ windowPage: null });
   }, [page]);
 
   useAppStart();
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const { dialog, closeDialog } = useApp.getState();
+      if (e.key !== "Escape" || e.repeat || dialog === null) return;
+      e.preventDefault();
+      closeDialog();
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
 
   return (
     <div className="flex h-full min-h-[600px] min-w-[960px] flex-col bg-bg text-ink">

@@ -3,21 +3,9 @@
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
-import { typing } from "../lib/keys";
+import { keepsKey } from "../lib/keys";
 import { useApp } from "../state/store";
 import { boxKeys, useFocusInside } from "./useModal";
-
-/** The inputs that are moved or ticked, not typed into. */
-const NO_TEXT = ["range", "checkbox"];
-
-/**
- * A field that may hold a text not taken yet keeps Escape for itself; a list of choices, a slider
- * and a checkbox hold none.
- */
-function holdsText(target: EventTarget): boolean {
-  if (target instanceof HTMLInputElement && NO_TEXT.includes(target.type)) return false;
-  return typing(target) && !(target instanceof HTMLSelectElement);
-}
 
 export interface SheetProps {
   /** Shown while the store's `sheet` is this id. */
@@ -40,7 +28,7 @@ function SheetBox({ title, children, width = 560 }: Omit<SheetProps, "id">) {
 
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     // A dialog over the sheet goes first: the window's keys close it.
-    if (e.key === "Escape" && !e.repeat && !holdsText(e.target) && useApp.getState().dialog === null) {
+    if (e.key === "Escape" && !e.repeat && !keepsKey(e.target, e.key) && useApp.getState().dialog === null) {
       e.preventDefault();
       // The window's keys must not take the same press for the card behind.
       e.stopPropagation();

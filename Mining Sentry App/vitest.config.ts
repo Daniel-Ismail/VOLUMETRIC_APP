@@ -11,5 +11,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],
+    // A page in jsdom takes seconds on a slow machine.
+    testTimeout: 20000,
   },
 });

@@ -151,3 +151,39 @@ test("the numbers of the height do not come and go while the view trembles", () 
   }
   expect(changes).toBeGreaterThan(0);
 });
+
+test("the titles do not jump back and forth while the mouse trembles", () => {
+  // One pixel of the mouse turns the view by a whole turn over the height of the canvas.
+  const jumping: string[] = [];
+  let changes = 0;
+  for (const [width, height] of CANVASES) {
+    const step = 360 / height;
+    for (const elevation of [25, 37, 65]) {
+      let placement: Placement | undefined;
+      let layout: Layout | undefined;
+      const at = (azimuth: number) => {
+        const { eye } = turned(width, height, azimuth, elevation);
+        placement = axisPlacement(projectCorners(eye, extent, 0), placement);
+        layout = layoutLabels(eye, { extent, sx, half, unit: "mm" }, placement, layout);
+        const { across, travel, height: up } = layout.titles;
+        const axes = JSON.stringify(placement);
+        return { axes, titles: [across, travel, up].map((t) => t.choice).join(" ") };
+      };
+      let before = at(-180);
+      for (let n = 1; n < height; n++) {
+        const azimuth = -180 + n * step;
+        const now = at(azimuth);
+        // With an axis that changes its edge its title goes too.
+        if (now.titles !== before.titles && now.axes === before.axes) {
+          changes++;
+          // Back and forth over the place where a title has moved: it has settled by then.
+          const seen = [-step, 0, -step, 0].map((turn) => at(azimuth + turn).titles);
+          if (new Set(seen).size > 1) jumping.push(`${width}×${height}, ${azimuth.toFixed(1)}° at ${elevation}°: ${seen.join(" | ")}`);
+        }
+        before = at(azimuth);
+      }
+    }
+  }
+  expect(changes).toBeGreaterThan(0);
+  expect(jumping).toEqual([]);
+});

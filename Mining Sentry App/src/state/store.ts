@@ -5,8 +5,8 @@ import { create } from "zustand";
 import { decodeSnapshot } from "../backend/decode";
 import type { AppInfo, Backend, DashboardData, DataTab, ExportData, Settings, Snapshot, Tone } from "../backend/types";
 import type { PageId } from "../shell/pages";
-import { loadPageState, savePageState } from "../shell/persist";
-import type { WindowPage } from "../shell/windowParam";
+import { loadPageState, savePageState, type PageState } from "../shell/persist";
+import { pageWindowOf, type WindowPage } from "../shell/windowParam";
 
 /** At most this many snapshots a second. */
 const POLL_HZ = 15;
@@ -122,6 +122,13 @@ function keepPageState(state: AppState): void {
   if (state.windowPage === null) savePageState(state);
 }
 
+/** What this window starts with: the window of a page has no card maximised, whatever the main window keeps. */
+function startState(): Pick<AppState, "windowPage" | keyof PageState> {
+  const windowPage = pageWindowOf(window.location.search);
+  const kept = loadPageState();
+  return { windowPage, ...kept, ...(windowPage !== null && { maximised: {} }) };
+}
+
 /** What the export sheet tells of its exports before there is one. */
 const NO_EXPORT = { lastExport: null, exportError: null } satisfies Partial<AppState>;
 
@@ -132,8 +139,7 @@ export const useApp = create<AppState>()((set, get) => ({
   theme: "dark",
   resolvedTheme: "dark",
   toasts: [],
-  windowPage: null,
-  ...loadPageState(),
+  ...startState(),
   dataTab: "seconds",
   historyRange: "day",
   sheet: null,

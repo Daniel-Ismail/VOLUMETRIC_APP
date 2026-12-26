@@ -108,7 +108,7 @@ test("theme and palette choices send settings", async () => {
 
   const palette = within(screen.getByRole("group", { name: "Palette" }));
   expect(palette.getAllByRole("button").map((b) => b.textContent)).toEqual([
-    "THERMAL", "CLASSIC", "BLUE", "Auto (by theme)",
+    "THERMAL", "CLASSIC", "BLUE", "By theme",
   ]);
   await click(palette.getByRole("button", { name: "BLUE" }));
   expect(sent(invoke)).toEqual([{ theme: "system" }, { palette: "BLUE" }]);

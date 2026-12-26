@@ -305,3 +305,16 @@ test("an address that names a page without a window shows the main window", asyn
   expect(screen.getByRole("navigation", { name: "Pages" })).toBeInTheDocument();
   await screen.findByRole("button", { name: "Pause" });
 });
+
+test("Escape restores a maximised filter card after its slider was used", async () => {
+  render(<App />);
+  await screen.findByRole("button", { name: "Pause" });
+  act(() => useApp.setState({ page: "sensors", maximised: {}, sheet: null, dialog: null }));
+  const card = screen.getByRole("region", { name: "Outlier filter" });
+  fireEvent.click(within(card).getByRole("button", { name: "Maximise Outlier filter" }));
+  expect(card).toHaveAttribute("data-maximised");
+  const slider = within(card).getAllByRole("slider")[0];
+  slider.focus();
+  fireEvent.keyDown(slider, { key: "Escape" });
+  expect(card).not.toHaveAttribute("data-maximised");
+});

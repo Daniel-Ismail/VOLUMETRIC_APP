@@ -1,6 +1,7 @@
 // The window's keys: Space pause, R reset view, the digits the pages, M alerts, D history,
 // E export, A the adjust sheet, ? the shortcuts sheet, Escape closes a sheet or restores a card
-// (and is left alone when there is neither). Keys typed into a field are the field's.
+// (and is left alone when there is neither). Keys typed into a field are the field's; a slider,
+// a checkbox and a list keep only those they use.
 
 import { PAGES, type PageId } from "../shell/pages";
 
@@ -38,12 +39,20 @@ export const KEY_TABLE: readonly (readonly [key: string, action: string])[] = [
   ["Esc", "Close a sheet or restore a card"],
 ];
 
-/** The event comes from a place where keys are typed. */
-export function typing(target: EventTarget | null): boolean {
+/**
+ * `target` takes `key` for itself. A field for a text or a number takes every key, Escape too: it
+ * may hold a text not taken yet. A slider uses none of the window's keys, a checkbox only Space,
+ * and a list all but Escape, as letters pick from it.
+ */
+export function keepsKey(target: EventTarget | null, key: string): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+  if (target instanceof HTMLSelectElement) return key !== "Escape";
+  if (target instanceof HTMLInputElement) {
+    if (target.type === "range") return false;
+    return target.type !== "checkbox" || key === " ";
+  }
+  return target.tagName === "TEXTAREA";
 }
 
 /**
@@ -64,7 +73,7 @@ export function bindKeys(h: KeyHandlers, resting: () => boolean = () => false): 
 
   function onKey(e: KeyboardEvent) {
     if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
-    if (typing(e.target)) return;
+    if (keepsKey(e.target, e.key)) return;
     // Escape belongs to the shell only while it has something to close.
     if (e.key === "Escape") {
       if (h.escape() === true) e.preventDefault();

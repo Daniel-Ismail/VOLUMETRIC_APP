@@ -23,7 +23,13 @@ function View3DActions() {
       <Toggle label="Mesh" on={mesh} onChange={(on) => useApp.getState().setMesh(on)} />
       <Button onClick={() => useApp.getState().openSheet("adjust")}>Adjust</Button>
       <Button onClick={() => useApp.getState().requestResetView()}>Reset view</Button>
-      <Button variant="primary" disabled={pending.has("snapshot")} onClick={() => void run("snapshot", saveSnapshot)}>
+      {/* It is off while its own picture is taken; by the mark the picture shows it as it was. */}
+      <Button
+        variant="primary"
+        data-snapshot-button
+        disabled={pending.has("snapshot")}
+        onClick={() => void run("snapshot", saveSnapshot)}
+      >
         Snapshot
       </Button>
     </>
@@ -39,7 +45,7 @@ export function View3DCard({ className = "" }: { className?: string }) {
       page="live"
       title="Belt in 3D"
       subtitle={subtitle && <span title={subtitle}>{subtitle}</span>}
-      className={`short:gap-1 short:py-1.5 ${className}`}
+      className={`py-1.5! short:gap-1 ${className}`}
       actions={<View3DActions />}
     >
       <div className="relative min-h-0 flex-1">

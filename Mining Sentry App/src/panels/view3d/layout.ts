@@ -197,37 +197,50 @@ const PLACE_COST = 20;
 const OVERLAP_COST = 40;
 /** Touching a title or a name costs so much more (px). */
 const SETTLED_COST = 400;
-/** Another place has to be better by this (px), so that no text jumps back and forth. */
+/** Where nothing is clear, another place has to be better by this (px). */
 const HELD_BONUS = 10;
+/** A text whose place still does moves only to one that is clear by this much more (px): about what a mouse pixel turns. */
+const MOVE_ROOM = 6;
+/** The place a text has counts as clear while no more than this of its edge touches another (px). */
+const HELD_SLACK = 3;
 /** The free edge of the canvas (px). */
 const EDGE_PX = 1;
 /** Two texts that settle stay so far apart (px). */
 const APART_PX = 3;
 
+/** How deep `box`, larger by `room` on every side, lies in each of `taken` (px); only those it touches. */
+function overlaps({ left, right, top, bottom }: Box, taken: Box[], room = 0): { depth: number; settled?: boolean }[] {
+  const box = { left: left - room, right: right + room, top: top - room, bottom: bottom + room };
+  return taken.map((other) => ({ depth: depthOf(box, other), settled: other.settled })).filter(({ depth }) => depth > 0);
+}
+
 /**
  * The best of `places` for a text of `size`: moved onto the canvas where it would reach out of
- * it, clear of `taken`, and early in the list. Its box is then taken as well.
+ * it, clear of `taken`, and early in the list. Its box is then taken as well. A text stays where
+ * `held` has it while that is clear, unless a better place is clear with room to spare: so a
+ * mouse that trembles where a text has to move does not send it back and forth.
  */
 function settle(eye: Eye, places: Place[], size: Size, taken: Box[], held?: Spot): Spot {
-  let best: { cost: number; spot: Spot; box: Box } | undefined;
-  places.forEach(({ at, anchor }, choice) => {
+  const found = places.flatMap(({ at, anchor }, choice) => {
     const p = eye.project(at);
-    if (p.depth <= 0) return;
+    if (p.depth <= 0) return [];
     const box = boxAt(p, anchor, size);
     // Whole pixels, so that a text that stays where it is is not drawn anew.
     const dx = Math.ceil(Math.max(0, EDGE_PX - box.left)) - Math.ceil(Math.max(0, box.right - eye.width + EDGE_PX));
     const dy = Math.ceil(Math.max(0, EDGE_PX - box.top)) - Math.ceil(Math.max(0, box.bottom - eye.height + EDGE_PX));
     const moved = { left: box.left + dx, right: box.right + dx, top: box.top + dy, bottom: box.bottom + dy };
-    let cost = choice * PLACE_COST + Math.abs(dx) + Math.abs(dy) - (held?.choice === choice ? HELD_BONUS : 0);
-    for (const other of taken) {
-      const depth = depthOf(moved, other);
-      cost += OVERLAP_COST * depth + (other.settled && depth > 0 ? SETTLED_COST : 0);
-    }
-    if (best && best.cost <= cost) return;
+    const isHeld = held?.choice === choice;
+    let cost = choice * PLACE_COST + Math.abs(dx) + Math.abs(dy) - (isHeld ? HELD_BONUS : 0);
+    for (const { depth, settled } of overlaps(moved, taken, isHeld ? -HELD_SLACK : 0)) cost += OVERLAP_COST * depth + (settled ? SETTLED_COST : 0);
     const shifted: Anchor = dx || dy ? [anchor[0] - dx / size.width, anchor[1] + dy / size.height] : anchor;
-    best = { cost, spot: { at, anchor: shifted, choice }, box: moved };
+    return [{ cost, spot: { at, anchor: shifted, choice }, box: moved }];
   });
-  if (!best) return { ...places[0], choice: 0 };
+  if (found.length === 0) return { ...places[0], choice: 0 };
+  const now = found.find(({ spot }) => spot.choice === held?.choice);
+  const stays = now !== undefined && overlaps(now.box, taken, -HELD_SLACK).length === 0;
+  const best = found
+    .filter((f) => !stays || f === now || overlaps(f.box, taken, MOVE_ROOM).length === 0)
+    .reduce((a, b) => (b.cost < a.cost ? b : a));
   const { left, right, top, bottom } = best.box;
   taken.push({ left: left - APART_PX, right: right + APART_PX, top: top - APART_PX, bottom: bottom + APART_PX, settled: true });
   return best.spot;
