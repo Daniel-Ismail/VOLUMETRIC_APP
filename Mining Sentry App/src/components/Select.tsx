@@ -5,6 +5,8 @@ export interface SelectOption<T extends string> {
 
 export interface SelectProps<T extends string> {
   label?: string;
+  /** The list's accessible name when it has no visible label. */
+  "aria-label"?: string;
   value: T;
   options: readonly SelectOption<T>[];
   onChange(value: T): void;
@@ -13,11 +15,14 @@ export interface SelectProps<T extends string> {
 }
 
 /** A drop-down list of fixed choices. */
-export function Select<T extends string>({ label, value, options, onChange, disabled, className = "" }: SelectProps<T>) {
+export function Select<T extends string>({
+  label, "aria-label": ariaLabel, value, options, onChange, disabled, className = "",
+}: SelectProps<T>) {
   return (
     <label className={`inline-flex flex-col gap-1 ${className}`}>
       {label && <span className="text-xs font-semibold tracking-wide text-muted">{label}</span>}
       <select
+        aria-label={ariaLabel}
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value as T)}

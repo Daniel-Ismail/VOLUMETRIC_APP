@@ -4,7 +4,7 @@
 //
 // The page is served beforehand (`npm run build`, then `npx vite preview --port 4173`); this
 // script starts nothing. The files are named <theme>-<page>-<width>x<height>.png. It fails when
-// a request leaves the page's origin or the console reports an error.
+// a request leaves the page's origin, the console reports an error or the Live page scrolls.
 
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -19,6 +19,8 @@ const SMALLEST = { width: 1280, height: 720 };
 const SETTLE_MS = 2000;
 /** Long enough for the next snapshot, short enough that the warning's toast is still up. */
 const WARNING_MS = 700;
+/** Long enough for the toast of a warning to be gone. */
+const TOAST_GONE_MS = 7000;
 /** A browser installed beforehand; without it playwright takes its own. */
 const CHROMIUM = "/opt/pw-browsers/chromium";
 
@@ -34,6 +36,7 @@ const origin = new URL(url).origin;
 const requests = new Set();
 const foreign = new Set();
 const errors = [];
+const scrolling = [];
 
 /** Notes what `page` asks for and what goes wrong in it. */
 function watch(page) {
@@ -73,11 +76,19 @@ async function open({ page }, title) {
   await page.locator('nav[aria-label="Pages"]').getByRole("button", { name: title }).click();
 }
 
+/** A picture of the Live page, which has to fit the window as it is. */
+async function liveShot(at, name, settle) {
+  await shot(at, name, settle);
+  const over = await at.page.locator("main").evaluate((el) => el.scrollHeight - el.clientHeight);
+  const { width, height } = at.page.viewportSize();
+  if (over > 0) scrolling.push(`${at.theme}-${name} at ${width}x${height}: ${over} px`);
+}
+
 /** The page as it opens; the Data page, which keeps its tab, on the first one. */
 async function plainPage(at, title) {
   await open(at, title);
   if (title.startsWith("Data")) await at.page.getByRole("tab").first().click();
-  await shot(at, title.toLowerCase());
+  await (title === "Live" ? liveShot : shot)(at, title.toLowerCase());
 }
 
 /** The lower end of a page that is taller than the window. */
@@ -179,6 +190,27 @@ async function maximised3D(at) {
   await button(at.page, "Restore").click();
 }
 
+/** Types a wander limit (mm) on the Settings page; gives back the one before. */
+async function wanderLimit(at, mm) {
+  await open(at, "Settings");
+  const field = at.page.getByLabel(/^Wander limit/);
+  const before = await field.inputValue();
+  await field.fill(mm);
+  await field.press("Enter");
+  await open(at, "Live");
+  return before;
+}
+
+/** The Live page while the load lies outside the wander limit: the simulated load is always more than 1 mm off. */
+async function wander(at) {
+  const warning = at.page.getByRole("region", { name: "From above" }).getByRole("status").filter({ hasText: "BELT WANDER" });
+  const before = await wanderLimit(at, "1");
+  await warning.waitFor();
+  await liveShot(at, "live-wander", TOAST_GONE_MS);
+  await wanderLimit(at, before);
+  await warning.waitFor({ state: "detached" });
+}
+
 /** A warning as it begins: a typed belt speed of 0 is none. Taken while its toast is up. */
 async function noSpeed(at) {
   const { page } = at;
@@ -234,8 +266,10 @@ try {
 
     await page.setViewportSize(SMALLEST);
     for (const title of titles) await plainPage(at, title);
+    await wander(at);
 
     await page.setViewportSize(FULL);
+    await wander(at);
     await noSpeed(at);
     await chosenTheme(at);
     await context.close();
@@ -250,5 +284,6 @@ try {
 console.log(`${requests.size} addresses asked for, all told`);
 if (foreign.size) console.error(["requests outside the page's origin:", ...foreign].join("\n  "));
 if (errors.length) console.error(["errors:", ...errors].join("\n  "));
+if (scrolling.length) console.error(["the Live page scrolls:", ...scrolling].join("\n  "));
 if (failure) console.error(failure);
-process.exit(failure || foreign.size || errors.length ? 1 : 0);
+process.exit(failure || scrolling.length || foreign.size || errors.length ? 1 : 0);

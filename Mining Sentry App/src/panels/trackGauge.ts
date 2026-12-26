@@ -25,8 +25,8 @@ export function gaugeFromTrack(track: TrackHead): DashboardData["gauge"] {
   };
 }
 
-/** The swing, when there is one, and the two limits, as lengths in the display unit. */
+/** The swing, when there is one, and the two limits, as lengths in the display unit, named at the end. */
 export function trackLimitsText({ pp_mm, max_mm, wobble_mm }: TrackHead, unit: Unit): string {
   const swing = pp_mm === null ? "" : `swing ±${ulen(pp_mm / 2, unit)} · `;
-  return `${swing}limits wander ${ulen(max_mm, unit)} · wobble ${ulen(wobble_mm, unit)}`;
+  return `${swing}limits wander ${ulen(max_mm, unit)} · wobble ${ulen(wobble_mm, unit)} ${unit}`;
 }

@@ -1,8 +1,8 @@
-import { act, render } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import type { Snapshot } from "../backend/types";
 import { followTheme, TOKENS } from "../lib/theme";
 import { useApp } from "../state/store";
-import { drawTopView, TopViewMap } from "./TopView";
+import { ColourBar, colourBarTicks, drawTopView, TopViewMap } from "./TopView";
 import { fixtureSnapshot, mockSettings } from "./testing";
 
 /** Every stroke colour set on a recording context, in order. */
@@ -115,4 +115,26 @@ test("with the theme set to system, a system flip redraws the map in the new col
     stop();
     vi.unstubAllGlobals();
   }
+});
+
+test("the colour bar's ticks are the ends, the middle and the quarters in the display unit", () => {
+  expect(colourBarTicks(0, 800, "mm")).toEqual(["0", "200", "400", "600", "800"]);
+  expect(colourBarTicks(0, 800, "cm")).toEqual(["0.0", "20.0", "40.0", "60.0", "80.0"]);
+  expect(colourBarTicks(100, 500, "mm")).toEqual(["100", "200", "300", "400", "500"]);
+});
+
+test("the colour bar shows its ticks, the unit, and AUTO while the range follows the load", async () => {
+  const settings = await mockSettings({ units: "cm", range_auto: true });
+  useApp.setState({ snapshot: fixtureSnapshot() });
+  useApp.getState().setSettings(settings);
+  useApp.getState().setRange(0, 800);
+  render(<ColourBar />);
+
+  const bar = within(screen.getByRole("group", { name: "object height (cm)" }));
+  for (const t of ["0.0", "20.0", "40.0", "60.0", "80.0", "cm"]) expect(bar.getByText(t)).toBeInTheDocument();
+  const badge = bar.getByText("AUTO");
+  expect(bar.getByTitle("the range follows the load")).toContainElement(badge);
+
+  act(() => useApp.getState().setSettings({ ...settings, range_auto: false }));
+  expect(bar.queryByText("AUTO")).toBeNull();
 });

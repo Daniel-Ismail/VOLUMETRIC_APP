@@ -3,6 +3,7 @@
 
 import { useEffect, useRef } from "react";
 import type { Settings, Snapshot } from "../backend/types";
+import { Chip } from "../components/Chip";
 import { NumberField } from "../components/NumberField";
 import { Toggle } from "../components/Toggle";
 import { chartFont } from "../lib/chartAxes";
@@ -10,7 +11,7 @@ import { g6 } from "../lib/format";
 import { BLOCKED_COLOUR, colorAt, paletteStops, resolvePalette, type PaletteName } from "../lib/palette";
 import { themeColour } from "../lib/theme";
 import { niceTicks } from "../lib/ticks";
-import { fmtIn, fromDisplayLength, UNITS, type Unit } from "../lib/units";
+import { fmtIn, fromDisplayLength, ulen, UNITS, type Unit } from "../lib/units";
 import { useSize } from "../lib/useSize";
 import { useApp, type ResolvedTheme } from "../state/store";
 import { sendSettings } from "./sendSettings";
@@ -191,15 +192,39 @@ function useHeightScale() {
   return { palette: resolvePalette(setting, theme === "dark"), theme, range, unit };
 }
 
-/** The colour bar: the palette between the ends of the applied range. */
+/** Where the colour bar has its ticks, as shares of its length. */
+const BAR_TICKS = [0, 0.25, 0.5, 0.75, 1];
+
+/** The heights at the colour bar's ticks between `lo_mm` and `hi_mm`, in the display unit. */
+export function colourBarTicks(lo_mm: number, hi_mm: number, unit: Unit): string[] {
+  return BAR_TICKS.map((t) => ulen(lo_mm + t * (hi_mm - lo_mm), unit));
+}
+
+/** A tick's label stands centred under its place; the first and the last stay within the bar. */
+function tickShift(share: number): string {
+  if (share === 0) return "";
+  return share === 1 ? "-translate-x-full" : "-translate-x-1/2";
+}
+
+/** The colour bar: the palette over the applied range with its ticks, and AUTO while the range is automatic. */
 export function ColourBar() {
   const { palette, range: [lo, hi], unit } = useHeightScale();
+  const auto = useApp((s) => s.settings?.range_auto ?? s.snapshot?.range.auto ?? false);
   const stops = paletteStops(palette).map(([t, c]) => `${c} ${t * 100}%`).join(", ");
   return (
-    <div role="group" aria-label={`object height (${unit})`} className="flex shrink-0 items-center gap-2 text-xs text-muted">
-      <span className="num">{fmtIn(lo, unit)}</span>
-      <div className="h-2 flex-1 rounded-sm" style={{ background: `linear-gradient(to right, ${stops})` }} />
-      <span className="num">{`${fmtIn(hi, unit)} ${unit}`}</span>
+    <div role="group" aria-label={`object height (${unit})`} className="flex shrink-0 items-end gap-1 text-xs leading-4 text-muted">
+      <div className="min-w-0 flex-1">
+        <div className="h-2 rounded-sm" style={{ background: `linear-gradient(to right, ${stops})` }} />
+        <div className="num relative h-4">
+          {colourBarTicks(lo, hi, unit).map((text, i) => (
+            <span key={i} className={`absolute ${tickShift(BAR_TICKS[i])}`} style={{ left: `${BAR_TICKS[i] * 100}%` }}>
+              {text}
+            </span>
+          ))}
+        </div>
+      </div>
+      <span>{unit}</span>
+      {auto && <Chip text="AUTO" tone="accent" title="the range follows the load" />}
     </div>
   );
 }
@@ -242,11 +267,13 @@ export function TopViewMap() {
 }
 
 /** The colour range: its ends, and AUTO, which takes the top from the data. */
-export function RangeControls({ autoPending, onAuto }: {
+export function RangeControls({ autoPending, onAuto, inline = false }: {
   /** AUTO takes no second click until the settings are back. */
   autoPending: boolean;
   /** AUTO was switched: the settings change to send. */
   onAuto(patch: Partial<Settings>): void;
+  /** On one line with other controls, under the colour bar: no heading, and the names are not shown. */
+  inline?: boolean;
 }) {
   const settings = useApp((s) => s.settings);
   const { range: [lo, hi], unit } = useHeightScale();
@@ -276,32 +303,38 @@ export function RangeControls({ autoPending, onAuto }: {
 
   const maxMm = 10 * settings.belt_height;
   const f = UNITS[unit].f;
+  const named = (name: string) =>
+    inline
+      ? { "aria-label": name, title: `Colour range, ${name.toLowerCase()} (${unit})`, className: "w-14 [&_input]:px-1" }
+      : { label: name, className: "w-16" };
   return (
     <div className="flex flex-col gap-1">
-      <span className="text-xs font-semibold tracking-wide text-muted">{`Colour range (${unit})`}</span>
-      <div className="flex items-end gap-2">
+      {!inline && (
+        <span className="text-xs font-semibold tracking-wide text-muted">{`Colour range (${unit})`}</span>
+      )}
+      <div className={inline ? "flex items-center gap-1" : "flex items-end gap-2"}>
         <NumberField
-          label="From"
+          {...named("From")}
           value={lo}
           format={(mm) => fmtIn(mm, unit)}
           min={0}
           max={maxMm / f}
           onCommit={commitFrom}
-          className="w-16"
         />
+        {inline && <span aria-hidden="true" className="text-xs text-muted">–</span>}
         <NumberField
-          label="To"
+          {...named("To")}
           value={hi}
           format={(mm) => fmtIn(mm, unit)}
           min={1 / f}
           max={maxMm / f}
           onCommit={commitTo}
-          className="w-16"
         />
         <Toggle
           label="Auto"
           on={settings.range_auto}
           disabled={autoPending}
+          className={inline ? "ml-0.5 px-2!" : ""}
           // Turning AUTO off keeps the top it had chosen.
           onChange={(on) => onAuto(on ? { range_auto: true } : { range_auto: false, range: [settings.range[0], hi] })}
         />

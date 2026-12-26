@@ -135,7 +135,7 @@ export default function App() {
       <TitleBar />
       <div className="flex min-h-0 flex-1">
         <Sidebar />
-        <main ref={main} className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
+        <main ref={main} className="min-h-0 min-w-0 flex-1 overflow-auto p-4 short:py-2">
           <Page />
         </main>
       </div>

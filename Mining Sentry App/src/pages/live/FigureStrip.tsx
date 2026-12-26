@@ -101,7 +101,7 @@ function Total({ snap }: { snap: Snapshot }) {
       unit={mass ? `${total.unit} · ${mass} ${UNITS[unit].mass[0]}` : total.unit}
       action={<Button onClick={() => useApp.getState().confirm(RESET_TOTAL)}>Reset</Button>}
     >
-      <p className="text-sm text-muted">
+      <p className="text-sm text-muted short:text-xs">
         <Named name="Peak" text={`${peak} ${unit}`} /> · <Named name="Mean" text={`${mean} ${unit}`} /> ·{" "}
         <Named name="Occupied" text={`${occupied} %`} />
       </p>

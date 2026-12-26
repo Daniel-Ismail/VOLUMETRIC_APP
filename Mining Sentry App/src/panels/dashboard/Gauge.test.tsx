@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import type { DashboardData } from "../../backend/types";
 import { Gauge } from "./Gauge";
 
@@ -27,4 +27,13 @@ test("the marker and the swing band show only with a load on the belt", () => {
   expect(container.querySelector('[data-part="swing"]')).toBeNull();
   expect(container).toHaveTextContent("no load on the belt");
   expect(container.querySelectorAll('[data-part="limit"]')).toHaveLength(2);
+});
+
+test("the compact gauge is the strip alone", () => {
+  const { container } = render(<Gauge gauge={OK} label="Belt tracking" compact />);
+  expect(screen.getByRole("img", { name: "Belt tracking" })).toBeInTheDocument();
+  expect(container.querySelector('[data-part="marker"]')).not.toBeNull();
+  expect(container.querySelector('[data-part="swing"]')).not.toBeNull();
+  expect(container.querySelectorAll('[data-part="limit"]')).toHaveLength(2);
+  expect(container).toHaveTextContent(/^$/);
 });

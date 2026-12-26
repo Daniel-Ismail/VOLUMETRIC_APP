@@ -41,9 +41,9 @@ export function Figure({
         <span className="truncate">{caption}</span>
         {qualifier && <span className="shrink-0">{qualifier}</span>}
       </div>
-      <div className={`flex items-center gap-2 ${compact ? "min-h-8" : "min-h-10"}`}>
+      <div className={`flex items-center gap-2 ${compact ? "min-h-8" : "min-h-10 short:min-h-8"}`}>
         <span className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-          <span className={`num ${compact ? "text-lg leading-8" : "text-xl leading-10"} font-semibold ${TONE_TEXT[tone]}`}>{value}</span>
+          <span className={`num ${compact ? "text-lg leading-8" : "text-xl leading-10 short:leading-8"} font-semibold ${TONE_TEXT[tone]}`}>{value}</span>
           {unit && <span className={`truncate text-muted ${compact ? "text-sm" : "text-md"}`}>{unit}</span>}
         </span>
         {action && <span className="ml-auto shrink-0">{action}</span>}

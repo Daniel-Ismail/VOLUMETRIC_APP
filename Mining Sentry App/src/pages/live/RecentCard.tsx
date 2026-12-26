@@ -14,7 +14,7 @@ export function RecentCard({ className = "" }: { className?: string }) {
       id="recent"
       page="live"
       title="Recent"
-      className={`py-1 ${className}`}
+      className={`py-1 short:py-0 ${className}`}
       subtitle={
         events.length === 0 ? (
           "No events yet"

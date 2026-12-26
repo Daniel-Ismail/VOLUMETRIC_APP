@@ -4,6 +4,8 @@ export interface NumberFieldProps {
   label?: string;
   /** The field's accessible name when it has no visible label. */
   "aria-label"?: string;
+  /** What the field is for, shown while the pointer rests on it. */
+  title?: string;
   /** The value shown; null shows an empty field. */
   value: number | null;
   /** How the value is written in the field. */
@@ -58,7 +60,7 @@ export function parseNumber(text: string): number | null {
  * parse or lies outside min..max is refused and the old value comes back.
  */
 export function NumberField({
-  label, "aria-label": ariaLabel, value, format = String, onCommit, onRefuse, onText, commitOnBlur = true, allowEmpty = false,
+  label, "aria-label": ariaLabel, title, value, format = String, onCommit, onRefuse, onText, commitOnBlur = true, allowEmpty = false,
   waiting = false, revision, min, max, unit, disabled, className = "",
 }: NumberFieldProps) {
   const shown = value === null ? "" : format(value);
@@ -112,7 +114,7 @@ export function NumberField({
   }
 
   return (
-    <label className={`inline-flex flex-col gap-1 ${className}`}>
+    <label title={title} className={`inline-flex flex-col gap-1 ${className}`}>
       {label && <span className="whitespace-pre text-xs font-semibold tracking-wide text-muted">{label}</span>}
       <span className="inline-flex items-center gap-1">
         <input

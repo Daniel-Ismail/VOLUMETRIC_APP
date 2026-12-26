@@ -22,7 +22,14 @@ const BAND_Y = 7;
 const BAND_H = 18;
 const MARK_Y = 16;
 
-export function Gauge({ gauge, label = "BELT TRACKING gauge" }: { gauge: DashboardData["gauge"]; label?: string }) {
+export interface GaugeProps {
+  gauge: DashboardData["gauge"];
+  label?: string;
+  /** The strip alone, where the tracking's text stands beside the gauge already. */
+  compact?: boolean;
+}
+
+export function Gauge({ gauge, label = "BELT TRACKING gauge", compact = false }: GaugeProps) {
   /** The x range in the display unit, kept between updates; the viewer starts at ±100. */
   const [[lo, hi], setRange] = useState<[number, number]>([-100, 100]);
   useEffect(() => setRange((r) => fitRange(r, -gauge.reach, gauge.reach, true)), [gauge.reach]);
@@ -61,11 +68,13 @@ export function Gauge({ gauge, label = "BELT TRACKING gauge" }: { gauge: Dashboa
           />
         )}
       </svg>
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="shrink-0 text-muted">◄ LEFT</span>
-        <span className={`min-w-0 text-center whitespace-pre-wrap font-semibold ${TONE_TEXT[gauge.tone]}`}>{gauge.text}</span>
-        <span className="shrink-0 text-muted">RIGHT ►</span>
-      </div>
+      {!compact && (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="shrink-0 text-muted">◄ LEFT</span>
+          <span className={`min-w-0 text-center whitespace-pre-wrap font-semibold ${TONE_TEXT[gauge.tone]}`}>{gauge.text}</span>
+          <span className="shrink-0 text-muted">RIGHT ►</span>
+        </div>
+      )}
     </div>
   );
 }

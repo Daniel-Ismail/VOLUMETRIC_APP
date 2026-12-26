@@ -51,10 +51,10 @@ test.each([
 
 test("the limits text is written in the display unit", () => {
   const track = head({ pp_mm: 374 });
-  expect(trackLimitsText(track, "mm")).toBe("swing ±187 · limits wander 50 · wobble 30");
-  expect(trackLimitsText(track, "cm")).toBe("swing ±18.7 · limits wander 5.0 · wobble 3.0");
+  expect(trackLimitsText(track, "mm")).toBe("swing ±187 · limits wander 50 · wobble 30 mm");
+  expect(trackLimitsText(track, "cm")).toBe("swing ±18.7 · limits wander 5.0 · wobble 3.0 cm");
 });
 
 test("without a swing the limits stand alone", () => {
-  expect(trackLimitsText(head({ pp_mm: null }), "mm")).toBe("limits wander 50 · wobble 30");
+  expect(trackLimitsText(head({ pp_mm: null }), "mm")).toBe("limits wander 50 · wobble 30 mm");
 });
