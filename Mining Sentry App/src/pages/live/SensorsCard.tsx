@@ -30,7 +30,7 @@ export function SensorsCard({ className = "" }: { className?: string }) {
       id="sensors"
       page="live"
       title="Sensors"
-      className={`gap-1! py-1.5! ${className}`}
+      className={`gap-1! py-1.5! short:py-1! ${className}`}
       bodyClassName="overflow-auto"
       actions={
         <>
@@ -61,7 +61,7 @@ export function SensorsCard({ className = "" }: { className?: string }) {
         })}
       </ul>
       {together.length > 0 && (
-        <p className="-mt-1 text-xs leading-4 text-muted short:-mt-2 short:leading-3">
+        <p className="-mt-1 text-xs leading-4 text-muted short:-mt-2">
           {together.map(([name, , text], i) => (
             <Fragment key={name}>
               {i > 0 && " · "}

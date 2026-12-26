@@ -4,8 +4,8 @@
 //
 // The page is served beforehand (`npm run build`, then `npx vite preview --port 4173`); this
 // script starts nothing. The files are named <theme>-<page>-<width>x<height>.png. It fails when
-// a request leaves the page's origin, the console reports an error, the Live page scrolls or its
-// profile is too low to read.
+// a request leaves the page's origin, the console reports an error, the Live page or its Sensors
+// card scrolls or its profile is too low to read.
 
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -88,6 +88,13 @@ async function liveShot(at, name, settle) {
   const { width, height } = at.page.viewportSize();
   const where = `${at.theme}-${name} at ${width}x${height}`;
   if (over > 0) misfits.push(`${where} scrolls by ${over} px`);
+  const sensors = await at.page
+    .getByRole("region", { name: "Sensors", exact: true })
+    .locator("ul")
+    .evaluate((ul) => ({ content: ul.parentElement.scrollHeight, room: ul.parentElement.clientHeight }));
+  if (sensors.content > sensors.room) {
+    misfits.push(`${where}: the sensors take ${sensors.content} px, their card has ${sensors.room}`);
+  }
   const least = name === "live" ? LEAST_PLOT[height] : undefined;
   if (least === undefined) return;
   const plot = await at.page.getByRole("region", { name: "Profile across the belt" }).locator(".u-over").boundingBox();
@@ -257,7 +264,7 @@ async function noSpeed(at) {
   await speed.press("Enter");
   await page.keyboard.press("Escape");
   await page.getByRole("status").filter({ hasText: "BELT SPEED NOT SET" }).first().waitFor();
-  await shot(at, "no-speed", WARNING_MS);
+  await liveShot(at, "no-speed", WARNING_MS);
 }
 
 /** The buttons of the Settings page win over the system's colour scheme. */
@@ -314,6 +321,9 @@ try {
     await page.setViewportSize(FULL);
     await wander(at);
     await noSpeed(at);
+    await page.setViewportSize(SMALLEST);
+    await liveShot(at, "no-speed");
+    await page.setViewportSize(FULL);
     await chosenTheme(at);
     await context.close();
   }

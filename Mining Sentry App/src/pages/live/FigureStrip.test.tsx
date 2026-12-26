@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { backend } from "../../backend";
 import type { Snapshot } from "../../backend/types";
 import { fixtureSnapshot, mockSettings } from "../../panels/testing";
@@ -156,24 +156,48 @@ test("the flow carries its mass with a density, and only then", () => {
   expect(figure("Flow").queryByText(/t\/h/)).toBeNull();
 });
 
-test("the belt speed says the direction and the measured speed with its spread", () => {
-  const measured = (direction: string, meas_mms: number | null, spd_text: string, var_text: string) =>
-    act(() => {
-      const snap = fixtureSnapshot();
-      snap.speed = { ...snap.speed, direction, meas_mms };
-      snap.belt = { ...snap.belt, spd_text, var_text };
-      useApp.setState({ snapshot: snap });
+describe("the line under the belt speed", () => {
+  /** Shows the strip with the speed and belt heads changed, in mm/h; gives back the line. */
+  function line(speed: Partial<Snapshot["speed"]>, belt: Partial<Snapshot["belt"]> = {}) {
+    show((s) => {
+      s.unit = "mm";
+      s.tbase = "h";
+      s.speed = { ...s.speed, direction: "▲ FORWARD", meas_mms: 250, live: null, ...speed };
+      s.belt = { ...s.belt, differs: false, spd_text: "900,000", var_text: "", ...belt };
     });
-  render(<FigureStrip />);
-  const sub = () => screen.getByRole("group", { name: "Belt speed" }).querySelector("p")?.textContent;
-  measured("▲ FORWARD", 250, "900,000", "±12");
-  expect(sub()).toBe("▲ FORWARD · measured 900,000 ±12");
-  measured("■ STOPPED", 0, "0", "");
-  expect(sub()).toBe("■ STOPPED · measured 0");
-  measured("▲ FORWARD", null, "—", "±12");
-  expect(sub()).toBe("▲ FORWARD");
-  measured("—", null, "—", "");
-  expect(sub()).toBeUndefined();
+    return screen.getByRole("group", { name: "Belt speed" }).querySelector("p:not([role])")?.textContent;
+  }
+
+  test("from the sensors: the measured speed with its spread", () => {
+    expect(line({ mode: "sensors", live: [250, 5] }, { var_text: "±18,000" })).toBe("▲ FORWARD · measured 900,000 ±18,000");
+  });
+
+  test("from the board: the board's speed with its spread, not the measured one", () => {
+    expect(line({ mode: "board", live: [260, 5] }, { var_text: "±18,000" })).toBe("▲ FORWARD · board 936,000 ±18,000");
+  });
+
+  test("a board that says the belt stands is 0, a silent one is left out", () => {
+    expect(line({ mode: "board", live: [0, 0] })).toBe("▲ FORWARD · board 0");
+    cleanup();
+    expect(line({ mode: "board", live: null })).toBe("▲ FORWARD");
+  });
+
+  test("typed: the measured speed without a spread", () => {
+    expect(line({ mode: "manual" }, { var_text: "±18,000" })).toBe("▲ FORWARD · measured 900,000");
+  });
+
+  test("only what is known", () => {
+    expect(line({ mode: "manual", meas_mms: null }, { spd_text: "—" })).toBe("▲ FORWARD");
+    cleanup();
+    expect(line({ mode: "manual", meas_mms: null, direction: "—" }, { spd_text: "—" })).toBeUndefined();
+  });
+
+  test("the measured speed stands once while it differs: in the warning", () => {
+    expect(line({ mode: "manual" }, { differs: true })).toBe("▲ FORWARD");
+    expect(figure("Belt speed").getByRole("status")).toHaveTextContent("measured 900,000 · DIFFERS");
+    cleanup();
+    expect(line({ mode: "board", live: [260, 5] }, { differs: true, var_text: "±18,000" })).toBe("▲ FORWARD · board 936,000 ±18,000");
+  });
 });
 
 test("the height card shows the peak in its colour, the mean and the share occupied", () => {

@@ -28,12 +28,23 @@ function scaled(values: ArrayLike<number> | undefined, k: number): number[] | nu
   return values ? Array.from(values, (v) => v * k) : null;
 }
 
-/** The direction the load moves in and its measured speed with the spread; null while neither is known. */
-function movement({ speed, belt }: Snapshot): string | null {
-  const parts: string[] = [];
-  if (speed.direction !== "—") parts.push(speed.direction);
-  if (speed.meas_mms !== null) parts.push(`measured ${belt.spd_text} ${belt.var_text}`.trimEnd());
-  return parts.join(" · ") || null;
+/** The speed read beside the one in force: the board's own in BOARD, else the one the sensors measure. */
+function readSpeed({ speed, belt, unit, tbase }: Snapshot): string | null {
+  // The spread is that of the selected source; a typed speed has none.
+  if (speed.mode === "board") {
+    if (speed.live === null) return null;
+    const board = withSeparators(speedText(speed.live[0], unit as Unit, tbase)) || "0";
+    return `board ${board} ${belt.var_text}`.trimEnd();
+  }
+  // While it differs, the warning says the measured speed.
+  if (speed.meas_mms === null || belt.differs) return null;
+  return `measured ${belt.spd_text} ${speed.mode === "sensors" ? belt.var_text : ""}`.trimEnd();
+}
+
+/** The direction the load moves in and the speed read; null while neither is known. */
+function movement(snap: Snapshot): string | null {
+  const { direction } = snap.speed;
+  return [direction === "—" ? null : direction, readSpeed(snap)].filter(Boolean).join(" · ") || null;
 }
 
 function Volume({ snap, colour }: { snap: Snapshot; colour: string }) {
