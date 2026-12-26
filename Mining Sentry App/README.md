@@ -84,7 +84,7 @@ History and Alerts also open in a window of their own (Open in a window), beside
 
 | Page | What it shows |
 | --- | --- |
-| Live | The volume on the belt, the flow, the belt speed and the total; the belt in 3D, from above and as a profile across; the state of each sensor and the last events. The button on the speed figure opens the speed settings. |
+| Live | Five figures: the volume on the belt, the flow, the belt speed, the height of the load (peak, mean and the share of the belt it covers) and the total; the belt in 3D, from above with the gauge of the belt tracking under it, and as a profile across; the state of each sensor with the volume it sees, and the last events. The button on the speed figure opens the speed settings. |
 | Sensors | A card per sensor with the map of its zones and its figures, its raw distances, its tare and Set aside; how the sensors are joined where they overlap; the outlier filter, the tare test and the serial console. |
 | Data | Every stored row as a table: seconds, minutes, hours, days, events, warnings and recordings. |
 | History | The volume per minute, hour or day with its running sum, the key figures, the trends of the last ten minutes and the belt tracking. |
@@ -94,7 +94,9 @@ History and Alerts also open in a window of their own (Open in a window), beside
 Four sheets slide in from the right over any page: Connection (click the link in the title
 bar), Export (the Export button or E), Adjust (the Adjust button of the 3D view or A), which holds
 the colour, filter, belt and units controls, and Keyboard shortcuts (?). The tare of a sensor opens in
-a sheet of its own from the Sensors page.
+a sheet of its own from the Sensors page. The Sensors card of the Live page opens two more: Raw values,
+the distances of every sensor side by side, and Tare, the tare of every sensor side by side, to look
+at and to edit.
 
 To try the program without the board, press Demo in the Connection sheet (or start it with
 `--demo`): it shows a simulated belt. For the board, connect it by USB, choose its COM port in
@@ -103,9 +105,25 @@ the Connection sheet (Scan looks again) and press Connect. The link then reads
 connect and fill as data arrives. The volume is counted only while a belt speed is in force:
 typed (MANUAL), sent by the board (BOARD) or measured from the load (SENSORS).
 
-The theme follows Windows unless Light or Dark is chosen in Settings. The window opens again
-where it was closed, as long as that place is still on a connected screen, and is made smaller
-when it is larger than every screen.
+The theme follows Windows unless Light or Dark is chosen in Settings. At the first start the
+window fills the screen; after that it opens again where it was closed, as long as that place is still
+on a connected screen, and is made smaller when it is larger than every screen.
+
+### Coming from the viewer
+
+The settings and the history of the reference viewer are taken over in Settings, on the Data card
+under From the Python viewer. Both files lie beside `tof_belt_viewer.py` and are only read.
+
+- **Import settings and tare…** takes `mining_sentry.json`: the settings, and the tare per
+  resolution. A value that fails its check is left out and the one in force stays; a tare for
+  another number of sensors is skipped. The message counts the settings taken and names each tare.
+- **Import volume history…** takes `mining_sentry_volume.csv`: its minutes are added to the
+  history. A minute that is stored already stays as it is. Lines that are malformed, given twice or
+  dated in the future are skipped, and the message says how many of each. When the minutes cannot
+  be stored, the message says so and nothing is added.
+
+The counted total grows by the imported minutes that lie after its start. Importing the same file
+again adds nothing.
 
 ### Keyboard shortcuts
 
@@ -212,9 +230,7 @@ on. A value that is missing or fails its check keeps the default, except that a 
 range (`avg_samples`, `fill_around`) is clipped to its range; keys the program does not know
 are ignored.
 
-The files of the viewer itself are taken over in Settings, Data, From the Python viewer: its
-`mining_sentry.json` with the tare (per resolution, where it is of the same number of sensors)
-and the minutes of its `mining_sentry_volume.csv` that are not stored yet.
+The files of the viewer itself are taken over as Coming from the viewer says, above.
 
 | Key | Values (default) |
 | --- | --- |
@@ -318,9 +334,10 @@ node e2e/screenshots.mjs http://localhost:4173 screenshots
 
 The script writes a PNG picture of every page and sheet over simulated data, in the dark and
 the light theme and at the smallest window size, into the folder named last (here
-`screenshots\`). The 3D view is there on its own (`<theme>-3d-…`), with its mesh
-(`<theme>-3d-mesh-…`) and with the footprints of the sensors (`<theme>-3d-coverage-…`). The
-script fails when the page reaches outside its own address or logs an error.
+`screenshots\`). The 3D view is there on its own (`<theme>-3d-…`), without its mesh
+(`<theme>-3d-no-mesh-…`) and without the footprints of the sensors (`<theme>-3d-no-coverage-…`).
+The script fails when the page reaches outside its own address or logs an error, and when the Live
+page scrolls or its profile is too low to read.
 
 The workflow runs the interface tests, `cargo test` and clippy on Windows before every build.
 
