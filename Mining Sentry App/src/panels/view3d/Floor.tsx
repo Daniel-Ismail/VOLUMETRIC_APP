@@ -1,12 +1,11 @@
-// The belt under the surface: a flat slab with a grid, each sensor's mark at the front edge and,
-// with the coverage shown, its footprint.
+// The belt under the surface: a flat slab with a grid between two rails and, with the coverage
+// shown, each sensor's footprint.
 
 import { useMemo } from "react";
 import { Line } from "@react-three/drei";
 import { TOKENS } from "../../lib/theme";
 import type { ResolvedTheme } from "../../state/store";
-import { floorExtent } from "./geometry";
-import { Label, LABEL_ORDER } from "./Label";
+import { floorExtent, RAIL_WIDTH_MM } from "./geometry";
 import { axisTicks } from "./ticks";
 
 /**
@@ -20,18 +19,16 @@ const GRID_Z_MM = -8;
 const GRID_STEP_MM = 100;
 const EDGE_WIDTH = 1.4;
 
+/** The rails along the belt reach from the slab's face to this height (mm). */
+const RAIL_TOP_MM = 20;
+const RAIL_HEIGHT_MM = RAIL_TOP_MM + SLAB_DROP_MM;
+
 /** The footprints stand this far above the belt (mm), clear of the noise of an empty one. */
 const FOOTPRINT_Z_MM = 12;
 const FOOTPRINT_WIDTH = 1.4;
-const DASH_MM = 24;
-const GAP_MM = 16;
-
-/** The sensor marks: from the front edge of the covered belt (mm), sizes in label px. */
-const MARK_INSET_MM = 40;
-const MARK_PX = 10;
-const MARK_TEXT_PX = 13;
-/** Between the middle of a mark and its square's right, and its text's left side (px). */
-const MARK_GAP_PX = 2;
+/** The dashes of the footprints and of the pyramids over them (mm). */
+export const DASH_MM = 24;
+export const GAP_MM = 16;
 
 interface Props {
   half_mm: number;
@@ -41,13 +38,11 @@ interface Props {
   theme: ResolvedTheme;
   coverage: boolean;
   sensorColours: string[];
-  /** The size of one label px in the scene (mm). */
-  mmPerPx: number;
 }
 
 type Point = [number, number, number];
 
-export function Floor({ half_mm: half, sx, ys, theme, coverage, sensorColours, mmPerPx: k }: Props) {
+export function Floor({ half_mm: half, sx, ys, theme, coverage, sensorColours }: Props) {
   const { chrome, line, "line-soft": lineSoft } = TOKENS[theme];
   const { w, l } = floorExtent(sx, half, ys, 0);
   const y0 = ys[0];
@@ -81,6 +76,16 @@ export function Floor({ half_mm: half, sx, ys, theme, coverage, sensorColours, m
         <boxGeometry args={[w, l, SLAB_THICKNESS_MM]} />
         <meshBasicMaterial color={chrome} />
       </mesh>
+      {[-1, 1].map((side) => (
+        <mesh
+          key={side}
+          name={side < 0 ? "rail-left" : "rail-right"}
+          position={[(side * (w + RAIL_WIDTH_MM)) / 2, 0, RAIL_TOP_MM - RAIL_HEIGHT_MM / 2]}
+        >
+          <boxGeometry args={[RAIL_WIDTH_MM, l, RAIL_HEIGHT_MM]} />
+          <meshBasicMaterial color={line} />
+        </mesh>
+      ))}
       <lineSegments>
         <bufferGeometry key={`${w} ${l}`}>
           <bufferAttribute attach="attributes-position" args={[grid, 3]} />
@@ -92,17 +97,6 @@ export function Floor({ half_mm: half, sx, ys, theme, coverage, sensorColours, m
         footprints.map((points, s) => (
           <Line key={s} points={points} color={sensorColours[s]} lineWidth={FOOTPRINT_WIDTH} dashed dashSize={DASH_MM} gapSize={GAP_MM} />
         ))}
-      {sx.map((x, s) => {
-        const at: Point = [x, y0 + MARK_INSET_MM, 0];
-        return (
-          <group key={s}>
-            <sprite position={at} scale={[MARK_PX * k, MARK_PX * k, 1]} center={[1 + MARK_GAP_PX / MARK_PX, 0.5]} renderOrder={LABEL_ORDER}>
-              <spriteMaterial color={sensorColours[s]} depthTest={false} depthWrite={false} />
-            </sprite>
-            <Label text={`S${s + 1}`} at={at} px={MARK_TEXT_PX} bold colour={sensorColours[s]} halo={chrome} mmPerPx={k} anchor={[-0.1, 0.5]} />
-          </group>
-        );
-      })}
     </group>
   );
 }

@@ -738,7 +738,7 @@ fn sheets_fill_the_live_rows() {
         speed_used_mms: 1000.0,
         measured_mms: Some(950.0),
         direction: "▲ FORWARD".to_string(),
-        direction_sub: "along the belt (▲ arrow)".to_string(),
+        direction_sub: "along the belt".to_string(),
         offset_mm: -12.5,
     };
     let out = sheets_m(&f, &settings, Some(&live), now);
@@ -753,7 +753,7 @@ fn sheets_fill_the_live_rows() {
     );
     assert_eq!(
         item(summary, "Direction (now)"),
-        ["Direction (now)", "▲ FORWARD", "along the belt (▲ arrow)"]
+        ["Direction (now)", "▲ FORWARD", "along the belt"]
     );
     assert_eq!(
         item(summary, "Load centre (now)"),

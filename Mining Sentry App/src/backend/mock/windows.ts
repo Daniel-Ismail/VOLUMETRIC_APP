@@ -112,7 +112,7 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
       { name: "TODAY", value: "4,120", unit: vname, tone: "ink", sub: "since midnight", sub_tone: "muted" },
       { name: "TOTAL", value: fmtCompact(st.totalMm3 / vper, 4), unit: vname, tone: "ink", sub: `${hms(st.liveS)} live`, sub_tone: "muted" },
       { name: "BELT SPEED", value: set || "—", unit: speedLabel(unit, tb), tone: "ink", sub: speedSub, sub_tone: speedTone },
-      { name: "DIRECTION", value: "▲ FORWARD", unit: "", tone: "ink", sub: "along the belt (▲ arrow)", sub_tone: "muted" },
+      { name: "DIRECTION", value: "▲ FORWARD", unit: "", tone: "ink", sub: "along the belt", sub_tone: "muted" },
       { name: "LOAD CENTRE", value: offset === null ? "—" : `${offset >= 0 ? "+" : "−"}${len(Math.abs(offset))}`, unit, tone: "ink", sub: `swing ±${len(8)}${SEP}limit ${len(s.track_wobble)}`, sub_tone: "muted" },
     ],
     trends: {
@@ -138,7 +138,7 @@ export function dashboardData(st: MockState, asked: string): DashboardData {
       state: st.paused ? [`PAUSED${SEP}the total is not counting`, "warn"] : [`LIVE${SEP}counting`, "ok"],
       rows: [
         ["BELT SPEED", `MANUAL${SEP}${set} ${speedLabel(unit, tb)}${SEP}measured ${measured}`],
-        ["DIRECTION", `▲ FORWARD${SEP}along the belt (▲ arrow)`],
+        ["DIRECTION", `▲ FORWARD${SEP}along the belt`],
         ["DENSITY", `not set${SEP}no mass figures`],
         ["LOAD CENTRE", `${centre}${SEP}swing ±${len(8)} ${unit}`],
         ["LIMITS", `wander ${len(s.track_max)}${SEP}wobble ${len(s.track_wobble)} ${unit}`],

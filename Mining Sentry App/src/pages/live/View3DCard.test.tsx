@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import * as capture from "../../panels/capture";
 import { fixtureSnapshot } from "../../panels/testing";
+import { loadPageState } from "../../shell/persist";
 import { useApp } from "../../state/store";
 import { View3DCard } from "./View3DCard";
 
@@ -26,6 +27,9 @@ test("the 3D card holds the switches, the camera reset and the snapshot", async 
   fireEvent.click(screen.getByRole("button", { name: /^Coverage/ }));
   fireEvent.click(screen.getByRole("button", { name: /^Mesh/ }));
   expect(useApp.getState()).toMatchObject({ coverage: true, mesh: true });
+  expect(loadPageState()).toMatchObject({ coverage: true, mesh: true });
+  fireEvent.click(screen.getByRole("button", { name: /^Mesh/ }));
+  expect(loadPageState()).toMatchObject({ coverage: true, mesh: false });
   const before = useApp.getState().resetViewRequested;
   fireEvent.click(screen.getByRole("button", { name: "Reset view" }));
   expect(useApp.getState().resetViewRequested).toBe(before + 1);

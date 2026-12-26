@@ -446,8 +446,8 @@ mod tests {
     #[test]
     fn the_report_has_no_direction_symbols() {
         assert_eq!(
-            without_symbols("▲ FORWARD  ·  along the belt (▲ arrow)"),
-            "FORWARD  ·  along the belt (arrow)"
+            without_symbols("▲ FORWARD  ·  along the belt"),
+            "FORWARD  ·  along the belt"
         );
         assert_eq!(without_symbols("■ STOPPED"), "STOPPED");
         assert_eq!(without_symbols("▼ REVERSE"), "REVERSE");

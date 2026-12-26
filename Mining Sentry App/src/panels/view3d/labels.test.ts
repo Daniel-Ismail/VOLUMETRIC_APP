@@ -1,5 +1,5 @@
 import { NoColorSpace, ShaderLib, type WebGLProgramParametersWithUniforms, type WebGLRenderer } from "three";
-import { clearLabelCache, labelMap, labelMaterial, labelTexture } from "./labels";
+import { clearLabelCache, labelMap, labelMaterial, labelTexture, mmPerPixel, spriteScale } from "./labels";
 
 const FONT = "11px sans-serif";
 
@@ -35,6 +35,13 @@ test("a label's texture carries premultiplied alpha, so that it keeps its ink wh
   // Scaled down and shown in the colours it was drawn in.
   expect(map.colorSpace).toBe(NoColorSpace);
   expect(labelMaterial(map)).toMatchObject({ map, premultipliedAlpha: true, transparent: true, depthTest: false });
+});
+
+test("a label has one size on the screen at any distance", () => {
+  const { canvas } = labelTexture("200", 11, "#94a1b2", FONT);
+  expect(labelMaterial(labelMap(canvas)).sizeAttenuation).toBe(false);
+  expect(Math.abs(spriteScale(13, 32, 800) - 0.009319)).toBeLessThan(1e-6);
+  expect(Math.abs(mmPerPixel(3000, 32, 800) - 2.1506)).toBeLessThan(1e-3);
 });
 
 test("a label is shown in the colours it was drawn in, read one step finer", () => {

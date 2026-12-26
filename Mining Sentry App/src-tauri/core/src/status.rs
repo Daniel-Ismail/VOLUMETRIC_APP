@@ -213,7 +213,7 @@ pub fn belt_state(
     } else if stopped {
         ("the load is not moving", Tone::Warn)
     } else if m.axis == Axis::Y {
-        ("along the belt (▲ arrow)", Tone::Muted)
+        ("along the belt", Tone::Muted)
     } else {
         ("across the sensor row", Tone::Warn)
     };
@@ -416,7 +416,7 @@ pub fn overlay(mode: Mode, link: &LinkState, frames_total: u64) -> Option<String
     } else if !link.ok {
         Some(format!(
             "Not connected: {}\n\
-             Pick the USB-UART COM port at the top (arrows / SCAN) and press CONNECT,\n\
+             Pick the USB-UART COM port at the top and press CONNECT,\n\
              or pick DEMO to try the viewer without hardware.",
             cut_link(&link.text)
         ))

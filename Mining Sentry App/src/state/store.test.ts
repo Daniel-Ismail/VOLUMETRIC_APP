@@ -136,17 +136,35 @@ test("page and maximised card persist", () => {
   localStorage.clear();
   useApp.getState().setPage("data");
   useApp.getState().setMaximised("live", "view3d");
-  expect(JSON.parse(localStorage.getItem("page.v2")!)).toEqual({ page: "data", maximised: { live: "view3d" } });
+  const kept = () => JSON.parse(localStorage.getItem("page.v3")!);
+  expect(kept()).toMatchObject({ page: "data", maximised: { live: "view3d" } });
   useApp.getState().setMaximised("live", null);
   expect(useApp.getState().maximised).toEqual({});
-  expect(JSON.parse(localStorage.getItem("page.v2")!)).toEqual({ page: "data", maximised: {} });
+  expect(kept()).toMatchObject({ page: "data", maximised: {} });
 });
 
 test("the store starts on the page kept", async () => {
-  localStorage.setItem("page.v2", JSON.stringify({ page: "history", maximised: { live: "topview" } }));
+  localStorage.setItem("page.v3", JSON.stringify({ page: "history", maximised: { live: "topview" }, mesh: false }));
   vi.resetModules();
   const fresh = await import("./store");
-  expect(fresh.useApp.getState()).toMatchObject({ page: "history", maximised: { live: "topview" } });
+  expect(fresh.useApp.getState()).toMatchObject({
+    page: "history", maximised: { live: "topview" }, coverage: true, mesh: false,
+  });
+  localStorage.clear();
+});
+
+test("coverage and mesh are on at the first start and are kept when they change", async () => {
+  localStorage.clear();
+  vi.resetModules();
+  const { useApp: fresh } = await import("./store");
+  expect(fresh.getState()).toMatchObject({ coverage: true, mesh: true });
+  const kept = () => JSON.parse(localStorage.getItem("page.v3")!);
+  fresh.getState().setCoverage(false);
+  expect(fresh.getState().coverage).toBe(false);
+  expect(kept()).toMatchObject({ page: "live", coverage: false, mesh: true });
+  fresh.getState().setMesh(false);
+  expect(fresh.getState().mesh).toBe(false);
+  expect(kept()).toMatchObject({ page: "live", coverage: false, mesh: false });
   localStorage.clear();
 });
 

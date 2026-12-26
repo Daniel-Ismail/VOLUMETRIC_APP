@@ -112,7 +112,7 @@ fn belt_tiles_sensors_in_use() {
     assert_eq!(st.speed.sub, "SENSORS  ·  in use  ±120");
     assert_eq!(st.speed.sub_tone, Tone::Ok);
     assert_eq!(st.direction.value, "▲ FORWARD");
-    assert_eq!(st.direction.sub, "along the belt (▲ arrow)");
+    assert_eq!(st.direction.sub, "along the belt");
 
     measure(&mut p, 1000.0, 0.0, 0.0);
     p.set_speed_mode(SpeedMode::Sensors, 0.0);

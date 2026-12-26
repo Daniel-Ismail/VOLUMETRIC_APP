@@ -14,6 +14,22 @@ const HALO = 0.15;
 /** Reads a text scaled down from one step finer than usual: small labels keep their strokes. */
 const LOD_BIAS = "-1.0";
 
+/** The height of the view at a distance of 1. */
+const viewHeight = (fovDeg: number) => 2 * Math.tan((fovDeg * Math.PI) / 360);
+
+/**
+ * The scale of a sprite that shows `px` pixels in a view of `fovDeg` degrees and
+ * `viewportHeightPx` pixels from top to bottom, for a material without `sizeAttenuation`.
+ */
+export function spriteScale(px: number, fovDeg: number, viewportHeightPx: number): number {
+  return (px * viewHeight(fovDeg)) / viewportHeightPx;
+}
+
+/** The length (mm) that shows as one pixel at `distanceMm` from the camera of such a view. */
+export function mmPerPixel(distanceMm: number, fovDeg: number, viewportHeightPx: number): number {
+  return (distanceMm * viewHeight(fovDeg)) / viewportHeightPx;
+}
+
 export interface LabelTexture {
   canvas: HTMLCanvasElement;
   /** The size of the text (px), not of the canvas. */
@@ -76,13 +92,14 @@ export function labelMap(canvas: HTMLCanvasElement): CanvasTexture {
 }
 
 /**
- * The material of a sprite that shows `map`, over everything else. The text is scaled down and
+ * The material of a sprite that shows `map`, over everything else and in one size at any distance
+ * (see `spriteScale`). The text is scaled down and
  * blended in the colours it was drawn in, as the browser does with a page's text: in the
  * renderer's linear space dark letters on a light ground would fade.
  */
 export function labelMaterial(map: CanvasTexture): SpriteMaterial {
   const material = new SpriteMaterial({
-    map, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false,
+    map, transparent: true, premultipliedAlpha: true, depthTest: false, depthWrite: false, sizeAttenuation: false,
   });
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader

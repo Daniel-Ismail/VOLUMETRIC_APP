@@ -516,7 +516,7 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
         `${hms(st.liveS)} live`,
         "muted",
       ),
-      direction: tile("DIRECTION", "▲ FORWARD", "", "ink", "along the belt (▲ arrow)", "muted"),
+      direction: tile("DIRECTION", "▲ FORWARD", "", "ink", "along the belt", "muted"),
       speed: tile("MEASURED SPEED", spdText, speedLabel(unit, tbase), "ink", spdSub[0], spdSub[1]),
       centre: centreTile,
       differs,

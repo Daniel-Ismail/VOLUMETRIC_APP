@@ -19,8 +19,8 @@ function View3DActions() {
   const [pending, run] = usePending<"snapshot">();
   return (
     <>
-      <Toggle label="Coverage" on={coverage} onChange={(on) => useApp.setState({ coverage: on })} />
-      <Toggle label="Mesh" on={mesh} onChange={(on) => useApp.setState({ mesh: on })} />
+      <Toggle label="Coverage" on={coverage} onChange={(on) => useApp.getState().setCoverage(on)} />
+      <Toggle label="Mesh" on={mesh} onChange={(on) => useApp.getState().setMesh(on)} />
       <Button onClick={() => useApp.getState().requestResetView()}>Reset view</Button>
       <Button variant="primary" disabled={pending.has("snapshot")} onClick={() => void run("snapshot", saveSnapshot)}>
         Snapshot

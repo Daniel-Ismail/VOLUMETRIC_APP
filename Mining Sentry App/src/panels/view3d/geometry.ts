@@ -10,6 +10,9 @@ const MESH_LIFT_MM = 1.5;
 const FLOOR_MARGIN_ACROSS_MM = 90;
 const FLOOR_MARGIN_ALONG_MM = 40;
 
+/** The rails along both sides of the floor are so wide (mm). */
+export const RAIL_WIDTH_MM = 20;
+
 /** The size of the scene (mm): the floor across and along the belt, and the belt height. */
 export interface Extent {
   w: number;

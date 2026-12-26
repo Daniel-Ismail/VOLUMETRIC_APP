@@ -1,7 +1,7 @@
 // The belt in 3D: the lit height surface over the floor, the axes and the legend; the camera
 // orbits with the mouse. The world is the viewer's: x across the belt, y along it, z up, in mm.
 
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
@@ -14,15 +14,21 @@ import { useApp } from "../state/store";
 import { CAPTURE_HEADER, composeView3D, registerView3DCapture } from "./capture";
 import { sensorColor } from "./sensors";
 import { Axes, TICK_PX } from "./view3d/Axes";
-import { clampDistance, defaultPose, FAR_MM, FOV_DEG, labelMmPerPx, NEAR_MM } from "./view3d/camera";
+import { clampDistance, defaultPose, FAR_MM, FOV_DEG, MAX_POLAR_DEG, NEAR_MM } from "./view3d/camera";
 import { Floor } from "./view3d/Floor";
 import { floorExtent, type Extent } from "./view3d/geometry";
 import { clearLabelCache } from "./view3d/labels";
+import { FIRST_VIEW, LabelViewContext, type LabelView } from "./view3d/labelView";
 import { Legend, type LegendSpec } from "./view3d/Legend";
+import { axisPlacement, labelSteps, type LabelSteps, type Placement, type ProjectedCorner } from "./view3d/placement";
+import { Sensors } from "./view3d/Sensors";
 import { Surface, type SurfaceArrays } from "./view3d/Surface";
+import { FLOOR_STEP_MM, HEIGHT_STEP_MM } from "./view3d/ticks";
 
 // z is up in this world; the orbit controls take their up from the camera when they are made.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+
+export { useLabelView, type LabelView } from "./view3d/labelView";
 
 const TITLE = "Belt in 3D";
 
@@ -101,14 +107,28 @@ function Capture({ snap, legend }: { snap: Snapshot; legend: LegendSpec }) {
   return null;
 }
 
+/** The corners over the floor's at the height `z`, as `camera` shows them on a canvas of `width` × `height` px. */
+function projectCorners({ w, l }: Extent, z: number, camera: THREE.Camera, width: number, height: number): ProjectedCorner[] {
+  const signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const;
+  return signs.map(([x, y]) => {
+    const p = new THREE.Vector3((x * w) / 2, (y * l) / 2, z).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -p.z;
+    p.applyMatrix4(camera.projectionMatrix);
+    return { x, y, sx: ((1 + p.x) / 2) * width, sy: ((1 - p.y) / 2) * height, depth };
+  });
+}
+
+/** Told of every move of the camera and every new size of the canvas; the elevation is the camera's over the floor. */
+type OnView = (view: LabelView, floor: ProjectedCorner[], roof: ProjectedCorner[], elevationDeg: number) => void;
+
 /**
  * Mouse orbiting, and the default view at start, on a new geometry and on every reset; until the
- * camera is moved by hand the default view also follows the shape of the card.
+ * camera is moved by hand the default view also follows the size of the card.
  */
-export function CameraRig({ extent }: { extent: Extent }) {
+export function CameraRig({ extent, onView }: { extent: Extent; onView?: OnView }) {
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const camera = useThree((s) => s.camera);
-  const aspect = useThree((s) => s.size.width / s.size.height);
+  const { width, height } = useThree((s) => s.size);
   const invalidate = useThree((s) => s.invalidate);
   const reset = useApp((s) => s.resetViewRequested);
   /** The reset and the geometry the camera was last moved by hand under. */
@@ -116,11 +136,22 @@ export function CameraRig({ extent }: { extent: Extent }) {
   /** The mouse holds the view: a click that moves nothing leaves the default view in force. */
   const held = useRef(false);
 
+  const report = useCallback(() => {
+    const target = controls.current?.target;
+    if (!target) return;
+    const distanceMm = camera.position.distanceTo(target);
+    // The controls have moved the camera since its last frame.
+    camera.updateMatrixWorld();
+    const [floor, roof] = [0, extent.h].map((z) => projectCorners(extent, z, camera, width, height));
+    const elevationDeg = THREE.MathUtils.radToDeg(Math.asin((camera.position.z - target.z) / distanceMm));
+    onView?.({ fovDeg: FOV_DEG, heightPx: height, distanceMm }, floor, roof, elevationDeg);
+  }, [camera, extent, width, height, onView]);
+
   useEffect(() => {
     const orbit = controls.current;
     if (!orbit) return;
     if (moved.current?.reset === reset && moved.current.extent === extent) return;
-    const { position, target } = defaultPose(extent, aspect);
+    const { position, target } = defaultPose(extent, width / height, height);
     // An update without damping uses up what is left of a drag, which would move the view on.
     orbit.enableDamping = false;
     orbit.update();
@@ -129,7 +160,10 @@ export function CameraRig({ extent }: { extent: Extent }) {
     orbit.update();
     orbit.enableDamping = true;
     invalidate();
-  }, [reset, extent, aspect, camera, invalidate]);
+  }, [reset, extent, width, height, camera, invalidate]);
+
+  // After the camera has been placed: the controls keep quiet about a change of the canvas alone.
+  useEffect(report, [report]);
 
   return (
     <OrbitControls
@@ -141,13 +175,64 @@ export function CameraRig({ extent }: { extent: Extent }) {
       }}
       onChange={() => {
         if (held.current) moved.current = { reset, extent };
+        report();
       }}
       onEnd={() => {
         held.current = false;
       }}
       minDistance={clampDistance(0, extent)}
       maxDistance={clampDistance(Infinity, extent)}
+      maxPolarAngle={THREE.MathUtils.degToRad(MAX_POLAR_DEG)}
     />
+  );
+}
+
+/** Zooming by less than this share changes no label. */
+const SAME_DISTANCE = 1e-3;
+
+function sameView(a: LabelView, b: LabelView): boolean {
+  return (
+    a.fovDeg === b.fovDeg && a.heightPx === b.heightPx &&
+    Math.abs(a.distanceMm - b.distanceMm) < SAME_DISTANCE * a.distanceMm
+  );
+}
+
+interface AxesView {
+  placement: Placement;
+  labelsEvery: LabelSteps;
+  low: boolean;
+}
+
+/** Seen from lower than this the floor looks so flat that its labels go under its axes, not beside them. */
+const LOW_VIEW_DEG = 20;
+
+/** The axes in the default view. */
+const FIRST_AXES: AxesView = {
+  placement: { acrossY: -1, alongX: 1, heightCorner: { x: -1, y: -1 } },
+  labelsEvery: { across: FLOOR_STEP_MM, along: FLOOR_STEP_MM, up: HEIGHT_STEP_MM },
+  low: false,
+};
+
+/** The camera, and what follows it: labels of one size, and axes on the near edges. */
+function Viewed({ extent, children }: { extent: Extent; children: (axes: AxesView) => ReactNode }) {
+  const [view, setView] = useState(FIRST_VIEW);
+  const [axes, setAxes] = useState(FIRST_AXES);
+  // Turning the view changes neither until an axis has to move; only then is anything drawn anew.
+  const follow = useCallback<OnView>((next, floor, roof, elevationDeg) => {
+    setView((held) => (sameView(held, next) ? held : next));
+    // A corner behind the camera has no place on the screen.
+    if ([...floor, ...roof].some((c) => c.depth <= 0)) return;
+    setAxes((held) => {
+      const placement = axisPlacement(floor, held.placement);
+      const placed = { placement, labelsEvery: labelSteps(placement, floor, roof, extent), low: elevationDeg < LOW_VIEW_DEG };
+      return JSON.stringify(placed) === JSON.stringify(held) ? held : placed;
+    });
+  }, [extent]);
+  return (
+    <LabelViewContext value={view}>
+      {children(axes)}
+      <CameraRig extent={extent} onView={follow} />
+    </LabelViewContext>
   );
 }
 
@@ -206,20 +291,16 @@ function Scene({ snap, arrays }: { snap: Snapshot; arrays: SurfaceArrays }) {
           gl.domElement.dataset.snapshot = "";
         }}
       >
-        <group key={fontLoads}>
-          <Floor
-            half_mm={half}
-            sx={sx}
-            ys={ys}
-            theme={theme}
-            coverage={coverage}
-            sensorColours={sensorColours}
-            mmPerPx={labelMmPerPx(extent)}
-          />
-          <Axes extent={extent} unit={unit} theme={theme} />
-        </group>
+        <Floor half_mm={half} sx={sx} ys={ys} theme={theme} coverage={coverage} sensorColours={sensorColours} />
         <Surface {...arrays} palette={palette} lo={lo} hi={hi} mesh={mesh} theme={theme} />
-        <CameraRig extent={extent} />
+        <Viewed extent={extent}>
+          {(axes) => (
+            <group key={fontLoads}>
+              <Axes extent={extent} unit={unit} theme={theme} {...axes} />
+              <Sensors sx={sx} half={half} h={h} coverage={coverage} theme={theme} />
+            </group>
+          )}
+        </Viewed>
         <Capture snap={snap} legend={legend} />
       </Canvas>
       <Legend {...legend} />

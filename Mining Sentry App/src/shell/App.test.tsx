@@ -175,7 +175,7 @@ test("renders the page shell with the status bar", async () => {
 });
 
 test("the page kept is shown at start, and a card the page does not have hides nothing", async () => {
-  savePageState({ page: "sensors", maximised: { sensors: "gone" } });
+  savePageState({ page: "sensors", maximised: { sensors: "gone" }, coverage: false, mesh: true });
   render(
     <StrictMode>
       <App />
@@ -183,7 +183,7 @@ test("the page kept is shown at start, and a card the page does not have hides n
   );
   await screen.findByRole("button", { name: "Pause" });
   expect(screen.getByRole("region", { name: "Serial console" })).not.toHaveClass("hidden");
-  expect(useApp.getState().maximised).toEqual({});
+  expect(useApp.getState()).toMatchObject({ maximised: {}, coverage: false, mesh: true });
 });
 
 test("the connection sheet takes the focus and gives it back to the link pill", async () => {

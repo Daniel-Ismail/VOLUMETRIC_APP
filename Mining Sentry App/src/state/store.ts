@@ -86,6 +86,9 @@ export interface AppState {
   setPage(id: PageId): void;
   /** Makes `card` fill its page; null restores the page's cards. */
   setMaximised(page: PageId, card: string | null): void;
+  /** Show or hide the coverage and the mesh in the 3D view; both are kept between runs. */
+  setCoverage(on: boolean): void;
+  setMesh(on: boolean): void;
   setDataTab(tab: DataTab): void;
   setHistoryRange(range: HistoryRange): void;
   openSheet(id: string): void;
@@ -119,8 +122,6 @@ export const useApp = create<AppState>()((set, get) => ({
   exportPeriod: "reset",
   pickedPort: null,
   dialog: null,
-  coverage: false,
-  mesh: false,
   range: [0, BELT_HEIGHT_MM],
   resetViewRequested: 0,
 
@@ -143,6 +144,14 @@ export const useApp = create<AppState>()((set, get) => ({
   setMaximised: (page, card) => {
     const { [page]: _, ...maximised } = get().maximised;
     set({ maximised: card === null ? maximised : { ...maximised, [page]: card } });
+    savePageState(get());
+  },
+  setCoverage: (on) => {
+    set({ coverage: on });
+    savePageState(get());
+  },
+  setMesh: (on) => {
+    set({ mesh: on });
     savePageState(get());
   },
   setDataTab: (tab) => set({ dataTab: tab }),

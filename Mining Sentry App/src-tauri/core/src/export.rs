@@ -345,7 +345,7 @@ pub struct LiveState {
     pub measured_mms: Option<f64>,
     /// The direction text ("▲ FORWARD", "■ STOPPED", ...).
     pub direction: String,
-    /// The line under the direction ("along the belt (▲ arrow)", ...).
+    /// The line under the direction ("along the belt", ...).
     pub direction_sub: String,
     /// The load centre's offset from its reference (mm); NaN when nothing is on the belt.
     pub offset_mm: f64,

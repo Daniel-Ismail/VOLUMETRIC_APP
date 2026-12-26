@@ -1,7 +1,10 @@
 import { PerspectiveCamera, Vector3 } from "three";
 import {
-  clampDistance, DEFAULT_AZIMUTH_DEG, defaultPose, FAR_MM, FOV_DEG, framedPoints, labelMmPerPx, travelTitleAt, TRAVEL_TITLE_REACH,
+  AXIS_GAP, clampDistance, DEFAULT_AZIMUTH_DEG, defaultPose, FAR_MM, FOV_DEG, framedPoints, MAX_POLAR_DEG, TITLE_GAP, TRAVEL_TITLE_AT,
+  TRAVEL_TITLE_DROP, TRAVEL_TITLE_REACH,
 } from "./camera";
+import { RAIL_WIDTH_MM } from "./geometry";
+import { mmPerPixel } from "./labels";
 
 const extent = { w: 1442, l: 743, h: 800 };
 const RAD = Math.PI / 180;
@@ -28,8 +31,8 @@ test("defaultPose looks from the front right above", () => {
 });
 
 /** Where `points` land in the default view of `aspect`: −1 to 1 from edge to edge. */
-function projected(points: [number, number, number][], aspect: number): Vector3[] {
-  const { position, target } = defaultPose(extent, aspect);
+function projected(points: [number, number, number][], aspect: number, heightPx: number): Vector3[] {
+  const { position, target } = defaultPose(extent, aspect, heightPx);
   const camera = new PerspectiveCamera(FOV_DEG, aspect, 10, 1e5);
   camera.up.set(0, 0, 1);
   camera.position.set(...position);
@@ -38,26 +41,31 @@ function projected(points: [number, number, number][], aspect: number): Vector3[
   return points.map((p) => new Vector3(...p).project(camera));
 }
 
-test.each([0.8, 1.36, 1.6, 1.84])("the floor and the height axis fill nine tenths of a view of aspect %s", (aspect) => {
+test.each([
+  [0.8, 800], [1.22, 386], [1.36, 386], [1.6, 386], [1.84, 386],
+])("the floor and the height axis fill nine tenths of a view of aspect %s", (aspect, heightPx) => {
   const points = framedPoints(extent);
   // The floor's four corners and the top of the height axis at the front left.
   expect(points).toHaveLength(5);
   expect(points).toContainEqual([-721, -371.5, 800]);
-  const reach = Math.max(...projected(points, aspect).map((p) => Math.max(Math.abs(p.x), Math.abs(p.y))));
+  const reach = Math.max(...projected(points, aspect, heightPx).map((p) => Math.max(Math.abs(p.x), Math.abs(p.y))));
   expect(reach).toBeLessThanOrEqual(0.9 + 1e-6);
-  // The right end of the travel title stays in view too; one of the two touches its limit.
+  // The right end and the foot of the travel title stay in view too; one of them touches its limit.
+  const k = mmPerPixel(distance(defaultPose(extent, aspect, heightPx)), FOV_DEG, heightPx);
   const a = DEFAULT_AZIMUTH_DEG * RAD;
-  const right = TRAVEL_TITLE_REACH * labelMmPerPx(extent);
-  const [x, y, z] = travelTitleAt(extent);
-  const [end] = projected([[x - right * Math.sin(a), y + right * Math.cos(a), z]], aspect);
+  const right = TRAVEL_TITLE_REACH * k;
+  const x = extent.w / 2 + RAIL_WIDTH_MM + (AXIS_GAP + TITLE_GAP) * k;
+  const y = (-TRAVEL_TITLE_AT * extent.l) / 2;
+  const [end] = projected([[x - right * Math.sin(a), y + right * Math.cos(a), 0]], aspect, heightPx);
   expect(end.x).toBeLessThanOrEqual(0.98 + 1e-6);
-  expect(Math.max(reach / 0.9, end.x / 0.98)).toBeCloseTo(1, 6);
-  if (aspect > 1.3) expect(reach).toBeCloseTo(0.9, 6);
+  const foot = -end.y + (2 * TRAVEL_TITLE_DROP) / heightPx;
+  expect(foot).toBeLessThanOrEqual(0.98 + 2e-3);
+  expect(Math.max(reach / 0.9, end.x / 0.98, foot / 0.98)).toBeCloseTo(1, 2);
+  expect(reach).toBeGreaterThan(0.8);
 });
 
-test("label px are screen px on a card 470 px wide in the smallest window", () => {
-  const d = distance(defaultPose(extent, 1.84));
-  expect((386 * labelMmPerPx(extent)) / (2 * d * Math.tan((FOV_DEG / 2) * RAD))).toBeCloseTo(1, 6);
+test("the camera stays above the floor", () => {
+  expect(MAX_POLAR_DEG).toBe(88);
 });
 
 test("the camera stays between 0.6 and 3 times the default distance", () => {

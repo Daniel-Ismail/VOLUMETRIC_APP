@@ -2,6 +2,10 @@
 
 import { ulen, type Unit } from "../../lib/units";
 
+/** The steps between ticks on the floor and up the height (mm); the floor's grid has 100 mm. */
+export const FLOOR_STEP_MM = 200;
+export const HEIGHT_STEP_MM = 100;
+
 /** The multiples of `step_mm` within `lo_mm`..`hi_mm`, both ends included. */
 export function axisTicks(lo_mm: number, hi_mm: number, step_mm: number): number[] {
   const out: number[] = [];

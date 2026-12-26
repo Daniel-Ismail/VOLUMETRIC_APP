@@ -80,7 +80,7 @@ fn context() -> SheetContext {
 fn status() -> ReportStatus {
     ReportStatus {
         speed_row: "MANUAL  ·  60 m/min  ·  measured 58.7".to_string(),
-        direction_row: "FORWARD  ·  along the belt (arrow)".to_string(),
+        direction_row: "FORWARD  ·  along the belt".to_string(),
         centre_row: "+0.004 m right  ·  swing ±0.032 m".to_string(),
         limits_row: "wander 0.050  ·  wobble 0.060 m  ·  reference 0.000 m from the sensor row"
             .to_string(),
