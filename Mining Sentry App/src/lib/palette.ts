@@ -62,7 +62,8 @@ export function resolvePalette(setting: PaletteSetting, dark: boolean): PaletteN
   return dark ? "THERMAL" : "BLUE";
 }
 
-function hexRgb(hex: string): Rgb {
+/** "#rrggbb" as its components. */
+export function hexRgb(hex: string): Rgb {
   const v = parseInt(hex.substring(1), 16);
   return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
 }

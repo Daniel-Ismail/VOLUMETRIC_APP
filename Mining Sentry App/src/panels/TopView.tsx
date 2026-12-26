@@ -187,8 +187,8 @@ export function drawTopView(
   }
 }
 
-/** The palette in force, the applied range (mm) and the display unit, one for map, bar and fields. */
-function useHeightScale() {
+/** The palette in force, the applied range (mm) and the display unit, one for map, bar, fields and the peak. */
+export function useHeightScale() {
   const setting = useApp((s) => s.snapshot?.palette ?? s.settings?.palette ?? "AUTO");
   const theme = useApp((s) => s.resolvedTheme);
   const range = useApp((s) => s.range);

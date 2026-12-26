@@ -30,6 +30,22 @@ test("a figure without a warning or a trend shows neither", () => {
   expect(container.querySelector("svg")).toBeNull();
 });
 
+test("a figure's second line stands muted between the value and the trend", () => {
+  const { container, rerender } = render(<Figure caption="Flow" value="42.7" sub="68.3 t/h" spark={[1, 2]} />);
+  const sub = screen.getByText("68.3 t/h");
+  expect(sub).toHaveClass("text-sm", "text-muted");
+  expect(screen.getByText("42.7").compareDocumentPosition(sub)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(sub.compareDocumentPosition(container.querySelector("svg")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  rerender(<Figure caption="Flow" value="42.7" spark={[1, 2]} />);
+  expect(container.querySelector("p")).toBeNull();
+});
+
+test("a figure without a value of its own shows what stands in it", () => {
+  const { container } = render(<Figure caption="Height">rows</Figure>);
+  expect(screen.getByRole("group", { name: "Height" })).toHaveTextContent("Heightrows");
+  expect(container.querySelector(".num")).toBeNull();
+});
+
 test("a sparkline draws one polyline per run of finite values", () => {
   const { container, rerender } = render(<Sparkline values={[1, 2, Number.NaN, 3, 4]} colour="red" />);
   const lines = [...container.querySelectorAll("polyline")];

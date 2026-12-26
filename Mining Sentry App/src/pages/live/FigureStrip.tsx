@@ -1,5 +1,5 @@
-// The four figures at the top of the Live page: the volume on the belt, the flow, the belt
-// speed in force and the counted total. Texts are the engine's, as published.
+// The five figures at the top of the Live page: the volume on the belt, the flow, the belt
+// speed in force, the height of the load and the counted total. Texts are the engine's, as published.
 
 import { Settings2 } from "lucide-react";
 import type { Snapshot, SpeedHead } from "../../backend/types";
@@ -8,9 +8,11 @@ import { Figure } from "../../components/Figure";
 import { Menu } from "../../components/Menu";
 import { liveTimeText, sinceText, withSeparators } from "../../lib/format";
 import { themeColour } from "../../lib/theme";
-import { flowLabel, speedLabel, speedText, TBASE, umass, UNITS, type Unit } from "../../lib/units";
+import { flowLabel, speedLabel, speedText, TBASE, umass, umassRate, UNITS, type Unit } from "../../lib/units";
 import { warningOf } from "../../panels/sensors";
+import { useHeightScale } from "../../panels/TopView";
 import { useApp } from "../../state/store";
+import { peakColour } from "./peakColour";
 import { RESET_TOTAL } from "./resetTotal";
 import { SpeedControls } from "./SpeedControls";
 
@@ -26,11 +28,12 @@ function scaled(values: ArrayLike<number> | undefined, k: number): number[] | nu
   return values ? Array.from(values, (v) => v * k) : null;
 }
 
-/** The direction the load moves in, as its sign; nothing while none is known ("—"). */
-function Direction({ text }: { text: string }) {
-  const word = text.substring(1).trim();
-  if (!word) return null;
-  return <span role="img" aria-label={word} title={word} className="ml-2">{text.charAt(0)}</span>;
+/** The direction the load moves in and its measured speed with the spread; null while neither is known. */
+function movement({ speed, belt }: Snapshot): string | null {
+  const parts: string[] = [];
+  if (speed.direction !== "—") parts.push(speed.direction);
+  if (speed.meas_mms !== null) parts.push(`measured ${belt.spd_text} ${belt.var_text}`.trimEnd());
+  return parts.join(" · ") || null;
 }
 
 function Volume({ snap, colour }: { snap: Snapshot; colour: string }) {
@@ -50,12 +53,15 @@ function Volume({ snap, colour }: { snap: Snapshot; colour: string }) {
 function Flow({ snap, colour }: { snap: Snapshot; colour: string }) {
   const unit = snap.unit as Unit;
   const { used_mms, no_speed_text } = snap.speed;
+  // Without a belt speed there is no flow to weigh.
+  const mass = used_mms > 0 ? umassRate(snap.kpis.flow_mm3s, snap.density_kgm3, unit, snap.tbase) : "";
   return (
     <Figure
       caption="Flow"
       qualifier={used_mms > 0 ? "last 3 s" : no_speed_text.split("·")[0].trim()}
       value={snap.kpis.texts.flow}
       unit={flowLabel(unit, snap.tbase)}
+      sub={mass && `${mass} ${UNITS[unit].mass[0]}/${snap.tbase}`}
       spark={scaled(snap.arrays.spark_flow, TBASE[snap.tbase] / UNITS[unit].vol[1])}
       sparkColour={colour}
       warning={warningOf(snap.warnings.active, ["no-speed"])}
@@ -65,18 +71,14 @@ function Flow({ snap, colour }: { snap: Snapshot; colour: string }) {
 
 function BeltSpeed({ snap }: { snap: Snapshot }) {
   const unit = snap.unit as Unit;
-  const { mode, used_mms, direction } = snap.speed;
+  const { mode, used_mms } = snap.speed;
   return (
     <Figure
       caption="Belt speed"
       qualifier={SOURCES[mode]}
       value={withSeparators(speedText(used_mms, unit, snap.tbase)) || "—"}
-      unit={
-        <>
-          {speedLabel(unit, snap.tbase)}
-          <Direction text={direction} />
-        </>
-      }
+      unit={speedLabel(unit, snap.tbase)}
+      sub={movement(snap)}
       warning={snap.belt.differs ? { text: `measured ${snap.belt.spd_text}  ·  DIFFERS`, tone: "bad" } : null}
       action={
         <Menu label="Speed settings" icon={<Settings2 size={16} strokeWidth={1.7} aria-hidden="true" />}>
@@ -87,34 +89,50 @@ function BeltSpeed({ snap }: { snap: Snapshot }) {
   );
 }
 
+/** One of the heights: its name, the figure and its unit on a line. */
+function HeightLine({ name, value, unit, colour }: { name: string; value: string; unit: string; colour?: string }) {
+  return (
+    <div className="flex h-6 items-baseline gap-1 leading-6 short:h-4.5 short:leading-4.5">
+      <dt className="mr-auto text-sm text-muted">{name}</dt>
+      <dd className="whitespace-nowrap text-sm text-muted">
+        <span className="num text-md font-semibold text-ink" style={{ color: colour }}>{value}</span> {unit}
+      </dd>
+    </div>
+  );
+}
+
+function Height({ snap }: { snap: Snapshot }) {
+  const { palette, range: [lo, hi], theme } = useHeightScale();
+  const { peak_mm, texts } = snap.kpis;
+  return (
+    <Figure caption="Height" qualifier="now">
+      <dl>
+        <HeightLine name="Peak" value={texts.peak} unit={snap.unit} colour={peakColour(palette, peak_mm, lo, hi, theme)} />
+        <HeightLine name="Mean" value={texts.mean} unit={snap.unit} />
+        <HeightLine name="Occupied" value={texts.occupied} unit="%" />
+      </dl>
+    </Figure>
+  );
+}
+
 function Total({ snap }: { snap: Snapshot }) {
   const unit = snap.unit as Unit;
   const { total } = snap.belt;
   const { total_mm3, live_s, since_wall_ms } = snap.totals;
   const mass = umass(total_mm3, snap.density_kgm3, unit);
-  const { peak, mean, occupied } = snap.kpis.texts;
+  const live = liveTimeText(live_s);
   return (
     <Figure
       caption={`Total since ${sinceText(since_wall_ms, snap.wall_ms)}`}
-      qualifier={liveTimeText(live_s)}
       value={total.value}
-      unit={mass ? `${total.unit} · ${mass} ${UNITS[unit].mass[0]}` : total.unit}
-      action={<Button onClick={() => useApp.getState().confirm(RESET_TOTAL)}>Reset</Button>}
-    >
-      <p className="text-sm text-muted short:text-xs">
-        <Named name="Peak" text={`${peak} ${unit}`} /> · <Named name="Mean" text={`${mean} ${unit}`} /> ·{" "}
-        <Named name="Occupied" text={`${occupied} %`} />
-      </p>
-    </Figure>
-  );
-}
-
-/** A small figure after its name, kept on one line. */
-function Named({ name, text }: { name: string; text: string }) {
-  return (
-    <span className="whitespace-nowrap">
-      {name} <span className="font-semibold text-ink">{text}</span>
-    </span>
+      unit={total.unit}
+      sub={mass ? `${mass} ${UNITS[unit].mass[0]} · ${live}` : live}
+      action={
+        <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().confirm(RESET_TOTAL)}>
+          Reset
+        </Button>
+      }
+    />
   );
 }
 
@@ -124,16 +142,17 @@ export function FigureStrip() {
   useApp((s) => s.resolvedTheme);
   const colour = themeColour("accent");
   return (
-    <div className="grid grid-cols-4 gap-4">
+    <div className="grid grid-cols-5 gap-4">
       {snap ? (
         <>
           <Volume snap={snap} colour={colour} />
           <Flow snap={snap} colour={colour} />
           <BeltSpeed snap={snap} />
+          <Height snap={snap} />
           <Total snap={snap} />
         </>
       ) : (
-        ["Volume on the belt", "Flow", "Belt speed", "Total"].map((c) => <Figure key={c} caption={c} value="—" />)
+        ["Volume on the belt", "Flow", "Belt speed", "Height", "Total"].map((c) => <Figure key={c} caption={c} value="—" />)
       )}
     </div>
   );
