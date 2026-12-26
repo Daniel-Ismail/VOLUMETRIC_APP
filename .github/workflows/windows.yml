@@ -21,10 +21,10 @@ jobs:
         working-directory: Mining Sentry App
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -62,7 +62,7 @@ jobs:
           Write-Output "MiningSentry.exe size: $size bytes"
 
       - name: Upload exe
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MiningSentry-exe
           path: Mining Sentry App/src-tauri/target/release/MiningSentry.exe
@@ -76,10 +76,10 @@ jobs:
         working-directory: Mining Sentry App
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Download exe
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: MiningSentry-exe
           path: Mining Sentry App/handover/MiningSentry
@@ -89,7 +89,7 @@ jobs:
         run: ./handover/assemble.ps1
 
       - name: Upload folder
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MiningSentry-folder
           path: Mining Sentry App/handover/MiningSentry
