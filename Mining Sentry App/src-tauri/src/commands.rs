@@ -34,9 +34,14 @@ pub fn import_viewer_settings(state: State<'_, AppState>, path: String) -> Resul
     state.import_viewer_settings(&path)
 }
 
-#[tauri::command(async)]
-pub fn import_viewer_history(state: State<'_, AppState>, path: String) -> Result<String, String> {
-    state.import_viewer_history(&path)
+/// Waits for the database on a thread for long work, so that the thread pool stays free.
+#[tauri::command]
+pub async fn import_viewer_history(app: AppHandle, path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().import_viewer_history(&path)
+    })
+    .await
+    .map_err(|e| format!("could not import: {e}"))?
 }
 
 #[tauri::command(async)]
@@ -140,9 +145,12 @@ pub fn export_csv(state: State<'_, AppState>, period: String) -> Result<Vec<Stri
     state.export_csv(&period)
 }
 
-#[tauri::command(async)]
-pub fn export_workbook(state: State<'_, AppState>, period: String) -> Result<String, String> {
-    state.export_workbook(&period)
+/// Builds the file on a thread for long work, as the report.
+#[tauri::command]
+pub async fn export_workbook(app: AppHandle, period: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().export_workbook(&period))
+        .await
+        .map_err(|e| format!("could not save: {e}"))?
 }
 
 /// Renders the page on a thread for long work, so that the thread pool stays free.

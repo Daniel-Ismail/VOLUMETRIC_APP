@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::data_reader::{DataReader, Query};
 use crate::engine::{EngineCmd, EngineHandle, SettingsReply, SourceSpec};
-use crate::exports::{export_dir_ready, write_report};
+use crate::exports::{export_dir_ready, write_report, write_workbook};
 use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::snapshot::empty;
@@ -28,7 +28,7 @@ const SPIKE_RANGE_MM: (f64, f64) = (20.0, 400.0);
 /// The CONFIRM slider's ends (frames).
 const CONFIRM_RANGE: (u32, u32) = (1, 10);
 
-/// How long the delete of a recording and an import wait for the database.
+/// How long the delete of a recording waits for the database.
 const FLUSH_LIMIT: Duration = Duration::from_millis(500);
 
 /// The app and its folders, for the About sheet.
@@ -74,8 +74,8 @@ pub struct AppState {
     data_reader: Mutex<Option<Arc<DataReader>>>,
     /// Held by the export that runs: a second one waits, and then finds its name taken.
     exporting: Mutex<()>,
-    /// Held while a report is written: two of the same second have the same files.
-    reporting: Mutex<()>,
+    /// Held while a report or a workbook is written: two of the same second have the same files.
+    writing: Mutex<()>,
 }
 
 fn read_error(e: rusqlite::Error) -> String {
@@ -135,7 +135,7 @@ impl AppState {
             sensors,
             data_reader: Mutex::new(None),
             exporting: Mutex::new(()),
-            reporting: Mutex::new(()),
+            writing: Mutex::new(()),
         }
     }
 
@@ -171,18 +171,23 @@ impl AppState {
     }
 
     /// Adds the minutes of the Python viewer's volume log at `path` that are not stored yet.
-    /// They are in the database when this answers, unless that takes longer than
-    /// [`FLUSH_LIMIT`].
+    /// They are in the database when this answers. The engine only reads the file: it takes the
+    /// minutes into its figures once they are stored, and never when that fails.
     pub fn import_viewer_history(&self, path: &str) -> Result<String, String> {
         let path = given_file(path)?;
-        let text = self
+        let import = self
             .engine
             .request(|tx| EngineCmd::ImportViewerHistory(path, tx))??;
-        if !self.store.flush(FLUSH_LIMIT) {
-            self.log
-                .warn("the imported minutes are not in the database yet");
+        if !import.rows.is_empty() {
+            self.store
+                .import_minutes(import.rows.clone())
+                .map_err(|e| {
+                    let name = &import.name;
+                    format!("could not save the minutes of {name}: {e}; nothing is added")
+                })?;
         }
-        Ok(text)
+        self.engine
+            .request(|tx| EngineCmd::HistoryStored(import, tx))
     }
 
     /// The serial ports now.
@@ -326,11 +331,19 @@ impl AppState {
         self.engine.request(|tx| EngineCmd::ExportCsv(period, tx))?
     }
 
-    /// Writes the sheets of `period` as an Excel workbook; the path of the file.
+    /// Writes the sheets of `period` as an Excel workbook; the path of the file. The engine only
+    /// composes the sheets: the file is built and written on the caller's thread, as the report.
     pub fn export_workbook(&self, period: &str) -> Result<String, String> {
         let period = period.to_string();
-        self.engine
-            .request(|tx| EngineCmd::ExportWorkbook(period, tx))?
+        let job = self
+            .engine
+            .request(|tx| EngineCmd::ExportWorkbook(period, tx))??;
+        let path = {
+            let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+            write_workbook(&job)?
+        };
+        self.engine.send(EngineCmd::WorkbookWritten(job.path));
+        Ok(path)
     }
 
     /// Writes the throughput report of `period`; the paths of the PDF and the PNG. The engine
@@ -342,10 +355,7 @@ impl AppState {
             .engine
             .request(|tx| EngineCmd::ExportReport(period, tx))??;
         let files = {
-            let _writing = self
-                .reporting
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
             write_report(&job)?
         };
         self.engine.send(EngineCmd::ReportWritten(job.pdf));

@@ -290,7 +290,7 @@ fn place_window(app: &AppHandle, path: &Path, log: &Logger) -> Option<WindowTrac
         Vec::new()
     });
     if monitors.is_empty() {
-        log.warn("no monitor is known; the window takes its default place");
+        log.warn("no monitor is known; the window is maximised from its default place");
     }
     let monitors: Vec<_> = monitors
         .iter()

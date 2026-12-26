@@ -196,7 +196,7 @@ impl Engine {
     /// changed after `wall` counts as changed at `wall`. Without a database the total goes on
     /// from one serial port to the next; `before`, the source until now, takes its own with it
     /// when it was the simulated belt or a replay.
-    fn restore_total(&mut self, before: Option<SourceKind>, wall: NaiveDateTime) {
+    pub(crate) fn restore_total(&mut self, before: Option<SourceKind>, wall: NaiveDateTime) {
         if self.settings.daily_reset_since.is_some_and(|t| t > wall) {
             self.settings.daily_reset_since = Some(wall);
             self.save_settings();
@@ -243,11 +243,12 @@ impl Engine {
     /// replayed minutes never mix with the real ones: empty for the simulated belt and a
     /// replay, the database's minutes of the last 31 days for a serial port (read again at
     /// every connect).
-    fn reset_history(&mut self, kind: SourceKind, wall: NaiveDateTime) {
+    pub(crate) fn reset_history(&mut self, kind: SourceKind, wall: NaiveDateTime) {
         self.vlog = VolumeLog {
             rows: Vec::new(),
             version: self.vlog.version + 1,
         };
+        self.vlog_starts += 1;
         if kind != SourceKind::Serial {
             return;
         }

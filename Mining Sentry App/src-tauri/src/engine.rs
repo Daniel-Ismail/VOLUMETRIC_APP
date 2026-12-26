@@ -43,9 +43,10 @@ use serde_json::Value;
 
 use crate::args::Args;
 use crate::engine_data::local_ms;
+use crate::engine_import::HistoryImport;
 use crate::engine_rec::Recording;
 use crate::engine_source::not_connected;
-use crate::exports::ReportJob;
+use crate::exports::{ReportJob, WorkbookJob};
 use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::settings_file::save_settings;
@@ -149,8 +150,10 @@ pub enum EngineCmd {
     ExportData(String, Sender<Value>),
     /// The five sheets of the period as CSV files; the reply lists their paths.
     ExportCsv(String, Sender<Result<Vec<String>, String>>),
-    /// The five sheets of the period as one Excel workbook; the reply is its path.
-    ExportWorkbook(String, Sender<Result<String, String>>),
+    /// The five sheets of the period as one Excel workbook, for the caller to build and write.
+    ExportWorkbook(String, Sender<Result<WorkbookJob, String>>),
+    /// This workbook is written.
+    WorkbookWritten(PathBuf),
     /// The throughput report of the period, for the caller to render and write.
     ExportReport(String, Sender<Result<ReportJob, String>>),
     /// The files of a report are written; its PDF is this one.
@@ -183,9 +186,12 @@ pub enum EngineCmd {
     /// The path of the Python viewer's settings file, whose settings and tare are taken over;
     /// the reply counts them.
     ImportViewerSettings(String, Sender<Result<String, String>>),
-    /// The path of the Python viewer's volume log, whose minutes are added where none is
-    /// stored; the reply counts them.
-    ImportViewerHistory(String, Sender<Result<String, String>>),
+    /// The path of the Python viewer's volume log; the reply holds the minutes to store, those
+    /// that are not stored yet.
+    ImportViewerHistory(String, Sender<Result<HistoryImport, String>>),
+    /// The minutes of an import are in the database: they join the history and the total; the
+    /// reply counts them.
+    HistoryStored(HistoryImport, Sender<String>),
     Stop,
 }
 
@@ -371,6 +377,8 @@ pub struct Engine {
     pub(crate) mesh: usize,
     pub(crate) pipe: Pipeline,
     pub(crate) vlog: VolumeLog,
+    /// How often the volume history was started afresh.
+    pub(crate) vlog_starts: u64,
     pub(crate) link: LinkState,
     pub(crate) kind: Option<SourceKind>,
     pub(crate) last_note: Option<String>,
@@ -481,6 +489,7 @@ impl Engine {
             pipe,
             vlog: VolumeLog::new(),
             link: not_connected("NOT CONNECTED"),
+            vlog_starts: 0,
             kind: None,
             last_note: None,
             reader: None,
@@ -986,6 +995,9 @@ impl Engine {
             EngineCmd::ImportViewerHistory(path, reply) => {
                 let _ = reply.send(self.import_viewer_history(&path, wall));
             }
+            EngineCmd::HistoryStored(import, reply) => {
+                let _ = reply.send(self.history_stored(import, wall));
+            }
             EngineCmd::TareStart(mode, reply) => {
                 let _ = reply.send(self.tare_start(mode, now, wall));
             }
@@ -1063,6 +1075,7 @@ impl Engine {
             EngineCmd::ExportWorkbook(period, reply) => {
                 let _ = reply.send(self.export_workbook(&period, now, wall));
             }
+            EngineCmd::WorkbookWritten(path) => self.workbook_written(&path, wall),
             EngineCmd::ExportReport(period, reply) => {
                 let _ = reply.send(self.export_report(&period, now, wall));
             }

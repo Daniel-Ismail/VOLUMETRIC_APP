@@ -731,6 +731,73 @@ fn a_report_is_written_and_then_told() {
 }
 
 #[test]
+fn a_workbook_is_written_and_then_told() {
+    let dir = scratch("workbook");
+    let app = state(&dir.0);
+    // A file in the place of the export folder: nothing can be written.
+    let exports = dir.0.join("exports");
+    fs::write(&exports, "").unwrap();
+    let error = app.export_workbook("hour").unwrap_err();
+    assert!(error.starts_with("could not save: "), "{error}");
+    fs::remove_file(&exports).unwrap();
+
+    let path = app.export_workbook("hour").unwrap();
+    let path = Path::new(&path);
+    assert_eq!(path.parent().unwrap(), exports);
+    assert!(fs::read(path).unwrap().starts_with(b"PK"));
+    assert_eq!(fs::read_dir(&exports).unwrap().count(), 1);
+    let head = wait_for(&app, Duration::from_secs(2), |h| {
+        !export_events(h).is_empty()
+    });
+    // One event: the failed export left none.
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert_eq!(export_events(&head), [name]);
+    assert_eq!(
+        app.export_workbook("year"),
+        Err("no such period: year".to_string())
+    );
+    app.engine.stop();
+}
+
+#[test]
+fn a_history_that_cannot_be_stored_is_not_added() {
+    let dir = scratch("import-failed");
+    let paths = paths_in(&dir.0);
+    let log = Logger::open(&paths.log_path());
+    let store = StoreHandle::spawn(Store::open(&paths.db_path()).unwrap(), log);
+    let app = state_with(&dir.0, store.clone());
+    let conn = rusqlite::Connection::open(paths.db_path()).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER full BEFORE INSERT ON minutes
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END",
+    )
+    .unwrap();
+    let file = dir.0.join("mining_sentry_volume.csv");
+    fs::write(&file, "2026-12-10T10:00,1.5,60,,500,,\r\n").unwrap();
+    let import = || app.import_viewer_history(file.to_str().unwrap());
+    assert_eq!(
+        import(),
+        Err(
+            "could not save the minutes of mining_sentry_volume.csv: the disk is full; nothing \
+             is added"
+                .to_string()
+        )
+    );
+    // Nothing is written later either: the same file can be imported again.
+    conn.execute_batch("DROP TRIGGER full").unwrap();
+    assert!(store.flush(Duration::from_secs(2)));
+    let count = |sql: &str| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT COUNT(*) FROM minutes"), 0);
+    assert_eq!(
+        import(),
+        Ok("added 1 minutes · 0 already stored · 0 lines skipped".to_string())
+    );
+    assert_eq!(count("SELECT COUNT(*) FROM minutes"), 1);
+    app.engine.stop();
+    store.flush_and_stop();
+}
+
+#[test]
 fn an_imported_history_is_stored_when_the_command_answers() {
     let dir = scratch("import");
     let paths = paths_in(&dir.0);

@@ -1092,14 +1092,26 @@ fn an_imported_minute_never_replaces_a_stored_one() {
     let own = minute(10, 10, 0, 1.5, None);
     let theirs = minute(10, 10, 1, 2.5, Some(4.0));
     store
-        .apply(&[
-            StoreMsg::Minute {
-                row: own.clone(),
-                warn_s: 3,
-            },
-            StoreMsg::ImportMinutes(vec![minute(10, 10, 0, 9.0, None), theirs.clone()]),
-        ])
+        .apply(&[StoreMsg::Minute {
+            row: own.clone(),
+            warn_s: 3,
+        }])
+        .unwrap();
+    store
+        .import_minutes(&[minute(10, 10, 0, 9.0, None), theirs.clone()])
         .unwrap();
     let rows = store.load_minutes(at(1, 0, 0, 0)).unwrap();
     assert_eq!(rows, [own, theirs]);
+}
+
+#[test]
+fn an_import_behind_the_end_of_the_thread_is_refused() {
+    let dir = scratch("import-ended");
+    let log = Logger::open(&dir.join("test.log"));
+    let store = StoreHandle::spawn(Store::open(&dir.join("test.db")).unwrap(), log);
+    store.clone().flush_and_stop();
+    assert_eq!(
+        store.import_minutes(vec![minute(10, 10, 0, 1.0, None)]),
+        Err("the database is closed".to_string())
+    );
 }

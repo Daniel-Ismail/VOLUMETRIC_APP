@@ -5,11 +5,27 @@ use std::fs;
 use std::path::Path;
 
 use chrono::NaiveDateTime;
+use mining_sentry_core::flow::MinuteRow;
 use mining_sentry_core::viewer_files::{minutes_from_viewer_csv, settings_patch_from_viewer};
 use serde_json::Value;
 
 use crate::engine::Engine;
-use crate::store::StoreMsg;
+use crate::sources::SourceKind;
+
+/// A volume log the engine has read for an import, for the caller to store its minutes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryImport {
+    /// The file.
+    pub name: String,
+    /// The minutes to store.
+    pub rows: Vec<MinuteRow>,
+    /// What they add to the total since a start: volume (m³) and counted seconds.
+    total: Option<(NaiveDateTime, f64, f64)>,
+    /// The start of the volume history when the file was read.
+    vlog_starts: u64,
+    /// The answer once they are stored.
+    reply: String,
+}
 
 /// The name of the file at `path` and its text.
 fn read_file(path: &str) -> Result<(String, String), String> {
@@ -77,18 +93,16 @@ impl Engine {
         Ok(reply)
     }
 
-    /// Adds the minutes of the viewer's volume log at `path` that are not stored yet to the
-    /// database and, unless a simulated source runs, to the volume history and the counted
-    /// total, which is then the one the next connect reads from the database; a minute already
-    /// stored stays as it is.
+    /// Reads the viewer's volume log at `path` for an import: its minutes that are not stored
+    /// yet. The caller stores them and says so with `HistoryStored`.
     pub(crate) fn import_viewer_history(
-        &mut self,
+        &self,
         path: &str,
         wall: NaiveDateTime,
-    ) -> Result<String, String> {
+    ) -> Result<HistoryImport, String> {
         let (name, text) = read_file(path)?;
-        let (mut rows, skipped) = minutes_from_viewer_csv(&text);
-        if rows.is_empty() && skipped > 0 {
+        let (mut rows, skipped) = minutes_from_viewer_csv(&text, wall);
+        if rows.is_empty() && skipped.malformed > 0 && skipped.future == 0 {
             return Err(format!("{name}: not a volume history"));
         }
         let found = rows.len();
@@ -107,30 +121,55 @@ impl Engine {
                 // The last ones may still be on their way to the database.
                 held.extend(self.vlog.rows.iter().map(|r| r.minute));
             }
-            rows.retain(|r| held.insert(r.minute));
+            rows.retain(|r| !held.contains(&r.minute));
         }
-        let added = rows.len();
-        if added > 0 {
-            if !self.simulated() {
-                if let Some(since) = self.settings.total_since {
-                    let (m3, live_s) = db
-                        .sum_change(since, &rows)
-                        .map_err(|e| format!("could not read the total: {e}"))?;
+        let total = match self.settings.total_since {
+            Some(since) if !rows.is_empty() && !self.simulated() => {
+                let (m3, live_s) = db
+                    .sum_change(since, &rows)
+                    .map_err(|e| format!("could not read the total: {e}"))?;
+                Some((since, m3, live_s))
+            }
+            _ => None,
+        };
+        let reply = format!(
+            "added {} minutes · {} already stored · {skipped}",
+            rows.len(),
+            found - rows.len()
+        );
+        Ok(HistoryImport {
+            name,
+            rows,
+            total,
+            vlog_starts: self.vlog_starts,
+            reply,
+        })
+    }
+
+    /// Takes the minutes of `import`, now that they are in the database, into the volume history
+    /// and the counted total, unless a simulated source runs. The total is then the one the next
+    /// connect reads from the database.
+    pub(crate) fn history_stored(&mut self, import: HistoryImport, wall: NaiveDateTime) -> String {
+        if !import.rows.is_empty() && !self.simulated() {
+            if import.vlog_starts != self.vlog_starts {
+                // A connect in between read the database, with or without the minutes.
+                self.reset_history(SourceKind::Serial, wall);
+                self.restore_total(Some(SourceKind::Serial), wall);
+            } else {
+                if let Some((since, m3, live_s)) = import.total
+                    && self.settings.total_since == Some(since)
+                {
                     let it = &mut self.pipe.integrator;
                     let before = it.total_mm3;
                     it.restore(before + m3 * 1e9, it.total_live_s + live_s, since);
                     // No second's row carries the imported volume.
                     self.last_total_mm3 += it.total_mm3 - before;
                 }
-                self.vlog.load(rows.clone(), wall);
+                self.vlog.load(import.rows, wall);
             }
-            self.store_serial.send(StoreMsg::ImportMinutes(rows));
         }
-        let reply = format!(
-            "added {added} minutes · {} already stored · {skipped} lines skipped",
-            found - added
-        );
-        self.event("settings", &format!("imported {name} · {reply}"), wall);
-        Ok(reply)
+        let text = format!("imported {} · {}", import.name, import.reply);
+        self.event("settings", &text, wall);
+        import.reply
     }
 }

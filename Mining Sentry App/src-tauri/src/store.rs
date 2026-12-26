@@ -124,6 +124,9 @@ pub struct RecordingRow {
     pub frames: u64,
 }
 
+/// Where the store thread tells how an import went.
+type ImportAnswer = Sender<Result<(), String>>;
+
 /// A message to the store thread.
 #[derive(Debug, Clone)]
 pub enum StoreMsg {
@@ -134,9 +137,9 @@ pub enum StoreMsg {
     /// Insert (or replace) the row of a finished minute.
     /// `warn_s` counts the seconds of the minute with a warning.
     Minute { row: MinuteRow, warn_s: u32 },
-    /// Insert minutes counted elsewhere, whose seconds with a warning are not known; a minute
-    /// already stored stays as it is.
-    ImportMinutes(Vec<MinuteRow>),
+    /// Insert minutes counted elsewhere in a transaction of their own, at once and in one try,
+    /// and answer how that went. See [`StoreHandle::import_minutes`].
+    ImportMinutes(Vec<MinuteRow>, ImportAnswer),
     /// Append an event.
     Event {
         t: NaiveDateTime,
@@ -426,9 +429,9 @@ impl Store {
     }
 
     /// Writes `batch` in one transaction: seconds, sensor seconds, minutes and recording starts
-    /// with `INSERT OR REPLACE`, imported minutes with `INSERT OR IGNORE`, events and warning begins appended, warning ends and recording
+    /// with `INSERT OR REPLACE`, events and warning begins appended, warning ends and recording
     /// stops as updates, recording deletes and trims as deletes.
-    /// Flush and Stop are ignored. On an error nothing of the batch is written. The outcome
+    /// Imported minutes, Flush and Stop are ignored. On an error nothing of the batch is written. The outcome
     /// names the recording stops that matched no recording.
     pub fn apply(&mut self, batch: &[StoreMsg]) -> rusqlite::Result<ApplyOutcome> {
         let mut outcome = ApplyOutcome::default();
@@ -487,23 +490,6 @@ impl Store {
                             warn_s,
                         ],
                     )?;
-                }
-                StoreMsg::ImportMinutes(rows) => {
-                    let mut insert = tx.prepare(
-                        "INSERT OR IGNORE INTO minutes(minute, vol_m3, live_s, mass_t, speed_mms,
-                         centre_mm, wander_mm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    )?;
-                    for m in rows {
-                        insert.execute(params![
-                            m.minute.format(MINUTE_FORMAT).to_string(),
-                            m.vol_m3,
-                            m.live_s,
-                            m.mass_t,
-                            m.speed_mms,
-                            m.centre_mm,
-                            m.wander_mm,
-                        ])?;
-                    }
                 }
                 StoreMsg::Event { t, kind, text } => {
                     tx.execute(
@@ -564,11 +550,35 @@ impl Store {
                     let cutoff = trim_cutoff(*retention_days, *now);
                     trim_old_rows(&tx, &cutoff.format(TIME_FORMAT).to_string())?;
                 }
-                StoreMsg::Flush(_) | StoreMsg::Stop => {}
+                StoreMsg::ImportMinutes(..) | StoreMsg::Flush(_) | StoreMsg::Stop => {}
             }
         }
         tx.commit()?;
         Ok(outcome)
+    }
+
+    /// Inserts minutes counted elsewhere, whose seconds with a warning are not known, in one
+    /// transaction; a minute already stored stays as it is.
+    pub fn import_minutes(&mut self, rows: &[MinuteRow]) -> rusqlite::Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut insert = tx.prepare(
+                "INSERT OR IGNORE INTO minutes(minute, vol_m3, live_s, mass_t, speed_mms,
+                 centre_mm, wander_mm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            for m in rows {
+                insert.execute(params![
+                    m.minute.format(MINUTE_FORMAT).to_string(),
+                    m.vol_m3,
+                    m.live_s,
+                    m.mass_t,
+                    m.speed_mms,
+                    m.centre_mm,
+                    m.wander_mm,
+                ])?;
+            }
+        }
+        tx.commit()
     }
 
     /// Deletes the seconds, sensor seconds and ended warnings older than `retention_days`
@@ -633,6 +643,7 @@ impl StoreHandle {
             dropped: Arc::clone(&dropped),
             pending: Vec::new(),
             trims: Vec::new(),
+            imports: Vec::new(),
             answers: Vec::new(),
             failures: 0,
             last_apply: Instant::now(),
@@ -696,6 +707,17 @@ impl StoreHandle {
         answered.recv_timeout(timeout).is_ok()
     }
 
+    /// Has the thread insert `rows` where no minute is stored yet and waits for it: after an
+    /// error none of them is in the database, and none comes into it later.
+    pub fn import_minutes(&self, rows: Vec<MinuteRow>) -> Result<(), String> {
+        let (answer, answered) = crossbeam_channel::bounded(1);
+        self.send(StoreMsg::ImportMinutes(rows, answer));
+        // The thread drops what it does not take when it ends, so this ends too.
+        answered
+            .recv()
+            .unwrap_or_else(|_| Err("the database is closed".to_string()))
+    }
+
     /// Messages lost because their writes failed three times in a row, or sent after the
     /// thread ended.
     pub fn dropped(&self) -> u64 {
@@ -739,6 +761,8 @@ struct Writer {
     pending: Vec<StoreMsg>,
     /// Trims waiting for the next write; each runs in transactions of its own.
     trims: Vec<(u32, NaiveDateTime)>,
+    /// Imports waiting for the next write, each with who waits for its answer.
+    imports: Vec<(Vec<MinuteRow>, ImportAnswer)>,
     /// The flushes the next write answers.
     answers: Vec<Sender<()>>,
     failures: u32,
@@ -760,6 +784,10 @@ impl Writer {
             match next {
                 Ok(StoreMsg::Flush(answer)) => {
                     self.answers.push(answer);
+                    self.write(&rx);
+                }
+                Ok(msg @ StoreMsg::ImportMinutes(..)) => {
+                    self.take(msg);
                     self.write(&rx);
                 }
                 Err(RecvTimeoutError::Timeout) => self.write(&rx),
@@ -787,13 +815,14 @@ impl Writer {
         }
     }
 
-    /// Adds a data message to the pending work, a flush to those the next write answers.
+    /// Adds a data message to the pending work, an import to those of the next write, a flush to those the next write answers.
     fn take(&mut self, msg: StoreMsg) {
         match msg {
             StoreMsg::Trim {
                 retention_days,
                 now,
             } => self.trims.push((retention_days, now)),
+            StoreMsg::ImportMinutes(rows, answer) => self.imports.push((rows, answer)),
             StoreMsg::Flush(answer) => self.answers.push(answer),
             StoreMsg::Stop => {}
             msg => self.pending.push(msg),
@@ -816,7 +845,7 @@ impl Writer {
     }
 
     /// Writes the pending messages in one transaction, answers the flushes when that worked,
-    /// then runs each trim in its own.
+    /// writes and answers the imports, then runs each trim in its own.
     fn write(&mut self, rx: &Receiver<StoreMsg>) {
         self.drain(rx);
         let committed = self.pending.is_empty() || self.write_pending();
@@ -824,6 +853,16 @@ impl Writer {
             if committed {
                 let _ = answer.send(());
             }
+        }
+        for (rows, answer) in std::mem::take(&mut self.imports) {
+            let result = self.store.import_minutes(&rows);
+            if let Err(e) = &result {
+                self.log.error(&format!(
+                    "store: could not write {} imported minutes: {e}",
+                    rows.len()
+                ));
+            }
+            let _ = answer.send(result.map_err(|e| e.to_string()));
         }
         for (retention_days, now) in std::mem::take(&mut self.trims) {
             if let Err(e) = self.store.trim(retention_days, now) {

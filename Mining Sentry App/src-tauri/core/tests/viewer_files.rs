@@ -1,15 +1,30 @@
 //! The Python viewer's own files: its settings file as a settings patch, its volume log as
 //! minutes.
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 use mining_sentry_core::history::FIELDS;
 use mining_sentry_core::settings::{Settings, SpeedMode};
 use mining_sentry_core::tare::Tare;
 use mining_sentry_core::units::Unit;
 use mining_sentry_core::viewer_files::{
-    VIEWER_KEYS, minutes_from_viewer_csv, settings_patch_from_viewer,
+    SkippedLines, VIEWER_KEYS, minutes_from_viewer_csv, settings_patch_from_viewer,
 };
 use serde_json::{Value, json};
+
+/// The clock of the import: noon of the day the minutes are of.
+fn noon() -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 12, 10)
+        .unwrap()
+        .and_hms_opt(12, 0, 0)
+        .unwrap()
+}
+
+fn malformed(n: usize) -> SkippedLines {
+    SkippedLines {
+        malformed: n,
+        ..SkippedLines::default()
+    }
+}
 
 /// `sensors` matrices of 8 x 8 zones, all at `mm`.
 fn dist(sensors: usize, mm: f64) -> Value {
@@ -99,7 +114,7 @@ fn viewer_minutes_are_parsed() {
                 \r\n\
                 2026-12-10T10:0x,1,60,,500,,\r\n\
                 2026-12-10T10:01,1,60,,500,,\r\n";
-    let (rows, skipped) = minutes_from_viewer_csv(text);
+    let (rows, skipped) = minutes_from_viewer_csv(text, noon());
     let at = |m| {
         NaiveDate::from_ymd_opt(2026, 12, 10)
             .unwrap()
@@ -108,7 +123,7 @@ fn viewer_minutes_are_parsed() {
     };
     let minutes: Vec<_> = rows.iter().map(|r| r.minute).collect();
     assert_eq!(minutes, [at(0), at(1), at(2)]);
-    assert_eq!(skipped, 1);
+    assert_eq!(skipped, malformed(1));
     assert_eq!(rows[0].mass_t, None);
     assert_eq!(rows[2].mass_t, Some(2.4));
     assert_eq!(rows[2].centre_mm, Some(-3.5));
@@ -117,9 +132,12 @@ fn viewer_minutes_are_parsed() {
 #[test]
 fn the_header_is_not_a_skipped_line() {
     let text = format!("{}\r\n2026-12-10T10:00,1,60,,500,,\r\n", FIELDS.join(","));
-    let (rows, skipped) = minutes_from_viewer_csv(&text);
-    assert_eq!((rows.len(), skipped), (1, 0));
-    assert_eq!(minutes_from_viewer_csv(""), (Vec::new(), 0));
+    let (rows, skipped) = minutes_from_viewer_csv(&text, noon());
+    assert_eq!((rows.len(), skipped), (1, malformed(0)));
+    assert_eq!(
+        minutes_from_viewer_csv("", noon()),
+        (Vec::new(), malformed(0))
+    );
 }
 
 #[test]
@@ -128,6 +146,63 @@ fn a_minute_with_a_figure_that_is_not_finite_is_skipped() {
                 2026-12-10T10:01,1,60,,inf,,\n\
                 2026-12-10T10:02,1,60,,500,nan,\n\
                 2026-12-10T10:03,1,60,,500,,\n";
-    let (rows, skipped) = minutes_from_viewer_csv(text);
-    assert_eq!((rows.len(), skipped), (1, 3));
+    let (rows, skipped) = minutes_from_viewer_csv(text, noon());
+    assert_eq!((rows.len(), skipped), (1, malformed(3)));
+}
+
+#[test]
+fn a_byte_order_mark_is_no_part_of_either_file() {
+    let settings = format!("\u{feff}{}", viewer_file(3));
+    let patch = settings_patch_from_viewer(&settings).unwrap();
+    assert_eq!(patch["units"], "in");
+    let header = FIELDS.join(",");
+    for text in [
+        format!("\u{feff}{header}\r\n2026-12-10T10:00,1,60,,500,,\r\n"),
+        "\u{feff}2026-12-10T10:00,1,60,,500,,\r\n".to_string(),
+    ] {
+        let (rows, skipped) = minutes_from_viewer_csv(&text, noon());
+        assert_eq!((rows.len(), skipped), (1, malformed(0)), "{text:?}");
+    }
+}
+
+#[test]
+fn a_minute_after_the_clock_is_skipped() {
+    // The minute that starts now and the next one are within the tolerance.
+    let text = "2026-12-10T12:00,1,60,,500,,\n\
+                2026-12-10T12:01,1,60,,500,,\n\
+                2026-12-10T12:02,1,60,,500,,\n";
+    let (rows, skipped) = minutes_from_viewer_csv(text, noon());
+    assert_eq!(rows.len(), 2);
+    let future = SkippedLines {
+        future: 1,
+        ..SkippedLines::default()
+    };
+    assert_eq!(skipped, future);
+}
+
+#[test]
+fn a_minute_given_twice_is_taken_once() {
+    let text = "2026-12-10T10:00,1,60,,500,,\n\
+                2026-12-10T10:00,2,60,,500,,\n";
+    let (rows, skipped) = minutes_from_viewer_csv(text, noon());
+    assert_eq!((rows.len(), rows[0].vol_m3), (1, 1.0));
+    assert_eq!(skipped.duplicate, 1);
+}
+
+#[test]
+fn skipped_lines_name_their_causes() {
+    let text = |malformed, duplicate, future| {
+        SkippedLines {
+            malformed,
+            duplicate,
+            future,
+        }
+        .to_string()
+    };
+    assert_eq!(text(0, 0, 0), "0 lines skipped");
+    assert_eq!(text(2, 0, 0), "2 lines skipped: 2 malformed");
+    assert_eq!(
+        text(1, 3, 2),
+        "6 lines skipped: 1 malformed, 3 duplicate, 2 in the future"
+    );
 }

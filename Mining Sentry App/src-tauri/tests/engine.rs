@@ -13,7 +13,7 @@ use mining_sentry_core::settings::{Palette, Settings, SpeedMode};
 use mining_sentry_core::tare::TestMode;
 use mining_sentry_lib::args::Args;
 use mining_sentry_lib::engine::{Engine, EngineCmd, EngineHandle, SourceSpec};
-use mining_sentry_lib::exports::{ReportJob, write_report};
+use mining_sentry_lib::exports::{ReportJob, write_report, write_workbook};
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
 use mining_sentry_lib::settings_file::load_settings;
@@ -218,11 +218,17 @@ fn export_workbook_writes_a_file() {
     let dir = scratch("workbook");
     let mut engine = bare_engine(&dir.0);
     let wall = at(10, 0, 0);
-    let path = ask(&mut engine, 10.0, wall, |tx| {
+    let job = ask(&mut engine, 10.0, wall, |tx| {
         EngineCmd::ExportWorkbook("24h".into(), tx)
     })
     .unwrap();
+    assert_eq!(job.sheets.len(), 5);
+    // The engine neither writes nor tells anything before the file is there.
+    assert!(!dir.0.join("exports").exists());
+    assert!(export_events(&mut engine).is_empty());
+    let path = write_workbook(&job).unwrap();
     let path = Path::new(&path);
+    assert_eq!(path, job.path);
     assert_eq!(path.parent().unwrap(), dir.0.join("exports"));
     let name = path.file_name().unwrap().to_str().unwrap();
     assert_eq!(
@@ -231,6 +237,7 @@ fn export_workbook_writes_a_file() {
             .to_string()
     );
     assert!(fs::read(path).unwrap().starts_with(b"PK"));
+    engine.command(EngineCmd::WorkbookWritten(job.path.clone()), 10.0, wall);
     let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
     assert_eq!(recent(&head)[0], ("export", name));
 
@@ -238,6 +245,31 @@ fn export_workbook_writes_a_file() {
         EngineCmd::ExportWorkbook("year".into(), tx)
     });
     assert_eq!(refused, Err("no such period: year".to_string()));
+}
+
+#[test]
+fn a_long_workbook_is_composed_within_the_reply_limit() {
+    let dir = scratch("workbook-long");
+    let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+    let wall = at(10, 0, 0);
+    // Every minute of the 31 days the volume history holds.
+    let minutes: Vec<_> = (1..=31 * 24 * 60)
+        .map(|k| minute_row(wall - TimeDelta::minutes(k), 0.5))
+        .collect();
+    db.import_minutes(&minutes).unwrap();
+    drop(db);
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, wall);
+    let started = Instant::now();
+    let job = ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ExportWorkbook("all".into(), tx)
+    })
+    .unwrap();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    assert!(job.sheets[1].rows.len() >= minutes.len());
+    engine.command(EngineCmd::Stop, 11.0, wall);
+    store.flush_and_stop();
 }
 
 /// The report job of the last 24 hours at 10:00:00, and the name its files share.
@@ -308,6 +340,28 @@ fn a_report_without_its_png_leaves_no_pdf() {
     let error = write_report(&job).unwrap_err();
     assert!(error.starts_with("could not save: "), "{error}");
     assert!(!job.pdf.exists());
+}
+
+#[test]
+fn a_failed_second_report_leaves_the_first() {
+    let dir = scratch("report-twice");
+    let mut engine = bare_engine(&dir.0);
+    let (job, _) = report_job(&mut engine);
+    write_report(&job).unwrap();
+    let pdf = fs::read(&job.pdf).unwrap();
+    // Two of the same second have the same names; the picture of this one cannot be put in place.
+    fs::remove_file(&job.png).unwrap();
+    fs::create_dir(&job.png).unwrap();
+    let error = write_report(&job).unwrap_err();
+    assert!(error.starts_with("could not save: "), "{error}");
+    assert!(job.pdf.exists(), "the first report's PDF is gone");
+    assert_eq!(fs::read(&job.pdf).unwrap().len(), pdf.len());
+    let mut left: Vec<_> = fs::read_dir(dir.0.join("exports"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    left.sort();
+    assert_eq!(left, [job.pdf, job.png], "nothing else is left behind");
 }
 
 #[test]
@@ -1800,6 +1854,24 @@ fn viewer_history(dir: &Path) -> String {
     path.display().to_string()
 }
 
+/// Imports the volume log at `path` as the window's command does: the engine reads it, the
+/// store takes its minutes, the engine counts them.
+fn import_history(
+    engine: &mut Engine,
+    store: &StoreHandle,
+    path: &str,
+    now: f64,
+    wall: NaiveDateTime,
+) -> Result<String, String> {
+    let import = ask(engine, now, wall, |tx| {
+        EngineCmd::ImportViewerHistory(path.to_string(), tx)
+    })?;
+    store.import_minutes(import.rows.clone())?;
+    Ok(ask(engine, now, wall, |tx| {
+        EngineCmd::HistoryStored(import, tx)
+    }))
+}
+
 const STORED_MINUTES: &str = "SELECT minute || ' ' || vol_m3 FROM minutes ORDER BY minute";
 
 #[test]
@@ -1817,11 +1889,10 @@ fn importing_viewer_history_adds_only_new_minutes() {
     assert_eq!(engine.volume_log().rows, vec![own.clone()]);
 
     let path = viewer_history(&dir.0);
-    let import = |tx| EngineCmd::ImportViewerHistory(path.clone(), tx);
-    let reply = ask(&mut engine, 10.0, wall, import);
+    let reply = import_history(&mut engine, &store, &path, 10.0, wall);
     assert_eq!(
         reply,
-        Ok("added 2 minutes · 1 already stored · 1 lines skipped".to_string())
+        Ok("added 2 minutes · 1 already stored · 1 lines skipped: 1 malformed".to_string())
     );
     // The minute already held is kept, and the log holds its 31 days only.
     let rows = &engine.volume_log().rows;
@@ -1839,13 +1910,13 @@ fn importing_viewer_history_adds_only_new_minutes() {
         recent(&head)[0],
         (
             "settings",
-            "imported mining_sentry_volume.csv · added 2 minutes · 1 already stored · 1 lines skipped"
+            "imported mining_sentry_volume.csv · added 2 minutes · 1 already stored · 1 lines skipped: 1 malformed"
         )
     );
-    let again = ask(&mut engine, 11.0, wall, import);
+    let again = import_history(&mut engine, &store, &path, 11.0, wall);
     assert_eq!(
         again,
-        Ok("added 0 minutes · 3 already stored · 1 lines skipped".to_string())
+        Ok("added 0 minutes · 3 already stored · 1 lines skipped: 1 malformed".to_string())
     );
     assert_eq!(engine.volume_log().rows.len(), 2);
     engine.command(EngineCmd::Stop, 12.0, wall);
@@ -1859,12 +1930,10 @@ fn history_imported_over_the_simulated_belt_goes_to_the_database_only() {
     let wall = at(10, 0, 0);
     engine.command(EngineCmd::Connect(SourceSpec::Demo), 10.0, wall);
     let path = viewer_history(&dir.0);
-    let reply = ask(&mut engine, 10.0, wall, |tx| {
-        EngineCmd::ImportViewerHistory(path, tx)
-    });
+    let reply = import_history(&mut engine, &store, &path, 10.0, wall);
     assert_eq!(
         reply,
-        Ok("added 3 minutes · 0 already stored · 1 lines skipped".to_string())
+        Ok("added 3 minutes · 0 already stored · 1 lines skipped: 1 malformed".to_string())
     );
     assert!(engine.volume_log().rows.is_empty());
     assert!(store.flush(Duration::from_secs(2)));
@@ -1879,9 +1948,8 @@ fn history_is_not_imported_without_a_database() {
     let dir = scratch("import-history-unstored");
     let mut engine = bare_engine(&dir.0);
     let path = viewer_history(&dir.0);
-    let reply = ask(&mut engine, 10.0, at(10, 0, 0), |tx| {
-        EngineCmd::ImportViewerHistory(path, tx)
-    });
+    let store = StoreHandle::disabled();
+    let reply = import_history(&mut engine, &store, &path, 10.0, at(10, 0, 0));
     assert_eq!(
         reply,
         Err("the database is not open: nothing is imported".to_string())
@@ -1923,10 +1991,7 @@ fn totals_around_an_import(
         .collect();
     fs::write(&path, lines.concat()).unwrap();
     let path = path.display().to_string();
-    ask(&mut engine, 10.0, wall, |tx| {
-        EngineCmd::ImportViewerHistory(path, tx)
-    })
-    .unwrap();
+    import_history(&mut engine, &store, &path, 10.0, wall).unwrap();
     let after = counted(&engine);
     engine.command(EngineCmd::Connect(serial_spec()), 11.0, wall);
     let again = counted(&engine);
@@ -2004,6 +2069,40 @@ fn imported_minutes_before_the_total_change_nothing_in_it() {
 }
 
 #[test]
+fn a_connect_during_an_import_counts_its_minutes_once() {
+    for stored_first in [false, true] {
+        let dir = scratch(&format!("import-connect-{stored_first}"));
+        let settings = Settings {
+            total_since: Some(at(9, 0, 0)),
+            ..Settings::default()
+        };
+        let (mut engine, store) = stored_engine(&dir.0, settings);
+        let wall = at(10, 0, 0);
+        engine.command(EngineCmd::Connect(serial_spec()), 10.0, wall);
+        let path = viewer_history(&dir.0);
+        let import = ask(&mut engine, 10.0, wall, |tx| {
+            EngineCmd::ImportViewerHistory(path, tx)
+        })
+        .unwrap();
+        let connect = EngineCmd::Connect(serial_spec());
+        if stored_first {
+            store.import_minutes(import.rows.clone()).unwrap();
+            engine.command(connect, 11.0, wall);
+        } else {
+            engine.command(connect, 11.0, wall);
+            store.import_minutes(import.rows.clone()).unwrap();
+        }
+        ask(&mut engine, 12.0, wall, |tx| {
+            EngineCmd::HistoryStored(import, tx)
+        });
+        assert_eq!(engine.volume_log().rows.len(), 2);
+        assert!((counted(&engine).0 - 4e9).abs() < 1.0);
+        engine.command(EngineCmd::Stop, 13.0, wall);
+        store.flush_and_stop();
+    }
+}
+
+#[test]
 fn an_import_leaves_the_simulated_total_alone() {
     let dir = scratch("import-total-demo");
     let settings = Settings {
@@ -2015,10 +2114,7 @@ fn an_import_leaves_the_simulated_total_alone() {
     engine.command(EngineCmd::Connect(SourceSpec::Demo), 10.0, wall);
     let before = counted(&engine);
     let path = viewer_history(&dir.0);
-    ask(&mut engine, 10.0, wall, |tx| {
-        EngineCmd::ImportViewerHistory(path, tx)
-    })
-    .unwrap();
+    import_history(&mut engine, &store, &path, 10.0, wall).unwrap();
     assert_eq!(counted(&engine), before);
     engine.command(EngineCmd::Stop, 11.0, wall);
     store.flush_and_stop();
@@ -2032,9 +2128,7 @@ fn a_file_without_a_minute_is_no_volume_history() {
     let mut import = |text: &str| {
         fs::write(&path, text).unwrap();
         let path = path.display().to_string();
-        ask(&mut engine, 10.0, at(10, 0, 0), |tx| {
-            EngineCmd::ImportViewerHistory(path, tx)
-        })
+        import_history(&mut engine, &store, &path, 10.0, at(10, 0, 0))
     };
     assert_eq!(
         import("time,t_s,sensor\r\n10:00,1,1\r\n"),
@@ -2044,7 +2138,11 @@ fn a_file_without_a_minute_is_no_volume_history() {
         import("minute,vol_m3,live_s,mass_t,speed_mms,centre_mm,wander_mm\r\n"),
         Ok("added 0 minutes · 0 already stored · 0 lines skipped".to_string())
     );
+    assert_eq!(
+        import("2026-12-24T10:02,2,60,,500,,\r\n"),
+        Ok("added 0 minutes · 0 already stored · 1 lines skipped: 1 in the future".to_string())
+    );
     let (head, _) = decode(&engine.encode(10.0, at(10, 0, 0))).unwrap();
-    assert_eq!(recent(&head).len(), 1, "no event for the refused file");
+    assert_eq!(recent(&head).len(), 2, "no event for the refused file");
     store.flush_and_stop();
 }

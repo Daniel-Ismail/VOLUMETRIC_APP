@@ -80,6 +80,59 @@ pub fn write_lines(path: &Path, lines: &[String]) -> io::Result<()> {
     fs::write(path, out)
 }
 
+/// Writes `files`, a path in the export folder and its bytes each, all or none: every file
+/// under a temporary name first, and only when all are written under its own. After an error
+/// the files that were there before are still there.
+fn write_together(files: &[(&Path, &[u8])]) -> io::Result<()> {
+    let part = |path: &Path| {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".part");
+        PathBuf::from(name)
+    };
+    let mut put = Vec::new();
+    let mut write = || {
+        for (path, bytes) in files {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            fs::write(part(path), bytes)?;
+        }
+        for (path, _) in files {
+            let new = !path.exists();
+            fs::rename(part(path), path)?;
+            if new {
+                put.push(*path);
+            }
+        }
+        Ok(())
+    };
+    let result = write();
+    if result.is_err() {
+        for path in files.iter().map(|(path, _)| part(path)) {
+            let _ = fs::remove_file(path);
+        }
+        for path in put {
+            let _ = fs::remove_file(path);
+        }
+    }
+    result
+}
+
+/// A workbook the engine has composed, for [`write_workbook`] to build and write.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorkbookJob {
+    pub sheets: Vec<Sheet>,
+    pub path: PathBuf,
+}
+
+/// Builds the workbook of `job` and writes it; its path. A long period takes a while: not for
+/// the engine's thread.
+pub fn write_workbook(job: &WorkbookJob) -> Result<String, String> {
+    let bytes = workbook_bytes(&job.sheets).map_err(|e| format!("could not save: {e}"))?;
+    write_together(&[(&job.path, &bytes)]).map_err(|e| format!("could not save: {e}"))?;
+    Ok(job.path.display().to_string())
+}
+
 /// A report the engine has composed, for [`write_report`] to render and write.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReportJob {
@@ -90,22 +143,11 @@ pub struct ReportJob {
 }
 
 /// Renders the page of `job` and writes its files; their paths, the PDF first. After an error
-/// neither file is left. Rendering a long period takes a while: not for the engine's thread.
+/// neither file is left, except those an earlier report has written. Rendering a long period takes a while: not for the engine's thread.
 pub fn write_report(job: &ReportJob) -> Result<Vec<String>, String> {
     let report = render_report(&job.svg).map_err(|e| format!("could not save: {e}"))?;
-    let write = || {
-        if let Some(dir) = job.pdf.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        fs::write(&job.pdf, &report.pdf)?;
-        fs::write(&job.png, &report.png)
-    };
-    write().map_err(|e: io::Error| {
-        for path in [&job.pdf, &job.png] {
-            let _ = fs::remove_file(path);
-        }
-        format!("could not save: {e}")
-    })?;
+    write_together(&[(&job.pdf, &report.pdf), (&job.png, &report.png)])
+        .map_err(|e| format!("could not save: {e}"))?;
     Ok([&job.pdf, &job.png]
         .map(|path| path.display().to_string())
         .to_vec())
@@ -257,18 +299,26 @@ impl Engine {
         Ok(files)
     }
 
-    /// Writes the five sheets of `period` as one Excel workbook to the export folder.
+    /// The five sheets of `period` as they are `now` and the workbook to write them to in the
+    /// export folder. The caller writes it and says so with `WorkbookWritten`.
     pub(crate) fn export_workbook(
-        &mut self,
+        &self,
         period: &str,
         now: f64,
         wall: NaiveDateTime,
-    ) -> Result<String, String> {
+    ) -> Result<WorkbookJob, String> {
         let period = known_period(period)?;
-        let bytes = workbook_bytes(&self.period_sheets(period, now, wall))
-            .map_err(|e| format!("could not save: {e}"))?;
         let name = stamp_name(&format!("workbook_{}", period.file_part()), wall, "xlsx");
-        self.save_in_exports(&name, wall, |path| fs::write(path, &bytes))
+        Ok(WorkbookJob {
+            sheets: self.period_sheets(period, now, wall),
+            path: self.paths.exports_dir.join(name),
+        })
+    }
+
+    /// An event for the workbook at `path`, now that it is written.
+    pub(crate) fn workbook_written(&mut self, path: &Path, wall: NaiveDateTime) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.event("export", &name, wall);
     }
 
     /// The throughput report of `period`: the page as it is `now` and the files to write in the
