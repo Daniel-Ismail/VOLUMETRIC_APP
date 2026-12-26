@@ -1,11 +1,13 @@
-// Where the data is kept and for how long, and the state of the database.
+// Where the data is kept and for how long, the state of the database, and the import of the
+// Python viewer's files.
 
 import { Button } from "../../components/Button";
 import { Card } from "../../components/Card";
 import { NumberField } from "../../components/NumberField";
+import { Section } from "../../components/Section";
 import { fmtBytes } from "../../lib/format";
 import { usePending } from "../../lib/usePending";
-import { openFolder, STORE_FAILED, type Folder } from "../../shell/actions";
+import { importFile, openFolder, STORE_FAILED, type Folder } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { Fact } from "./Fact";
 import { flash, save } from "../../lib/save";
@@ -38,6 +40,43 @@ function Retention({ days }: { days: number }) {
       />
       <span className="pb-2 text-xs text-muted">per-second history; the minute log is kept for good</span>
     </div>
+  );
+}
+
+/** The Python viewer's files: the command that takes each, its button and its dialog. */
+const IMPORTS = [
+  {
+    cmd: "import_viewer_settings",
+    label: "Import settings and tare…",
+    file: {
+      title: "Import settings and tare",
+      extensions: ["json"],
+      filterName: "Viewer settings (mining_sentry.json)",
+    },
+  },
+  {
+    cmd: "import_viewer_history",
+    label: "Import volume history…",
+    file: {
+      title: "Import volume history",
+      extensions: ["csv"],
+      filterName: "Viewer volume history (mining_sentry_volume.csv)",
+    },
+  },
+];
+
+function ViewerImport() {
+  const [pending, run] = usePending<string>();
+  return (
+    <Section title="From the Python viewer" className="gap-2!">
+      <div className="flex flex-wrap gap-2">
+        {IMPORTS.map(({ cmd, label, file }) => (
+          <Button key={cmd} disabled={pending.has(cmd)} onClick={() => void run(cmd, () => importFile(cmd, file))}>
+            {label}
+          </Button>
+        ))}
+      </div>
+    </Section>
   );
 }
 
@@ -75,6 +114,7 @@ export function DataCard() {
           <span className={info ? "text-ok" : "text-ink"}>{info ? `open · ${fmtBytes(info.data_bytes)}` : "—"}</span>
         )}
       </div>
+      <ViewerImport />
     </Card>
   );
 }

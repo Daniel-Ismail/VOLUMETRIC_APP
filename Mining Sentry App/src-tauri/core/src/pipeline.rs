@@ -16,6 +16,8 @@ use std::collections::VecDeque;
 
 use chrono::NaiveDateTime;
 
+use serde_json::Value;
+
 use crate::filter::{
     DEADBAND_MM, FilterOutput, FilterSettings, FilterStats, STALE_S, ZoneFilter, apply_deadband,
     orient, unorient,
@@ -681,6 +683,16 @@ impl Pipeline {
         if self.tare != before {
             self.tare_changed();
         }
+    }
+
+    /// Takes over the tare of a settings file (see [`Tare::take`]) and returns the
+    /// resolutions taken.
+    pub fn tare_take(&mut self, value: &Value) -> Vec<usize> {
+        let taken = self.tare.take(value);
+        if !taken.is_empty() {
+            self.tare_changed();
+        }
+        taken
     }
 
     /// Brings the tare before the last change back; false when there is nothing to undo.

@@ -1678,3 +1678,210 @@ fn a_pause_carries_no_simulated_figure_to_the_database() {
     engine.command(EngineCmd::Stop, 19.0, at(10, 1, 2));
     store.flush_and_stop();
 }
+
+/// The settings file of a viewer with `sensors` sensors.
+fn viewer_settings(dir: &Path, sensors: usize) -> String {
+    let path = dir.join("mining_sentry.json");
+    let file = serde_json::json!({
+        "units": "in",
+        "belt_height": 900.0,
+        "speed_mode": "auto",
+        "density": 1600.0,
+        "tare": {"8": {"when": "x", "dist": vec![vec![vec![805.25; 8]; 8]; sensors]}},
+        "window": [1, 2]
+    });
+    fs::write(&path, file.to_string()).unwrap();
+    path.display().to_string()
+}
+
+#[test]
+fn importing_viewer_settings_changes_the_units() {
+    let dir = scratch("import-settings");
+    let mut engine = bare_engine(&dir.0);
+    let wall = at(10, 0, 0);
+    let path = viewer_settings(&dir.0, 3);
+    let reply = ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ImportViewerSettings(path, tx)
+    });
+    assert_eq!(reply, Ok("took 3 settings · tare 8x8".to_string()));
+    let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
+    assert_eq!(head["unit"], "in");
+    assert_eq!(head["h_mm"], 900.0);
+    assert_eq!(head["density_kgm3"], 1600.0);
+    assert_eq!(head["tare"]["exists"], true);
+    assert_eq!(
+        recent(&head),
+        [(
+            "settings",
+            "imported mining_sentry.json · took 3 settings · tare 8x8"
+        )]
+    );
+    let saved = load_settings(&paths_in(&dir.0).settings_path()).0;
+    assert_eq!(saved.units.name(), "in");
+    assert_eq!(saved.tare["8"]["dist"][2][7][7], 805.25);
+    // The tare before the import comes back.
+    let text = ask(&mut engine, 11.0, wall, EngineCmd::TareUndo);
+    assert_eq!(text, "undone · previous tare back");
+    assert!(!engine.pipeline().tare.zones.iter().any(Option::is_some));
+}
+
+#[test]
+fn a_viewer_tare_of_another_sensor_count_is_left_out() {
+    let dir = scratch("import-other-tare");
+    let mut engine = bare_engine(&dir.0);
+    let wall = at(10, 0, 0);
+    ask(&mut engine, 10.0, wall, |reply| EngineCmd::TareEdit {
+        sensor: 0,
+        zone: 0,
+        mm: Some(801.0),
+        reply,
+    });
+    let tare = engine.pipeline().tare.to_json();
+    let path = viewer_settings(&dir.0, 2);
+    let reply = ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ImportViewerSettings(path, tx)
+    });
+    assert_eq!(reply, Ok("took 3 settings".to_string()));
+    assert_eq!(engine.pipeline().tare.to_json(), tare);
+    let saved = load_settings(&paths_in(&dir.0).settings_path()).0;
+    assert_eq!(saved.tare, tare);
+    assert_eq!(saved.units.name(), "in");
+    let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
+    assert_eq!(
+        tare_log(&head).last().unwrap(),
+        "10:00:00  ! tare 8x8 of mining_sentry.json skipped: it does not fit 3 sensors"
+    );
+}
+
+#[test]
+fn a_file_that_is_no_settings_file_changes_nothing() {
+    let dir = scratch("import-garbage");
+    let mut engine = bare_engine(&dir.0);
+    let wall = at(10, 0, 0);
+    let settings = paths_in(&dir.0).settings_path();
+    let before = fs::read_to_string(&settings).unwrap();
+    let path = dir.0.join("other.json");
+    let import = |path: &Path| {
+        let path = path.display().to_string();
+        move |tx| EngineCmd::ImportViewerSettings(path, tx)
+    };
+    for text in ["not json", "[1,2]", ""] {
+        fs::write(&path, text).unwrap();
+        let error = ask(&mut engine, 10.0, wall, import(&path)).unwrap_err();
+        assert!(
+            error.starts_with("other.json: not a settings file"),
+            "{error}"
+        );
+    }
+    let missing = dir.0.join("missing.json");
+    let error = ask(&mut engine, 10.0, wall, import(&missing)).unwrap_err();
+    assert!(
+        error.starts_with("could not read missing.json: "),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&settings).unwrap(), before);
+    let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
+    assert!(recent(&head).is_empty());
+}
+
+/// The viewer's volume log with the minutes 09:58, 09:59 and one 40 days earlier, 2 m³ each,
+/// and a line that is no minute.
+fn viewer_history(dir: &Path) -> String {
+    let path = dir.join("mining_sentry_volume.csv");
+    let text = "minute,vol_m3,live_s,mass_t,speed_mms,centre_mm,wander_mm\r\n\
+                2026-11-14T10:00,2,60,,500,,\r\n\
+                2026-12-24T09:58,2,60,,500,,\r\n\
+                2026-12-24T09:59,2,60,3.2,500,1.5,4\r\n\
+                broken\r\n";
+    fs::write(&path, text).unwrap();
+    path.display().to_string()
+}
+
+const STORED_MINUTES: &str = "SELECT minute || ' ' || vol_m3 FROM minutes ORDER BY minute";
+
+#[test]
+fn importing_viewer_history_adds_only_new_minutes() {
+    let dir = scratch("import-history");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    let wall = at(10, 0, 0);
+    let own = minute_row(at(9, 58, 0), 1.5);
+    store.send(StoreMsg::Minute {
+        row: own.clone(),
+        warn_s: 7,
+    });
+    assert!(store.flush(Duration::from_secs(2)));
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, wall);
+    assert_eq!(engine.volume_log().rows, vec![own.clone()]);
+
+    let path = viewer_history(&dir.0);
+    let import = |tx| EngineCmd::ImportViewerHistory(path.clone(), tx);
+    let reply = ask(&mut engine, 10.0, wall, import);
+    assert_eq!(
+        reply,
+        Ok("added 2 minutes · 1 already stored · 1 lines skipped".to_string())
+    );
+    // The minute already held is kept, and the log holds its 31 days only.
+    let rows = &engine.volume_log().rows;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0], own);
+    assert_eq!((rows[1].minute, rows[1].vol_m3), (at(9, 59, 0), 2.0));
+    let want = [
+        Some("2026-11-14 10:00 2.0"),
+        Some("2026-12-24 09:58 1.5"),
+        Some("2026-12-24 09:59 2.0"),
+    ];
+    stored(&dir.0, &store, STORED_MINUTES, &want);
+    let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
+    assert_eq!(
+        recent(&head)[0],
+        (
+            "settings",
+            "imported mining_sentry_volume.csv · added 2 minutes · 1 already stored · 1 lines skipped"
+        )
+    );
+    let again = ask(&mut engine, 11.0, wall, import);
+    assert_eq!(
+        again,
+        Ok("added 0 minutes · 3 already stored · 1 lines skipped".to_string())
+    );
+    assert_eq!(engine.volume_log().rows.len(), 2);
+    engine.command(EngineCmd::Stop, 12.0, wall);
+    store.flush_and_stop();
+}
+
+#[test]
+fn history_imported_over_the_simulated_belt_goes_to_the_database_only() {
+    let dir = scratch("import-history-demo");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    let wall = at(10, 0, 0);
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 10.0, wall);
+    let path = viewer_history(&dir.0);
+    let reply = ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ImportViewerHistory(path, tx)
+    });
+    assert_eq!(
+        reply,
+        Ok("added 3 minutes · 0 already stored · 1 lines skipped".to_string())
+    );
+    assert!(engine.volume_log().rows.is_empty());
+    assert!(store.flush(Duration::from_secs(2)));
+    engine.command(EngineCmd::Connect(serial_spec()), 11.0, wall);
+    assert_eq!(engine.volume_log().rows.len(), 2);
+    engine.command(EngineCmd::Stop, 12.0, wall);
+    store.flush_and_stop();
+}
+
+#[test]
+fn history_is_not_imported_without_a_database() {
+    let dir = scratch("import-history-unstored");
+    let mut engine = bare_engine(&dir.0);
+    let path = viewer_history(&dir.0);
+    let reply = ask(&mut engine, 10.0, at(10, 0, 0), |tx| {
+        EngineCmd::ImportViewerHistory(path, tx)
+    });
+    assert_eq!(
+        reply,
+        Err("the database is not open: nothing is imported".to_string())
+    );
+    assert!(engine.volume_log().rows.is_empty());
+}

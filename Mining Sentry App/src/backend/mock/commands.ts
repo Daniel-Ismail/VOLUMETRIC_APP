@@ -88,6 +88,14 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       emit("settings-changed", structuredClone(st.settings));
       return reply;
     },
+    import_viewer_settings: ({ path }) => {
+      if (typeof path !== "string" || !path.trim()) throw "no file given";
+      return `took 19 settings${DOT}tare ${RES}x${RES}`;
+    },
+    import_viewer_history: ({ path }) => {
+      if (typeof path !== "string" || !path.trim()) throw "no file given";
+      return `added 1440 minutes${DOT}0 already stored${DOT}0 lines skipped`;
+    },
     ports_list: (): PortEntry[] => [
       { device: "COM3", description: "USB Serial Device" },
       { device: "COM4", description: "" },

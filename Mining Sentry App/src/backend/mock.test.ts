@@ -253,3 +253,15 @@ test("a report is a PDF and a PNG named after their period", async () => {
   expect(paths[1]).toBe(paths[0].replace(/pdf$/, "png"));
   await expect(b.invoke("export_report", { period: "year" })).rejects.toBe("no such period: year");
 });
+
+test("the viewer's files are imported from a path only", async () => {
+  const b = mock();
+  expect(await b.invoke("import_viewer_settings", { path: "D:\\mining_sentry.json" })).toBe(
+    "took 19 settings · tare 8x8",
+  );
+  expect(await b.invoke("import_viewer_history", { path: "D:\\mining_sentry_volume.csv" })).toBe(
+    "added 1440 minutes · 0 already stored · 0 lines skipped",
+  );
+  await expect(b.invoke("import_viewer_settings", { path: "" })).rejects.toBe("no file given");
+  await expect(b.invoke("import_viewer_history", { path: "" })).rejects.toBe("no file given");
+});

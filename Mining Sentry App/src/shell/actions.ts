@@ -1,7 +1,7 @@
 // What the title bar, the pages and the keys do through the backend.
 
 import { backend } from "../backend";
-import type { Tone } from "../backend/types";
+import type { Backend, Tone } from "../backend/types";
 import { captureView3D } from "../panels/capture";
 import { useApp } from "../state/store";
 
@@ -55,6 +55,18 @@ export async function openFolder(kind: Folder): Promise<void> {
     await backend().invoke("open_folder", { kind });
   } catch (err) {
     useApp.getState().pushToast(String(err), "bad", ERROR_MS);
+  }
+}
+
+/** Asks for a file and hands its path to `cmd`, whose reply is toasted; nothing when the dialog is cancelled. */
+export async function importFile(cmd: string, file: Parameters<Backend["pickFile"]>[0]): Promise<void> {
+  const { pushToast } = useApp.getState();
+  try {
+    const path = await backend().pickFile(file);
+    if (path === null) return;
+    pushToast(await backend().invoke<string>(cmd, { path }), "ok", TOAST_MS);
+  } catch (err) {
+    pushToast(String(err), "bad", ERROR_MS);
   }
 }
 

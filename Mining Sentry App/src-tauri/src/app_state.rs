@@ -28,8 +28,8 @@ const SPIKE_RANGE_MM: (f64, f64) = (20.0, 400.0);
 /// The CONFIRM slider's ends (frames).
 const CONFIRM_RANGE: (u32, u32) = (1, 10);
 
-/// How long the delete of a recording waits for the database.
-const DELETE_FLUSH_LIMIT: Duration = Duration::from_millis(500);
+/// How long the delete of a recording and an import wait for the database.
+const FLUSH_LIMIT: Duration = Duration::from_millis(500);
 
 /// The app and its folders, for the About sheet.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -78,6 +78,14 @@ pub struct AppState {
 
 fn read_error(e: rusqlite::Error) -> String {
     format!("could not read the data: {e}")
+}
+
+/// `path` as it is, unless it is blank.
+fn given_file(path: &str) -> Result<String, String> {
+    if path.trim().is_empty() {
+        return Err("no file given".into());
+    }
+    Ok(path.to_string())
 }
 
 /// The name of an export of `q` without its extension: the tab and the days of the time range,
@@ -151,6 +159,28 @@ impl AppState {
         }
         self.engine
             .request(|tx| EngineCmd::SettingsPatch(patch, tx))
+    }
+
+    /// Takes over the settings and the tare of the Python viewer's settings file at `path`.
+    pub fn import_viewer_settings(&self, path: &str) -> Result<String, String> {
+        let path = given_file(path)?;
+        self.engine
+            .request(|tx| EngineCmd::ImportViewerSettings(path, tx))?
+    }
+
+    /// Adds the minutes of the Python viewer's volume log at `path` that are not stored yet.
+    /// They are in the database when this answers, unless that takes longer than
+    /// [`FLUSH_LIMIT`].
+    pub fn import_viewer_history(&self, path: &str) -> Result<String, String> {
+        let path = given_file(path)?;
+        let text = self
+            .engine
+            .request(|tx| EngineCmd::ImportViewerHistory(path, tx))??;
+        if !self.store.flush(FLUSH_LIMIT) {
+            self.log
+                .warn("the imported minutes are not in the database yet");
+        }
+        Ok(text)
     }
 
     /// The serial ports now.
@@ -337,12 +367,12 @@ impl AppState {
     }
 
     /// Deletes a finished recording: its row and its files. The row is out of the database when
-    /// this answers, unless that takes longer than [`DELETE_FLUSH_LIMIT`].
+    /// this answers, unless that takes longer than [`FLUSH_LIMIT`].
     pub fn recording_delete(&self, id: i64) -> Result<String, String> {
         let text = self
             .engine
             .request(|reply| EngineCmd::RecordingDelete { id, reply })??;
-        if !self.store.flush(DELETE_FLUSH_LIMIT) {
+        if !self.store.flush(FLUSH_LIMIT) {
             self.log.warn(&format!(
                 "{text}, but its row is not out of the database yet"
             ));

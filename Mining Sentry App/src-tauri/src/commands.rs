@@ -29,6 +29,16 @@ pub fn settings_set(state: State<'_, AppState>, patch: Value) -> Result<Settings
 }
 
 #[tauri::command(async)]
+pub fn import_viewer_settings(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    state.import_viewer_settings(&path)
+}
+
+#[tauri::command(async)]
+pub fn import_viewer_history(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    state.import_viewer_history(&path)
+}
+
+#[tauri::command(async)]
 pub fn ports_list(state: State<'_, AppState>) -> Vec<PortEntry> {
     state.ports_list()
 }

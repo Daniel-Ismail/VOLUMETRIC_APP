@@ -1084,3 +1084,22 @@ fn a_long_trim_takes_a_day_at_a_time() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn an_imported_minute_never_replaces_a_stored_one() {
+    let dir = scratch("import");
+    let mut store = Store::open(&dir.join("test.db")).unwrap();
+    let own = minute(10, 10, 0, 1.5, None);
+    let theirs = minute(10, 10, 1, 2.5, Some(4.0));
+    store
+        .apply(&[
+            StoreMsg::Minute {
+                row: own.clone(),
+                warn_s: 3,
+            },
+            StoreMsg::ImportMinutes(vec![minute(10, 10, 0, 9.0, None), theirs.clone()]),
+        ])
+        .unwrap();
+    let rows = store.load_minutes(at(1, 0, 0, 0)).unwrap();
+    assert_eq!(rows, [own, theirs]);
+}

@@ -208,6 +208,10 @@ on. A value that is missing or fails its check keeps the default, except that a 
 range (`avg_samples`, `fill_around`) is clipped to its range; keys the program does not know
 are ignored.
 
+The files of the viewer itself are taken over in Settings, Data, From the Python viewer: its
+`mining_sentry.json` with the tare (per resolution, where it is of the same number of sensors)
+and the minutes of its `mining_sentry_volume.csv` that are not stored yet.
+
 | Key | Values (default) |
 | --- | --- |
 | `units` | `mm`, `cm`, `m`, `in`, `ft` (`mm`) |

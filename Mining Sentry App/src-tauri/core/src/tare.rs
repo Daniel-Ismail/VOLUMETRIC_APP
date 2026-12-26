@@ -242,6 +242,28 @@ impl Tare {
         self.meta.remove(&self.res);
     }
 
+    /// Takes over every resolution that `value`, the `"tare"` entry of a settings file, holds
+    /// for this number of sensors (read as [`Tare::from_json`] reads it) and returns these
+    /// resolutions; the others keep their matrices. The change can be undone.
+    pub fn take(&mut self, value: &Value) -> Vec<usize> {
+        let mut read = Tare::from_json(value, self.n(), self.res);
+        let found = read.all();
+        let taken: Vec<usize> = found.keys().copied().collect();
+        let mut next = self.clone();
+        let mut all = next.all();
+        all.extend(found);
+        next.set_all(all);
+        next.meta.append(&mut read.meta);
+        if next != *self {
+            next.undo.push(Snapshot {
+                tare: self.all(),
+                meta: self.meta.clone(),
+            });
+            *self = next;
+        }
+        taken
+    }
+
     /// The same tare with `res` as the active resolution. The values are not
     /// converted: a resolution that was never tared has no matrices.
     pub fn for_resolution(&self, res: usize) -> Tare {

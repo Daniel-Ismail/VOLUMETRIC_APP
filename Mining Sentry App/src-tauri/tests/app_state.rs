@@ -729,3 +729,33 @@ fn a_report_is_written_and_then_told() {
     );
     app.engine.stop();
 }
+
+#[test]
+fn an_imported_history_is_stored_when_the_command_answers() {
+    let dir = scratch("import");
+    let paths = paths_in(&dir.0);
+    let log = Logger::open(&paths.log_path());
+    let store = StoreHandle::spawn(Store::open(&paths.db_path()).unwrap(), log);
+    let app = state_with(&dir.0, store.clone());
+    let file = dir.0.join("mining_sentry_volume.csv");
+    fs::write(&file, "2026-12-10T10:00,1.5,60,,500,,\r\n").unwrap();
+    let text = app.import_viewer_history(file.to_str().unwrap()).unwrap();
+    assert_eq!(text, "added 1 minutes · 0 already stored · 0 lines skipped");
+    let stored = Store::open(&paths.db_path())
+        .unwrap()
+        .load_minutes(morning() - TimeDelta::days(365))
+        .unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0].vol_m3, 1.5);
+
+    let none = Err("no file given".to_string());
+    assert_eq!(app.import_viewer_history(" "), none);
+    assert_eq!(app.import_viewer_settings(""), none);
+    let file = dir.0.join("mining_sentry.json");
+    fs::write(&file, r#"{"units": "cm"}"#).unwrap();
+    let text = app.import_viewer_settings(file.to_str().unwrap()).unwrap();
+    assert_eq!(text, "took 1 settings");
+    assert_eq!(app.settings_get()["units"], json!("cm"));
+    app.engine.stop();
+    store.flush_and_stop();
+}

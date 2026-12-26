@@ -15,7 +15,7 @@
 //!
 //! The engine's methods are spread over a few files: the source and its drain in
 //! `engine_source.rs`, the tare in `engine_tare.rs`, recording in `engine_rec.rs`, settings
-//! patches in `engine_settings.rs`, the
+//! patches in `engine_settings.rs`, the import of the viewer's files in `engine_import.rs`, the
 //! snapshot and the data of the dashboard and the spike monitor in `engine_data.rs`, and the
 //! export actions in [`crate::exports`].
 
@@ -180,6 +180,12 @@ pub enum EngineCmd {
     /// Settings-file keys and values to take, each checked as the file is; the engine follows
     /// every value that changed, saves the file once and replies.
     SettingsPatch(Value, Sender<SettingsReply>),
+    /// The path of the Python viewer's settings file, whose settings and tare are taken over;
+    /// the reply counts them.
+    ImportViewerSettings(String, Sender<Result<String, String>>),
+    /// The path of the Python viewer's volume log, whose minutes are added where none is
+    /// stored; the reply counts them.
+    ImportViewerHistory(String, Sender<Result<String, String>>),
     Stop,
 }
 
@@ -973,6 +979,12 @@ impl Engine {
             EngineCmd::Flash(text, secs) => self.flash(&text, secs, now),
             EngineCmd::SettingsPatch(patch, reply) => {
                 let _ = reply.send(self.settings_patch(&patch, now, wall));
+            }
+            EngineCmd::ImportViewerSettings(path, reply) => {
+                let _ = reply.send(self.import_viewer_settings(&path, now, wall));
+            }
+            EngineCmd::ImportViewerHistory(path, reply) => {
+                let _ = reply.send(self.import_viewer_history(&path, wall));
             }
             EngineCmd::TareStart(mode, reply) => {
                 let _ = reply.send(self.tare_start(mode, now, wall));

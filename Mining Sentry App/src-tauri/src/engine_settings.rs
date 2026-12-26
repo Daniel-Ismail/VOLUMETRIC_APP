@@ -35,17 +35,43 @@ impl Engine {
         true
     }
 
-    /// Takes the keys of `patch` one by one, each as the settings file is read; a key whose
-    /// value is not taken in full is rejected and leaves its stored value as it was. The
-    /// [`PROTECTED_KEYS`] are always rejected. Then follows every value that changed as its own
-    /// command does, saves the file once with an event (when anything changed) and returns
-    /// the settings with the rejected keys.
+    /// Takes the keys of `patch` (see [`Engine::take_patch`]), saves the file once with an
+    /// event (when anything changed) and returns the settings with the rejected keys.
     pub(crate) fn settings_patch(
         &mut self,
         patch: &Value,
         now: f64,
         wall: NaiveDateTime,
     ) -> SettingsReply {
+        let before = self.settings.clone();
+        let rejected = self.take_patch(patch, now, wall);
+        if self.settings != before {
+            self.save_settings();
+            let taken: Vec<&str> = patch
+                .as_object()
+                .into_iter()
+                .flat_map(Map::keys)
+                .map(String::as_str)
+                .filter(|key| !rejected.iter().any(|r| r == key))
+                .collect();
+            self.event("settings", &taken.join(", "), wall);
+        }
+        SettingsReply {
+            settings: self.settings.to_json(),
+            rejected,
+        }
+    }
+
+    /// Takes the keys of `patch` one by one, each as the settings file is read; a key whose
+    /// value is not taken in full is rejected and leaves its stored value as it was. The
+    /// [`PROTECTED_KEYS`] are always rejected. Then follows every value that changed as its own
+    /// command does. Returns the rejected keys; saving is the caller's.
+    pub(crate) fn take_patch(
+        &mut self,
+        patch: &Value,
+        now: f64,
+        wall: NaiveDateTime,
+    ) -> Vec<String> {
         let before = self.settings.clone();
         let mut next = before.clone();
         let mut rejected = Vec::new();
@@ -114,20 +140,6 @@ impl Engine {
             next.daily_reset_since = Some(wall);
         }
         self.settings = next;
-        if self.settings != before {
-            self.save_settings();
-            let taken: Vec<&str> = patch
-                .as_object()
-                .into_iter()
-                .flat_map(Map::keys)
-                .map(String::as_str)
-                .filter(|key| !rejected.iter().any(|r| r == key))
-                .collect();
-            self.event("settings", &taken.join(", "), wall);
-        }
-        SettingsReply {
-            settings: self.settings.to_json(),
-            rejected,
-        }
+        rejected
     }
 }

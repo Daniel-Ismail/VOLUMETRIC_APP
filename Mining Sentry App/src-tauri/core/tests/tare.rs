@@ -326,3 +326,27 @@ fn no_summary_without_enough_frames() {
     test.feed(0, &[500.0; 4], 0.1);
     assert!(test.summary().is_empty());
 }
+
+#[test]
+fn a_tare_taken_replaces_its_resolutions_only_and_can_be_undone() {
+    let mut own = Tare::new(1, 4);
+    own.edit(0, 0, Some(700.0));
+    let mut own = own.for_resolution(8);
+    own.edit(0, 0, Some(701.0));
+    let before = own.to_json();
+    let zones = vec![vec![812.5; 8]; 8];
+    let file = serde_json::json!({
+        "8": {"when": "x", "dist": [zones]},
+        "4": {"dist": [[[1.0]]]},
+        "y": 1
+    });
+    assert_eq!(own.take(&file), [8]);
+    let after = own.to_json();
+    assert_eq!(after["8"], file["8"]);
+    assert_eq!(after["4"], before["4"]);
+    // The same again is taken, but there is nothing more to undo.
+    assert_eq!(own.take(&file), [8]);
+    assert!(own.undo());
+    assert_eq!(own.to_json(), before);
+    assert_eq!(own.take(&serde_json::Value::Null), [0usize; 0]);
+}

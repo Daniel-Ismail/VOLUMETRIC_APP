@@ -9,6 +9,7 @@ pub mod data_columns;
 pub mod data_reader;
 pub mod engine;
 mod engine_data;
+mod engine_import;
 mod engine_rec;
 mod engine_settings;
 mod engine_source;
@@ -172,6 +173,8 @@ pub fn run(startup: Startup) {
             commands::snapshot,
             commands::settings_get,
             commands::settings_set,
+            commands::import_viewer_settings,
+            commands::import_viewer_history,
             commands::ports_list,
             commands::source_connect,
             commands::pause,

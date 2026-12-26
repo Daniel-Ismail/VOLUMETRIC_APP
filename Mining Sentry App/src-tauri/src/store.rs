@@ -134,6 +134,9 @@ pub enum StoreMsg {
     /// Insert (or replace) the row of a finished minute.
     /// `warn_s` counts the seconds of the minute with a warning.
     Minute { row: MinuteRow, warn_s: u32 },
+    /// Insert minutes counted elsewhere, whose seconds with a warning are not known; a minute
+    /// already stored stays as it is.
+    ImportMinutes(Vec<MinuteRow>),
     /// Append an event.
     Event {
         t: NaiveDateTime,
@@ -386,7 +389,7 @@ impl Store {
     }
 
     /// Writes `batch` in one transaction: seconds, sensor seconds, minutes and recording starts
-    /// with `INSERT OR REPLACE`, events and warning begins appended, warning ends and recording
+    /// with `INSERT OR REPLACE`, imported minutes with `INSERT OR IGNORE`, events and warning begins appended, warning ends and recording
     /// stops as updates, recording deletes and trims as deletes.
     /// Flush and Stop are ignored. On an error nothing of the batch is written. The outcome
     /// names the recording stops that matched no recording.
@@ -447,6 +450,23 @@ impl Store {
                             warn_s,
                         ],
                     )?;
+                }
+                StoreMsg::ImportMinutes(rows) => {
+                    let mut insert = tx.prepare(
+                        "INSERT OR IGNORE INTO minutes(minute, vol_m3, live_s, mass_t, speed_mms,
+                         centre_mm, wander_mm) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    )?;
+                    for m in rows {
+                        insert.execute(params![
+                            m.minute.format(MINUTE_FORMAT).to_string(),
+                            m.vol_m3,
+                            m.live_s,
+                            m.mass_t,
+                            m.speed_mms,
+                            m.centre_mm,
+                            m.wander_mm,
+                        ])?;
+                    }
                 }
                 StoreMsg::Event { t, kind, text } => {
                     tx.execute(

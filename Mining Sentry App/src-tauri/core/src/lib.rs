@@ -17,6 +17,7 @@ pub mod status;
 pub mod tare;
 pub mod track;
 pub mod units;
+pub mod viewer_files;
 pub mod workbook;
 
 /// Version of the core crate.
