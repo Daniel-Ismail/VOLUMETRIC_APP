@@ -12,11 +12,14 @@ export interface PillProps {
   /** What a click does, where the text does not say it. */
   label?: string;
   disabled?: boolean;
+  /** Keeps its width where the row is too narrow; without it the text is cut to fit. */
+  fixed?: boolean;
 }
 
 /** A rounded status pill with bold text on the soft face of its tone. */
-export function Pill({ text, tone, icon, onClick, title, label, disabled }: PillProps) {
-  const cls = `inline-flex h-6 min-w-0 max-w-80 items-center gap-1 whitespace-pre rounded-full px-3 text-xs font-bold tracking-wide ${TONE_FILL[tone]}`;
+export function Pill({ text, tone, icon, onClick, title, label, disabled, fixed = false }: PillProps) {
+  const shrink = fixed ? "shrink-0" : "min-w-0";
+  const cls = `inline-flex h-6 ${shrink} max-w-80 items-center gap-1 whitespace-pre rounded-full px-3 text-xs font-bold tracking-wide ${TONE_FILL[tone]}`;
   const body = (
     <>
       {icon}
@@ -31,7 +34,7 @@ export function Pill({ text, tone, icon, onClick, title, label, disabled }: Pill
       aria-label={label}
       disabled={disabled}
       onClick={onClick}
-      className="group inline-flex min-h-8 min-w-0 items-center rounded-full disabled:opacity-50"
+      className={`group inline-flex min-h-8 ${shrink} items-center rounded-full disabled:opacity-50`}
     >
       <span className={`${cls} transition-opacity duration-150 group-hover:opacity-85`}>{body}</span>
     </button>

@@ -76,6 +76,7 @@ export function TitleBar() {
           </span>
         )}
       </div>
+      {/* Of the pills only the link's, which may name a file, is cut where the bar is too narrow. */}
       <div data-tauri-drag-region className="flex min-w-0 items-center justify-end gap-2">
         {head && (
           <Pill
@@ -91,8 +92,9 @@ export function TitleBar() {
         </Button>
         {head && (
           <>
-            <Pill text={head.mode_pill[0]} tone={head.mode_pill[1]} />
+            <Pill fixed text={head.mode_pill[0]} tone={head.mode_pill[1]} />
             <Pill
+              fixed
               text={head.paused ? "PAUSED" : "RUNNING"}
               tone={head.paused ? "warn" : "accent"}
               icon={head.paused ? <Play size={12} aria-hidden="true" /> : <Pause size={12} aria-hidden="true" />}
@@ -102,10 +104,11 @@ export function TitleBar() {
               onClick={() => void run("pause", togglePause)}
             />
             {head.recording && (
-              <Pill text={`REC · ${withSeparators(String(head.recording_frames))} frames`} tone="bad" />
+              <Pill fixed text={`REC · ${withSeparators(String(head.recording_frames))} frames`} tone="bad" />
             )}
             {warnings > 0 && (
               <Pill
+                fixed
                 text={`${warnings} ${warnings === 1 ? "warning" : "warnings"}`}
                 tone="warn"
                 title="Alerts"

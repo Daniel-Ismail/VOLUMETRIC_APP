@@ -98,6 +98,17 @@ test("the recording pill counts the frames while recording, right of the run pil
   expect(screen.queryByText(/^REC/)).toBeNull();
 });
 
+test("the link's text gives way before that of the other pills", () => {
+  show([warning("a")]);
+  useApp.setState({ snapshot: { ...useApp.getState().snapshot!, recording: true, recording_frames: 5 } });
+  render(<TitleBar />);
+  expect(screen.getByTitle("Connection")).toHaveClass("min-w-0");
+  expect(screen.getByTitle("Connection")).not.toHaveClass("shrink-0");
+  const mode = screen.getByText(fixtureSnapshot().mode_pill[0]).parentElement!;
+  const rec = screen.getByText("REC · 5 frames").parentElement!;
+  for (const pill of [mode, screen.getByTitle("Pause"), rec, screen.getByTitle("Alerts")]) expect(pill).toHaveClass("shrink-0");
+});
+
 test("the clock shows the local date and time", () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 24, 7, 5, 9) });
   try {

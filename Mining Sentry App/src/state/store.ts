@@ -62,9 +62,11 @@ export interface AppState {
   sheet: string | null;
   /** The period of the export sheet. */
   exportPeriod: ExportData["period"];
+  /** An export is being written; the next one waits for its end. Kept while its sheet is closed. */
+  exportRunning: boolean;
   /** The names of the files the last successful export wrote, until its sheet closes. */
   lastExport: string[] | null;
-  /** Why the last export failed ("report failed: ..."), until the next one or its sheet closes. */
+  /** Why the last export failed ("report failed: ..."), until the next one starts or its sheet closes. */
   exportError: string | null;
   /** The serial port picked in the list and not connected yet. */
   pickedPort: string | null;
@@ -136,6 +138,7 @@ export const useApp = create<AppState>()((set, get) => ({
   historyRange: "day",
   sheet: null,
   exportPeriod: "reset",
+  exportRunning: false,
   ...NO_EXPORT,
   pickedPort: null,
   dialog: null,

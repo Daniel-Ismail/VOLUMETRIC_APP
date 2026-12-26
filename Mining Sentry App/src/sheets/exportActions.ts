@@ -16,19 +16,25 @@ const EXPORTS: Record<ExportKind, { cmd: string; failed: string }> = {
   csv: { cmd: "export_csv", failed: "export failed" },
 };
 
-/** Writes the files of `period` and keeps their names, or why it failed, in the store. */
+/**
+ * Writes the files of `period` and keeps their names, or why it failed, in the store. One export
+ * runs at a time: nothing happens while another does.
+ */
 export async function exportFiles(kind: ExportKind, period: ExportData["period"]): Promise<void> {
   const { cmd, failed } = EXPORTS[kind];
   const sheetOpen = () => useApp.getState().sheet === "export";
-  useApp.setState({ exportError: null });
+  if (useApp.getState().exportRunning) return;
+  useApp.setState({ exportRunning: true, exportError: null });
   try {
-    const reply = await backend().invoke<string | string[]>(cmd, { period });
-    const names = [reply].flat().map(baseName);
-    if (sheetOpen()) useApp.setState({ lastExport: names, exportError: null });
-    else useApp.getState().pushToast(names.join(", "), "ok", TOAST_MS);
+    const reply = await backend().invoke<string | string[] | null>(cmd, { period });
+    const names = [reply].flat().filter((path) => path !== null).map(baseName).filter(Boolean);
+    if (sheetOpen()) useApp.setState({ lastExport: names });
+    else if (names.length > 0) useApp.getState().pushToast(names.join(", "), "ok", TOAST_MS);
   } catch (err) {
     const text = `${failed}: ${String(err)}`;
     if (sheetOpen()) useApp.setState({ exportError: text });
     else useApp.getState().pushToast(text, "bad", ERROR_MS);
+  } finally {
+    useApp.setState({ exportRunning: false });
   }
 }

@@ -248,9 +248,9 @@ and the minutes of its `mining_sentry_volume.csv` that are not stored yet.
 
 ### Exports
 
-Reports, workbooks, CSV files and pictures go to `exports\` beside the exe, or to `exports\` inside the data
-folder when the exe's folder cannot be written. Files are named after the time they were
-saved:
+Reports, workbooks, CSV files and pictures go to `exports\` beside the exe, or to `exports\`
+inside the data folder when the exe's folder cannot be written. Files are named after the time
+they were saved:
 
 - Export sheet, the chosen period as a report (`report_<period>_YYYYmmdd_HHMMSS.pdf` and `.png`),
   as an Excel workbook (`workbook_<period>_YYYYmmdd_HHMMSS.xlsx`) or, with Export CSV, as five

@@ -15,7 +15,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const toasts = () => useApp.getState().toasts.map((t) => [t.text, t.tone]);
 
 beforeEach(async () => {
-  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, sheet: "export", toasts: [], exportPeriod: "reset", lastExport: null, exportError: null });
+  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, sheet: "export", toasts: [], exportPeriod: "reset", lastExport: null, exportError: null, exportRunning: false });
   useApp.getState().setSettings(await mockSettings());
 });
 
@@ -149,6 +149,66 @@ test.each([
   fireEvent.click(button(name));
   expect(screen.queryByRole("alert")).toBeNull();
   await act(async () => release());
+});
+
+const EXPORT_BUTTONS = ["Report · PDF + PNG", "Workbook · XLSX", "Export CSV"];
+
+test("one export runs at a time, the sheet closed and opened again included", async () => {
+  const { invoke, release } = answer("export_report", NAMES.report.map(inFolder));
+  render(<ExportSheet />);
+  await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
+  const exportsAsked = () => invoke.mock.calls.map(([cmd]) => cmd).filter((cmd) => /^export_(report|workbook|csv)$/.test(cmd));
+
+  // In one go, before the buttons are drawn disabled.
+  act(() => EXPORT_BUTTONS.forEach((name) => button(name).click()));
+  expect(exportsAsked()).toEqual(["export_report"]);
+  for (const name of EXPORT_BUTTONS) expect(button(name)).toBeDisabled();
+  expect(button("Open folder")).toBeEnabled();
+
+  act(() => useApp.getState().closeSheet());
+  act(() => useApp.getState().openSheet("export"));
+  for (const name of EXPORT_BUTTONS) {
+    expect(button(name)).toBeDisabled();
+    fireEvent.click(button(name));
+  }
+  expect(exportsAsked()).toEqual(["export_report"]);
+
+  await act(async () => release());
+  for (const name of EXPORT_BUTTONS) expect(button(name)).toBeEnabled();
+  expect(lastExport()).toEqual(NAMES.report);
+  expect(toasts()).toEqual([]);
+});
+
+test("a failure stays until another export starts", async () => {
+  const { release } = answer("export_workbook", "the engine did not answer", true);
+  render(<ExportSheet />);
+  await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
+  fireEvent.click(button("Workbook · XLSX"));
+  await act(async () => release());
+  // A period change and the opening of the folder are no exports.
+  fireEvent.click(screen.getByRole("button", { name: /^TODAY / }));
+  await screen.findByText(/^TODAY {2}· {2}/, exact);
+  expect(screen.getByRole("alert")).toHaveTextContent("workbook failed: the engine did not answer");
+
+  fireEvent.click(button("Report · PDF + PNG"));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await waitFor(() => expect(lastExport()).toHaveLength(2));
+});
+
+test.each([[[]], [""], [null]])("an export that names no file (%j) shows and toasts none", async (reply) => {
+  useApp.setState({ lastExport: ["earlier.csv"] });
+  const { release } = answer("export_csv", reply);
+  render(<ExportSheet />);
+  await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
+  fireEvent.click(button("Export CSV"));
+  await act(async () => release());
+  expect(lastExport()).toEqual(["—"]);
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  fireEvent.click(button("Export CSV"));
+  act(() => useApp.getState().closeSheet());
+  await act(async () => release());
+  expect(toasts()).toEqual([]);
 });
 
 test.each([

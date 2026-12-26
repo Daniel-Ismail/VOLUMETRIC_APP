@@ -1,6 +1,6 @@
 // EXPORT: the figures of a period (since reset, the last hour, today, the last 24 hours or the
-// whole volume log), its report, workbook and CSV files, the recording of the frames and the export folder. The
-// label and the two figure lines come composed from the engine's `export_data`.
+// whole volume log), its report, workbook and CSV files, the recording of the frames and the
+// export folder. The label and the two figure lines come composed from the engine's `export_data`.
 
 import { useState, type ReactNode } from "react";
 import type { ExportData } from "../backend/types";
@@ -34,12 +34,13 @@ function Fact({ caption, children }: { caption: string; children: ReactNode }) {
 
 function ExportControls() {
   const period = useApp((s) => s.exportPeriod);
+  const exportRunning = useApp((s) => s.exportRunning);
   const lastExport = useApp((s) => s.lastExport);
   const exportError = useApp((s) => s.exportError);
   /** Bumped after a recording command so the RECORDING line follows at once. */
   const [asked, setAsked] = useState(0);
   const data = usePolled<ExportData>("export_data", { period }, asked);
-  const [pending, run] = usePending<ExportKind | "folder">();
+  const [pending, run] = usePending<"folder">();
 
   // The figures of an earlier period are not shown under the new one.
   const shown = data?.period === period ? data : null;
@@ -75,8 +76,8 @@ function ExportControls() {
             <Button
               key={kind}
               variant={kind === "report" ? "primary" : "normal"}
-              disabled={pending.has(kind)}
-              onClick={() => void run(kind, () => exportFiles(kind, period))}
+              disabled={exportRunning}
+              onClick={() => void exportFiles(kind, period)}
             >
               {title}
             </Button>
@@ -108,7 +109,7 @@ function ExportControls() {
         </Fact>
         <Fact caption="LAST EXPORT">
           <ul data-testid="export-last" className="num break-all text-xs text-ink">
-            {(lastExport ?? ["—"]).map((name) => (
+            {(lastExport?.length ? lastExport : ["—"]).map((name) => (
               <li key={name}>{name}</li>
             ))}
           </ul>
