@@ -26,13 +26,23 @@ export function ConsoleCard({ className = "" }: { className?: string }) {
       subtitle={`${lines.length} ${lines.length === 1 ? "line" : "lines"}`}
       className={`py-2 ${className}`}
       actions={
-        <Button
-          aria-label="Pause console"
-          pressed={paused}
-          onClick={() => setFrozen(paused ? null : arrived)}
-        >
-          Pause
-        </Button>
+        <>
+          <Button
+            variant="quiet"
+            title="The distances of every sensor side by side"
+            className="px-1! text-accent!"
+            onClick={() => useApp.getState().openSheet("raw")}
+          >
+            Raw values
+          </Button>
+          <Button
+            aria-label="Pause console"
+            pressed={paused}
+            onClick={() => setFrozen(paused ? null : arrived)}
+          >
+            Pause
+          </Button>
+        </>
       }
     >
       <ConsoleLines

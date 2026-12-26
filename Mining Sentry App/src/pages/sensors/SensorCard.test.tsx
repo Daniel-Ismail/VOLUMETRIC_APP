@@ -94,7 +94,7 @@ test("Raw values shows the distances with VIEW and SAMPLES", async () => {
   expect(screen.queryByLabelText("SAMPLES")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Raw values" }));
   expect(screen.getByRole("button", { name: "Raw values" })).toHaveAttribute("aria-pressed", "true");
-  // The cells are in mm whatever the display unit is.
+  // The cells are in the display unit.
   expect(screen.getByText("distances in mm")).toBeInTheDocument();
   const map = screen.getByLabelText("S1 distances");
   vi.spyOn(map, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 160 } as DOMRect);
@@ -137,4 +137,16 @@ test("Raw values writes the mock's distance in each cell; the heights stay colou
   fireEvent.click(screen.getByRole("button", { name: "Raw values" }));
   expect(screen.getByTestId("zone-0-0").textContent).toBe(String(Math.round(snap.arrays.raw[0])));
   expect(screen.getByTestId("zone-7-7").textContent).toBe(String(Math.round(snap.arrays.raw[63])));
+});
+
+test("a map with decimals in its cells is larger, so that they can be read", async () => {
+  useApp.getState().setSettings(await mockSettings());
+  const snap = fixtureSnapshot();
+  snap.unit = "in";
+  useApp.setState({ snapshot: snap });
+  render(<SensorCard k={0} />);
+  expect(screen.getByLabelText("S1 zones")).toHaveStyle({ width: "160px" });
+  fireEvent.click(screen.getByRole("button", { name: "Raw values" }));
+  expect(screen.getByLabelText("S1 distances")).toHaveStyle({ width: "216px" });
+  expect(screen.getByText("distances in in")).toBeInTheDocument();
 });

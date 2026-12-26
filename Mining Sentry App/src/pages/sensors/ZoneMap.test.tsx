@@ -36,6 +36,22 @@ test("a zone with no reading reads 0 in the raw view", () => {
   expect(map.title).toContain("1,1: 0 mm");
 });
 
+test("distances are written in the display unit", () => {
+  render(<ZoneMap {...base} unit="cm" raw values={new Float32Array(64).fill(812.4)} />);
+  expect(screen.getByTestId("zone-0-0").textContent).toBe("81.2");
+});
+
+test("texts too wide for their cells stand closer together", () => {
+  const closer = (unit: "mm" | "in", size: number) => {
+    const { unmount } = render(<ZoneMap {...base} unit={unit} size={size} raw values={new Float32Array(64).fill(812.4)} />);
+    const tight = screen.getByTestId("zone-0-0").parentElement!.className.includes("tracking-");
+    unmount();
+    return tight;
+  };
+  // "812" and "31.98" in cells of 20, 27 and 50 px.
+  expect([closer("mm", 160), closer("in", 160), closer("in", 216), closer("in", 400)]).toEqual([false, true, true, false]);
+});
+
 test("a distance is written in white on a dark cell and in black on a light one", () => {
   const values = new Float32Array(64);
   values[1] = 400;

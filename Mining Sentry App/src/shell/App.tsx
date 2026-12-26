@@ -12,10 +12,13 @@ import { DataPage } from "../pages/data/DataPage";
 import { HistoryPage } from "../pages/history/HistoryPage";
 import { LivePage } from "../pages/live/LivePage";
 import { SensorsPage } from "../pages/sensors/SensorsPage";
+import { TareLogSheet } from "../pages/sensors/TareSheet";
 import { SettingsPage } from "../pages/settings/SettingsPage";
 import { ConnectionSheet } from "../sheets/ConnectionSheet";
 import { ExportSheet } from "../sheets/ExportSheet";
+import { RawValuesSheet } from "../sheets/RawValuesSheet";
 import { ShortcutsSheet } from "../sheets/ShortcutsSheet";
+import { TareAllSheet } from "../sheets/TareAllSheet";
 import { followAppliedRange } from "../state/appliedRange";
 import { startPolling, useApp } from "../state/store";
 import { ERROR_MS, STORE_FAILED, TOAST_MS, togglePause } from "./actions";
@@ -143,6 +146,9 @@ export default function App() {
       <ConnectionSheet />
       <ExportSheet />
       <ShortcutsSheet />
+      <RawValuesSheet />
+      <TareAllSheet />
+      <TareLogSheet />
       <Dialog />
       <Toasts />
     </div>

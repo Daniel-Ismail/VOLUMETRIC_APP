@@ -1,5 +1,5 @@
 // The Sensors page: a card per sensor, how the overlaps are fused, the outlier filter, the tare
-// and the serial console, with the sheets of the tare.
+// and the serial console, with the sheet of each sensor's tare.
 
 import { useEffect } from "react";
 import { useApp } from "../../state/store";
@@ -9,7 +9,7 @@ import { FilterCard } from "./FilterCard";
 import { FusionCard } from "./FusionCard";
 import { SensorCard } from "./SensorCard";
 import { TareCard } from "./TareCard";
-import { TareLogSheet, TareSheet } from "./TareSheet";
+import { TareSheet } from "./TareSheet";
 
 /** The cards drawn before the first snapshot tells how many sensors there are. */
 const SENSORS = 3;
@@ -29,11 +29,11 @@ export function SensorsPage() {
   const n = useApp((s) => s.snapshot?.n ?? SENSORS);
   const maximised = useApp((s) => s.maximised.sensors !== undefined);
 
-  // The sheets go with the page: one left open would come back with it.
+  // The sensors' sheets go with the page: one left open would come back with it.
   useEffect(
     () => () => {
       const { sheet, closeSheet } = useApp.getState();
-      if (sheet?.startsWith("tare-")) closeSheet();
+      if (sheet !== null && /^tare-\d+$/.test(sheet)) closeSheet();
     },
     [],
   );
@@ -53,7 +53,6 @@ export function SensorsPage() {
       {sensors.map((k) => (
         <TareSheet key={k} k={k} />
       ))}
-      <TareLogSheet />
     </>
   );
 }

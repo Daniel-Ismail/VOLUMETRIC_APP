@@ -26,9 +26,17 @@ export function SensorsCard({ className = "" }: { className?: string }) {
       className={`gap-1! py-1.5! ${className}`}
       bodyClassName="overflow-auto"
       actions={
-        <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().setPage("sensors")}>
-          Details
-        </Button>
+        <>
+          <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().openSheet("raw")}>
+            Raw values
+          </Button>
+          <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().openSheet("tare-all")}>
+            Tare
+          </Button>
+          <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().setPage("sensors")}>
+            Details
+          </Button>
+        </>
       }
     >
       <ul className="divide-y divide-line-soft">

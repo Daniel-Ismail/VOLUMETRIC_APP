@@ -163,6 +163,22 @@ async function tareSheet(at) {
   await closeSheet(at);
 }
 
+/** The sheets with every sensor side by side, opened from the Sensors card of the Live page. */
+async function allSensorsSheets(at) {
+  await open(at, "Live");
+  const card = at.page.getByRole("region", { name: "Sensors", exact: true });
+  await button(card, "Raw values").click();
+  await at.page.getByRole("dialog", { name: "Raw values" }).waitFor();
+  await shot(at, "sheet-raw");
+  await closeSheet(at);
+  await button(card, "Tare").click();
+  const tare = at.page.getByRole("dialog", { name: "Tare", exact: true });
+  await tare.waitFor();
+  await button(tare, "S2 R1 C6").click();
+  await shot(at, "sheet-tare-all");
+  await closeSheet(at);
+}
+
 /** The raw distances of the first sensor, its card scrolled into view. */
 async function rawValues(at) {
   await open(at, "Sensors");
@@ -269,6 +285,7 @@ try {
     await turned3D(at, "3d-sideways", -300, 0);
     await rawValues(at);
     await tareSheet(at);
+    await allSensorsSheets(at);
     await connectionSheet(at);
     await exportSheet(at);
     await shortcutsSheet(at);

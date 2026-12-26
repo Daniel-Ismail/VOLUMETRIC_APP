@@ -204,6 +204,19 @@ test("the connection sheet takes the focus and gives it back to the link pill", 
   expect(document.activeElement).toBe(link);
 });
 
+test("the raw values, the tare and its log open over the Live page", async () => {
+  useApp.setState({ page: "live", maximised: {} });
+  render(<App />);
+  await screen.findByRole("button", { name: "Pause" });
+  const card = screen.getByRole("region", { name: "Sensors" });
+  fireEvent.click(within(card).getByRole("button", { name: "Raw values" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Raw values" })).getByRole("button", { name: "Close" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Tare" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Tare" })).getByRole("button", { name: "All lines" }));
+  expect(screen.getByRole("dialog", { name: "Tare log" })).toBeInTheDocument();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+});
+
 test("the Export button of the title bar opens the export sheet", async () => {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Export" }));

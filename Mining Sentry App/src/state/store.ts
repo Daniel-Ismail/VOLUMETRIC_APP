@@ -55,7 +55,7 @@ export interface AppState {
   dataTab: DataTab;
   /** The range of the History page. */
   historyRange: HistoryRange;
-  /** The sheet open over the page: "connection", "export", "shortcuts", "tare-log", "tare-1" ... */
+  /** The sheet open over the page: "connection", "export", "shortcuts", "raw", "tare-all", "tare-log", "tare-1" ... */
   sheet: string | null;
   /** The period of the export sheet. */
   exportPeriod: ExportData["period"];

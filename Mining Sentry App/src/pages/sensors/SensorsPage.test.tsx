@@ -58,4 +58,9 @@ test("leaving the page closes its sheet and no other", () => {
   act(() => useApp.getState().openSheet("connection"));
   again.unmount();
   expect(useApp.getState().sheet).toBe("connection");
+  // The window's own sheets of the tare stay too.
+  const last = render(<SensorsPage />);
+  act(() => useApp.getState().openSheet("tare-all"));
+  last.unmount();
+  expect(useApp.getState().sheet).toBe("tare-all");
 });

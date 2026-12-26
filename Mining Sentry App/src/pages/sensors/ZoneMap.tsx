@@ -7,11 +7,13 @@ import type { PaletteName } from "../../lib/palette";
 import { themeColour, TOKENS } from "../../lib/theme";
 import type { Unit } from "../../lib/units";
 import { useApp } from "../../state/store";
-import { zoneAt, zoneFill, zoneMm, zoneText } from "./zones";
+import { zoneAt, zoneFill, zoneText, zoneTitle } from "./zones";
 
 /** Half the gap between two zones, and the distance of the hatch lines (px). */
 const INSET = 0.5;
 const HATCH = 5;
+/** The room a character of a cell's text needs, with its share of the margin (px). */
+const CHAR = 6;
 
 export interface ZoneMapProps {
   /** Its accessible name: "S1 zones". */
@@ -98,7 +100,7 @@ export function ZoneMap({ size = 160, ...p }: ZoneMapProps) {
   if (nRemoved) title += ` · ${nRemoved} removed`;
   if (hover !== null && hover < res * res) {
     const v = values[hover];
-    title += `\n${zoneText(hover, raw && v < 0 ? 0 : v, res, unit)}`;
+    title += `\n${zoneTitle(hover, raw && v < 0 ? 0 : v, res, unit)}`;
   }
   const map = (
     <canvas
@@ -117,9 +119,9 @@ export function ZoneMap({ size = 160, ...p }: ZoneMapProps) {
   );
   if (!raw) return map;
 
-  const texts = Array.from({ length: res * res }, (_, z) => zoneMm(values[z]));
-  // Four digits stand closer together in the small map, where a cell is 20 px wide.
-  const tight = size / res < 24 && texts.some((t) => t.length > 3);
+  const texts = Array.from({ length: res * res }, (_, z) => zoneText(values[z], unit));
+  // Texts too wide for their cells have their characters closer together.
+  const tight = texts.some((t) => t.length * CHAR > size / res);
   const tokens = TOKENS[theme];
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>

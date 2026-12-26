@@ -5,7 +5,7 @@ import { SensorsCard } from "./SensorsCard";
 
 beforeEach(() => {
   localStorage.clear();
-  useApp.setState({ page: "live", maximised: {}, snapshot: null });
+  useApp.setState({ page: "live", maximised: {}, sheet: null, snapshot: null });
 });
 
 test("sensor rows show state and open the Sensors page", () => {
@@ -40,4 +40,16 @@ test("sensor rows show state and open the Sensors page", () => {
 
   fireEvent.click(screen.getByRole("button", { name: "Details" }));
   expect(useApp.getState().page).toBe("sensors");
+});
+
+test("the raw values and the tare of every sensor open as sheets, before Details", () => {
+  useApp.setState({ snapshot: fixtureSnapshot() });
+  render(<SensorsCard />);
+  const names = screen.getAllByRole("button").map((b) => b.textContent);
+  expect(names.slice(0, 3)).toEqual(["Raw values", "Tare", "Details"]);
+  fireEvent.click(screen.getByRole("button", { name: "Raw values" }));
+  expect(useApp.getState().sheet).toBe("raw");
+  fireEvent.click(screen.getByRole("button", { name: "Tare" }));
+  expect(useApp.getState().sheet).toBe("tare-all");
+  expect(useApp.getState().page).toBe("live");
 });

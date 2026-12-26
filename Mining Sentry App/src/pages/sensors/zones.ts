@@ -16,13 +16,14 @@ export function zoneAt(x: number, y: number, size: number, res: number): number 
   return row >= 0 && row < res && col >= 0 && col < res ? row * res + col : null;
 }
 
-/** "3,2: 152 mm": the row and the column of zone `z`, counted from 1, and its value (mm) in `unit`. */
-export function zoneText(z: number, value: number, res: number, unit: Unit): string {
-  const text = Number.isFinite(value) ? `${ulen(value, unit)} ${unit}` : "—";
-  return `${Math.floor(z / res) + 1},${(z % res) + 1}: ${text}`;
+/** A distance as written in its cell, in the display unit: "0" where nothing was read, a dash for no mean. */
+export function zoneText(mm: number, unit: Unit): string {
+  if (!Number.isFinite(mm)) return "—";
+  return mm > 0 ? ulen(mm, unit) : "0";
 }
 
-/** A distance as written in its cell, in whole mm: "0" where nothing was read, a dash for no mean. */
-export function zoneMm(value: number): string {
-  return Number.isFinite(value) ? String(Math.max(Math.round(value), 0)) : "—";
+/** "3,2: 152 mm": the row and the column of zone `z`, counted from 1, and its value (mm) in `unit`. */
+export function zoneTitle(z: number, value: number, res: number, unit: Unit): string {
+  const text = Number.isFinite(value) ? `${zoneText(value, unit)} ${unit}` : "—";
+  return `${Math.floor(z / res) + 1},${(z % res) + 1}: ${text}`;
 }

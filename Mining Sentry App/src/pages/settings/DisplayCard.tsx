@@ -13,7 +13,7 @@ import { UNIT_ORDER } from "../../lib/units";
 import { usePending } from "../../lib/usePending";
 import { RangeControls } from "../../panels/TopView";
 import { useApp } from "../../state/store";
-import { SamplesField } from "../sensors/SamplesField";
+import { RawViewControls } from "../sensors/RawViewControls";
 import { save } from "../../lib/save";
 
 const THEMES = [
@@ -23,10 +23,6 @@ const THEMES = [
 ] as const;
 const UNIT_CHOICES = UNIT_ORDER.map((u) => ({ value: u, label: u }));
 const PALETTES = PALETTE_ORDER.map((p) => ({ value: p, label: PALETTE_NAMES[p] }));
-const VIEWS = [
-  { value: "raw", label: "RAW" },
-  { value: "avg", label: "AVG" },
-] as const;
 
 /** The most characters a site name keeps. */
 const SITE_NAME_MAX = 64;
@@ -63,7 +59,7 @@ function SiteName({ stored }: { stored: string }) {
 function Controls({ settings }: { settings: Settings }) {
   // Each control takes no second click until the settings are back.
   const [pending, run] = usePending<keyof Settings>();
-  const write = <K extends "theme" | "units" | "palette" | "raw_view">(key: K) => (value: Settings[K]) =>
+  const write = <K extends "theme" | "units" | "palette">(key: K) => (value: Settings[K]) =>
     void run(key, () => save({ [key]: value }));
   return (
     <>
@@ -93,16 +89,7 @@ function Controls({ settings }: { settings: Settings }) {
         autoPending={pending.has("range_auto")}
         onAuto={(patch) => void run("range_auto", () => save(patch))}
       />
-      <div className="flex flex-wrap items-end gap-2">
-        <ChoiceRow
-          label="View"
-          value={settings.raw_view}
-          options={VIEWS}
-          disabled={pending.has("raw_view")}
-          onChange={write("raw_view")}
-        />
-        <SamplesField label="Samples" samples={settings.avg_samples} className="w-16" />
-      </div>
+      <RawViewControls settings={settings} />
       <SiteName stored={settings.site_name} />
     </>
   );

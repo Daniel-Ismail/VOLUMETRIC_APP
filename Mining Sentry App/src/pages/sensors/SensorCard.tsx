@@ -8,7 +8,6 @@ import { Card } from "../../components/Card";
 import { Chip } from "../../components/Chip";
 import { Waiting } from "../../components/Waiting";
 import { fmtFixed } from "../../lib/format";
-import { resolvePalette } from "../../lib/palette";
 import { ulen, UNITS, uvol, type Unit } from "../../lib/units";
 import { usePending } from "../../lib/usePending";
 import { sendSettings } from "../../panels/sendSettings";
@@ -17,12 +16,13 @@ import { ERROR_MS, TOAST_MS } from "../../shell/actions";
 import { useApp } from "../../state/store";
 import { shareText } from "./fusionRows";
 import { SamplesField } from "./SamplesField";
-import { ZoneMap } from "./ZoneMap";
+import { SensorZones } from "./SensorZones";
 
 type RawView = Settings["raw_view"];
 
-/** The map's side on the page, and on the card that fills the page (px). */
+/** The map's side on the page, with decimals written in 8×8 cells, and on the card that fills the page (px). */
 const MAP_PX = 160;
+const MAP_DECIMALS_PX = 216;
 const MAP_MAXIMISED_PX = 400;
 
 /** What the raw view shows, in the viewer's words. */
@@ -46,43 +46,6 @@ function figures(snap: Snapshot, k: number): [caption: string, value: string][] 
   ];
 }
 
-/** The heights of the zones, or with `raw` their distances as the RAW / AVG setting asks. */
-function Zones({ snap, k, raw, size }: { snap: Snapshot; k: number; raw: boolean; size: number }) {
-  const setting = useApp((s) => s.snapshot?.palette ?? "AUTO");
-  const theme = useApp((s) => s.resolvedTheme);
-  const range = useApp((s) => s.range);
-  const view = useApp((s) => s.settings?.raw_view ?? "raw");
-  if (snap.sensors[k].age_s === null) {
-    return (
-      <p
-        style={{ width: size, height: size }}
-        className="flex shrink-0 items-center justify-center rounded-sm bg-line-soft text-xs text-muted"
-      >
-        no data
-      </p>
-    );
-  }
-  const rr = snap.res * snap.res;
-  function own<T extends Float32Array | Uint8Array>(name: string): T | undefined {
-    return snap.arrays[name]?.subarray(k * rr, (k + 1) * rr) as T | undefined;
-  }
-  return (
-    <ZoneMap
-      label={`S${k + 1} ${raw ? "distances" : "zones"}`}
-      values={own<Float32Array>(raw ? view : "zone_h") ?? new Float32Array(rr).fill(Number.NaN)}
-      res={snap.res}
-      lo={raw ? 0 : range[0]}
-      hi={raw ? snap.h_mm : range[1]}
-      palette={resolvePalette(setting, theme === "dark")}
-      removed={own<Uint8Array>("removed")}
-      blocked={own<Uint8Array>("blocked")}
-      unit={snap.unit as Unit}
-      raw={raw}
-      size={size}
-    />
-  );
-}
-
 /** RAW or AVG, and how many frames AVG takes: the same for every sensor. */
 function RawControls({ snap, k, settings }: { snap: Snapshot; k: number; settings: Settings }) {
   const [pending, run] = usePending<"view">();
@@ -101,7 +64,7 @@ function RawControls({ snap, k, settings }: { snap: Snapshot; k: number; setting
       </Button>
       <span aria-hidden="true" className="text-xs font-semibold tracking-wide text-muted">SAMPLES</span>
       <SamplesField aria-label="SAMPLES" samples={samples} className="w-16" />
-      <span className="text-xs text-muted">distances in mm</span>
+      <span className="text-xs text-muted">{`distances in ${snap.unit}`}</span>
       {avg && (
         <span className="text-xs text-muted">{`average of ${snap.avg_used[k] ?? 0}/${samples} frames`}</span>
       )}
@@ -120,6 +83,8 @@ export function SensorCard({ k, className = "" }: { k: number; className?: strin
   const sensor = snap?.sensors[k];
   const aside = snap?.aside[k] ?? false;
   const active = snap?.warnings.active ?? [];
+  const decimals = raw && snap !== null && snap.res > 4 && UNITS[snap.unit as Unit].dec > 0;
+  const mapPx = maximised ? MAP_MAXIMISED_PX : decimals ? MAP_DECIMALS_PX : MAP_PX;
   const status = sensor && sensorStatus(active, snap.aside, k + 1, sensor.age_s !== null);
 
   async function setAside(on: boolean) {
@@ -146,7 +111,7 @@ export function SensorCard({ k, className = "" }: { k: number; className?: strin
       {snap && sensor ? (
         <>
           <div className="flex flex-wrap gap-3">
-            <Zones snap={snap} k={k} raw={raw} size={maximised ? MAP_MAXIMISED_PX : MAP_PX} />
+            <SensorZones snap={snap} k={k} raw={raw} size={mapPx} />
             <div className="grid min-w-40 flex-1 grid-cols-[minmax(0,4fr)_minmax(0,5fr)] content-start gap-x-2 gap-y-3">
               {figures(snap, k).map(([caption, value]) => (
                 <div key={caption} role="group" aria-label={caption} className="min-w-0">

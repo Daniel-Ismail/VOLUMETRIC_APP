@@ -105,3 +105,9 @@ test("the card has a line per sensor and the last five lines of the log; All lin
   fireEvent.click(screen.getByRole("button", { name: "All lines" }));
   expect(useApp.getState().sheet).toBe("tare-log");
 });
+
+test("All sensors opens every sensor's tare side by side", () => {
+  render(<TareCard />);
+  fireEvent.click(screen.getByRole("button", { name: "All sensors" }));
+  expect(useApp.getState().sheet).toBe("tare-all");
+});

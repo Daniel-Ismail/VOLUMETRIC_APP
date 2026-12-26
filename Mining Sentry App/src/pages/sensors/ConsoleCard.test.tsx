@@ -51,3 +51,10 @@ test("before any line the console waits; it keeps the last 400", () => {
   expect(shown()!.split("\n")).toHaveLength(400);
   expect(shown()).toMatch(/404$/);
 });
+
+test("Raw values opens every sensor's distances side by side", () => {
+  useApp.setState({ sheet: null });
+  render(<ConsoleCard />);
+  fireEvent.click(screen.getByRole("button", { name: "Raw values" }));
+  expect(useApp.getState().sheet).toBe("raw");
+});

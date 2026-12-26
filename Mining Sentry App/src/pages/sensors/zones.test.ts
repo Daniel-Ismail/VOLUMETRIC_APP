@@ -1,5 +1,5 @@
 import { colorAt, rgbHex } from "../../lib/palette";
-import { zoneAt, zoneFill, zoneMm, zoneText } from "./zones";
+import { zoneAt, zoneFill, zoneText, zoneTitle } from "./zones";
 
 test("a zone takes the palette's colour at its place in the range; one without a value has none", () => {
   const css = (t: number) => rgbHex(colorAt("BLUE", t));
@@ -19,12 +19,18 @@ test("the zone under a point is counted row by row; beside the map there is none
   expect(zoneAt(10, -1, 160, 8)).toBeNull();
 });
 
-test("a zone's text names its row and column and its value", () => {
-  expect(zoneText(17, 152.4, 8, "mm")).toBe("3,2: 152 mm");
-  expect(zoneText(0, 805, 4, "cm")).toBe("1,1: 80.5 cm");
-  expect(zoneText(0, Number.NaN, 8, "mm")).toBe("1,1: —");
+test("a zone's text is its distance in the display unit; no reading is 0, no mean a dash", () => {
+  expect(zoneText(812.4, "mm")).toBe("812");
+  expect(zoneText(812.4, "cm")).toBe("81.2");
+  expect(zoneText(812.4, "in")).toBe("31.98");
+  expect(zoneText(0, "in")).toBe("0");
+  expect(zoneText(-3, "cm")).toBe("0");
+  expect(zoneText(Number.NaN, "mm")).toBe("—");
 });
 
-test("a distance is written in whole mm; no reading is 0, no mean a dash", () => {
-  expect([759.4, 0, -3, Number.NaN].map(zoneMm)).toEqual(["759", "0", "0", "—"]);
+test("a zone's title names its row and column and its value", () => {
+  expect(zoneTitle(17, 152.4, 8, "mm")).toBe("3,2: 152 mm");
+  expect(zoneTitle(0, 805, 4, "cm")).toBe("1,1: 80.5 cm");
+  expect(zoneTitle(0, 0, 8, "cm")).toBe("1,1: 0 cm");
+  expect(zoneTitle(0, Number.NaN, 8, "mm")).toBe("1,1: —");
 });
