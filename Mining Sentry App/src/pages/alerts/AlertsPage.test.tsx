@@ -184,3 +184,13 @@ test("a maximised card hides the others; nothing can be closed", async () => {
   press("Restore");
   expect(cards.every((c) => !c.classList.contains("hidden"))).toBe(true);
 });
+
+test("Open in a window opens the page's window", async () => {
+  const invoke = answer({ open_page_window: () => Promise.resolve(null) });
+  render(<AlertsPage />);
+  await screen.findByText(SUBTITLE, exact);
+  press("Open in a window");
+  expect(invoke.mock.calls.filter(([cmd]) => cmd === "open_page_window")).toEqual([["open_page_window", { page: "alerts" }]]);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Open in a window" })).toBeEnabled());
+  expect(toasts()).toEqual([]);
+});

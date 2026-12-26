@@ -46,6 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  window.history.replaceState({}, "", "/");
   vi.restoreAllMocks();
   await backend().invoke("pause", { on: false });
 });
@@ -286,4 +287,21 @@ test("an open database raises no toast", async () => {
   await waitFor(() => expect(useApp.getState().appInfo?.store_ok).toBe(true));
   await new Promise((r) => setTimeout(r, 50));
   expect(useApp.getState().toasts.filter((t) => t.text === STORE_TOAST)).toEqual([]);
+});
+
+test("an address that names a page shows that page alone", async () => {
+  window.history.replaceState({}, "", "/?window=alerts");
+  render(<App />);
+  expect(screen.getByText("Mining Sentry · Alerts")).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Warnings now" })).toBeInTheDocument();
+  await waitFor(() => expect(useApp.getState().snapshot).not.toBeNull());
+  expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
+  expect(screen.queryByText("MINING SENTRY")).toBeNull();
+});
+
+test("an address that names a page without a window shows the main window", async () => {
+  window.history.replaceState({}, "", "/?window=settings");
+  render(<App />);
+  expect(screen.getByRole("navigation", { name: "Pages" })).toBeInTheDocument();
+  await screen.findByRole("button", { name: "Pause" });
 });

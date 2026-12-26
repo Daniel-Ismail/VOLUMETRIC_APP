@@ -6,6 +6,7 @@ import { baseName } from "../lib/files";
 import { captureView3D } from "../panels/capture";
 import { useApp } from "../state/store";
 import { captureWindow } from "./captureWindow";
+import type { WindowPage } from "./windowParam";
 
 /** How long a toast stays unless it says otherwise (ms). */
 export const TOAST_MS = 5000;
@@ -60,6 +61,15 @@ export type Folder = "data" | "exports" | "recordings" | "log";
 export async function openFolder(kind: Folder): Promise<void> {
   try {
     await backend().invoke("open_folder", { kind });
+  } catch (err) {
+    useApp.getState().pushToast(String(err), "bad", ERROR_MS);
+  }
+}
+
+/** Opens a page in a window of its own, or brings that window to the front. Only a failure is toasted. */
+export async function openPageWindow(page: WindowPage): Promise<void> {
+  try {
+    await backend().invoke("open_page_window", { page });
   } catch (err) {
     useApp.getState().pushToast(String(err), "bad", ERROR_MS);
   }

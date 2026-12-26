@@ -6,6 +6,7 @@ import { decodeSnapshot } from "../backend/decode";
 import type { AppInfo, Backend, DashboardData, DataTab, ExportData, Settings, Snapshot, Tone } from "../backend/types";
 import type { PageId } from "../shell/pages";
 import { loadPageState, savePageState } from "../shell/persist";
+import type { WindowPage } from "../shell/windowParam";
 
 /** At most this many snapshots a second. */
 const POLL_HZ = 15;
@@ -47,6 +48,8 @@ export interface AppState {
   /** The theme in force on the document, written by lib/theme.ts `followTheme`. */
   resolvedTheme: ResolvedTheme;
   toasts: Toast[];
+  /** The page this window was opened for; null in the main window. */
+  windowPage: WindowPage | null;
   /** The page in view. */
   page: PageId;
   /** The maximised card of each page that has one. */
@@ -108,6 +111,11 @@ function followSettings(settings: Settings): Partial<AppState> {
   return { settings, theme: settings.theme };
 }
 
+/** Keeps the page state for the next run; that of the main window only, as both share the storage. */
+function keepPageState(state: AppState): void {
+  if (state.windowPage === null) savePageState(state);
+}
+
 export const useApp = create<AppState>()((set, get) => ({
   snapshot: null,
   settings: null,
@@ -115,6 +123,7 @@ export const useApp = create<AppState>()((set, get) => ({
   theme: "dark",
   resolvedTheme: "dark",
   toasts: [],
+  windowPage: null,
   ...loadPageState(),
   dataTab: "seconds",
   historyRange: "day",
@@ -139,20 +148,20 @@ export const useApp = create<AppState>()((set, get) => ({
   dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
   setPage: (id) => {
     set({ page: id });
-    savePageState(get());
+    keepPageState(get());
   },
   setMaximised: (page, card) => {
     const { [page]: _, ...maximised } = get().maximised;
     set({ maximised: card === null ? maximised : { ...maximised, [page]: card } });
-    savePageState(get());
+    keepPageState(get());
   },
   setCoverage: (on) => {
     set({ coverage: on });
-    savePageState(get());
+    keepPageState(get());
   },
   setMesh: (on) => {
     set({ mesh: on });
-    savePageState(get());
+    keepPageState(get());
   },
   setDataTab: (tab) => set({ dataTab: tab }),
   setHistoryRange: (range) => set({ historyRange: range }),

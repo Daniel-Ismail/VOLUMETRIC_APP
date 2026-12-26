@@ -7,6 +7,7 @@ import { TONE_BORDER, TONE_FILL, TONE_TEXT } from "../../components/tone";
 import { Waiting } from "../../components/Waiting";
 import { clockText } from "../../lib/format";
 import { sensorColor } from "../../panels/sensors";
+import { OpenInWindow } from "../../shell/OpenInWindow";
 import { useApp } from "../../state/store";
 import { newestFirst, sensorOf } from "./warnings";
 
@@ -37,7 +38,14 @@ function Item({ warning: { key, text, tone, since_ms } }: { warning: Warning }) 
 export function ActiveWarnings({ className = "" }: { className?: string }) {
   const active = useApp((s) => s.snapshot?.warnings.active);
   return (
-    <Card id="active" page="alerts" title="Warnings now" className={className} bodyClassName="overflow-auto">
+    <Card
+      id="active"
+      page="alerts"
+      title="Warnings now"
+      actions={<OpenInWindow page="alerts" />}
+      className={className}
+      bodyClassName="overflow-auto"
+    >
       {active === undefined ? (
         <Waiting />
       ) : active.length === 0 ? (

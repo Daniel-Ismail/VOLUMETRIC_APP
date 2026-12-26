@@ -2,21 +2,14 @@
 // the theme button and the window buttons. Inside the app the bar drags the window; in a browser the buttons do nothing.
 
 import { useEffect, useState } from "react";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Download, Minus, Moon, Pause, Play, Square, Sun, X } from "lucide-react";
+import { Download, Moon, Pause, Play, Sun } from "lucide-react";
 import { Button } from "../components/Button";
 import { Pill } from "../components/Pill";
 import { usePending } from "../lib/usePending";
 import { sendSettings } from "../panels/sendSettings";
 import { useApp } from "../state/store";
 import { togglePause } from "./actions";
-
-const inApp = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-
-function windowAction(act: "minimize" | "toggleMaximize" | "close") {
-  if (!inApp) return;
-  void getCurrentWindow()[act]().catch(() => {});
-}
+import { WINDOW_BUTTON, WindowButtons } from "./WindowButtons";
 
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -48,9 +41,6 @@ function BrandMark() {
     </svg>
   );
 }
-
-const WINDOW_BUTTON =
-  "flex h-10 w-12 items-center justify-center text-muted transition-colors duration-150 hover:bg-line-soft hover:text-ink focus-visible:-outline-offset-2";
 
 /** Goes to the other of the two themes; following Windows is chosen in Settings. */
 function ThemeButton() {
@@ -127,20 +117,7 @@ export function TitleBar() {
       <Clock />
       <div className="flex shrink-0 items-center">
         <ThemeButton />
-        <button type="button" aria-label="Minimise" className={WINDOW_BUTTON} onClick={() => windowAction("minimize")}>
-          <Minus size={16} />
-        </button>
-        <button type="button" aria-label="Maximise" className={WINDOW_BUTTON} onClick={() => windowAction("toggleMaximize")}>
-          <Square size={14} />
-        </button>
-        <button
-          type="button"
-          aria-label="Close"
-          className={`${WINDOW_BUTTON} hover:bg-bad-face hover:text-bad`}
-          onClick={() => windowAction("close")}
-        >
-          <X size={16} />
-        </button>
+        <WindowButtons />
       </div>
     </header>
   );

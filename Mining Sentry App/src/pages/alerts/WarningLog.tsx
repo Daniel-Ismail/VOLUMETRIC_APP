@@ -85,6 +85,8 @@ export function WarningLog({ className = "" }: { className?: string }) {
   const { columns, rows, count, error } = useLog();
   const entries = rows.map((row) => entryOf(columns, row));
   const failure = error === null ? null : `Could not read the data: ${error}`;
+  // The window of the Alerts page has no Data page to turn to.
+  const inPageWindow = useApp((s) => s.windowPage !== null);
   const now = useNow(entries.some((e) => e.ended === null));
 
   function openInData() {
@@ -100,9 +102,11 @@ export function WarningLog({ className = "" }: { className?: string }) {
       title="Past warnings"
       className={className}
       actions={
-        <Button variant="quiet" className="text-accent!" onClick={openInData}>
-          Open in Data
-        </Button>
+        !inPageWindow && (
+          <Button variant="quiet" className="text-accent!" onClick={openInData}>
+            Open in Data
+          </Button>
+        )
       }
     >
       {failure !== null && count === null ? (

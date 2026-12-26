@@ -79,6 +79,7 @@ fails is shown as `<port> · <error>` and retried every second.
 
 The window has a title bar, a sidebar with six pages and a status line. A card with two arrows
 in its corner can be made to fill its page and put back again; nothing can be closed or lost.
+History and Alerts also open in a window of their own (Open in a window), beside the main one.
 
 | Page | What it shows |
 | --- | --- |

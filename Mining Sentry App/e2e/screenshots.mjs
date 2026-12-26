@@ -18,6 +18,8 @@ const FULL = { width: 1440, height: 900 };
 const SMALLEST = { width: 1280, height: 720 };
 /** A full-HD screen at 125 % scaling. */
 const SCALED = { width: 1536, height: 864 };
+/** The window of a page of its own. */
+const PAGE_WINDOW = { width: 1100, height: 760 };
 /** The least height of the profile's plot without a warning (px), by the height of the window. */
 const LEAST_PLOT = { 900: 80, 720: 40 };
 /** Long enough for the cards that ask once a second to show their data. */
@@ -79,6 +81,17 @@ async function pageTitles({ page }) {
 
 async function open({ page }, title) {
   await page.locator('nav[aria-label="Pages"]').getByRole("button", { name: title }).click();
+}
+
+/** A page in the window of its own, in the size the app opens it with. */
+async function pageWindow({ page: main, theme }, name) {
+  const page = await main.context().newPage();
+  watch(page);
+  await page.setViewportSize(PAGE_WINDOW);
+  await page.goto(new URL(`?window=${name}`, url).href);
+  await page.getByRole("heading", { name: `Mining Sentry · ${name === "history" ? "History" : "Alerts"}` }).waitFor();
+  await shot({ page, theme }, `window-${name}`);
+  await page.close();
 }
 
 /** A picture of the Live page, which has to fit the window as it is. */
@@ -298,6 +311,7 @@ try {
       else await plainPage(at, title);
     }
     for (const title of ["Sensors", "History", "Alerts", "Settings"]) await pageEnd(at, title);
+    for (const name of ["history", "alerts"]) await pageWindow(at, name);
     await turned3D(at, "3d-turned", -300, 80);
     await turned3D(at, "3d-sideways", -300, 0);
     await rawValues(at);

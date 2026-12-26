@@ -4,6 +4,7 @@
 import { Button } from "../../components/Button";
 import { usePending } from "../../lib/usePending";
 import { runAndTell } from "../../shell/actions";
+import { OpenInWindow } from "../../shell/OpenInWindow";
 import { useApp, type HistoryRange } from "../../state/store";
 import { RESET_TOTAL } from "../live/resetTotal";
 
@@ -41,6 +42,7 @@ export function HistoryToolbar({ subtitle = "" }: { subtitle?: string }) {
       </div>
       <p title={subtitle} className="min-w-0 flex-1 truncate text-xs text-muted">{subtitle}</p>
       <div className="flex shrink-0 gap-2">
+        <OpenInWindow page="history" />
         <Button onClick={() => useApp.getState().confirm(RESET_TOTAL)}>Reset total</Button>
         {/* The reply may also be that nothing lies on the belt: it takes no tone. */}
         <Button disabled={pending.has("centre")} onClick={() => void run("centre", () => runAndTell("set_centre", "ink"))}>

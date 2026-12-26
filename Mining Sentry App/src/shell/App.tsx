@@ -1,12 +1,8 @@
-// The window: title bar, sidebar, the page in view, the status line, and what opens over them.
-// It starts the snapshot polling, reads the app's facts and settings, follows the settings and
-// toast events, binds the keys and applies the theme.
+// The main window: title bar, sidebar, the page in view, the status line, what opens over them,
+// and the keys. An address that names a page shows that page's own window instead.
 
 import { useEffect, useLayoutEffect, useRef, type ComponentType } from "react";
-import { backend } from "../backend";
-import type { AppInfo, Settings as SettingsRecord, ToastEvent } from "../backend/types";
 import { bindKeys, type KeyHandlers } from "../lib/keys";
-import { followTheme } from "../lib/theme";
 import { AlertsPage } from "../pages/alerts/AlertsPage";
 import { DataPage } from "../pages/data/DataPage";
 import { HistoryPage } from "../pages/history/HistoryPage";
@@ -20,19 +16,18 @@ import { ExportSheet } from "../sheets/ExportSheet";
 import { RawValuesSheet } from "../sheets/RawValuesSheet";
 import { ShortcutsSheet } from "../sheets/ShortcutsSheet";
 import { TareAllSheet } from "../sheets/TareAllSheet";
-import { followAppliedRange } from "../state/appliedRange";
-import { startPolling, useApp } from "../state/store";
-import { ERROR_MS, STORE_FAILED, TOAST_MS, togglePause } from "./actions";
+import { useApp } from "../state/store";
+import { togglePause } from "./actions";
 import { Dialog } from "./Dialog";
 import type { PageId } from "./pages";
+import { PageWindow } from "./PageWindow";
 import { forgetOldLayout, loadPageState } from "./persist";
 import { Sidebar } from "./Sidebar";
 import { StatusBar } from "./StatusBar";
 import { TitleBar } from "./TitleBar";
 import { Toasts } from "./Toasts";
-
-/** How often the app's facts (the size of the data folder) are read again (ms). */
-const INFO_MS = 60_000;
+import { useAppStart } from "./useAppStart";
+import { pageWindowOf } from "./windowParam";
 
 const PAGE_VIEWS: Record<PageId, ComponentType> = {
   live: LivePage,
@@ -60,12 +55,17 @@ function turnTo(page: PageId): void {
 }
 
 export default function App() {
+  const page = pageWindowOf(window.location.search);
+  return page === null ? <MainWindow /> : <PageWindow page={page} />;
+}
+
+function MainWindow() {
   const page = useApp((s) => s.page);
   const maximised = useApp((s) => s.maximised[s.page]);
   const main = useRef<HTMLElement>(null);
   const Page = PAGE_VIEWS[page];
 
-  useLayoutEffect(() => followTheme(), []);
+  useAppStart();
 
   useLayoutEffect(() => {
     forgetOldLayout();
@@ -78,45 +78,6 @@ export default function App() {
       useApp.getState().setMaximised(page, null);
     }
   }, [page, maximised]);
-
-  useEffect(() => {
-    const b = backend();
-    const app = useApp.getState();
-    let live = true;
-    const unlisten = [
-      b.listen("settings-changed", (record) => app.setSettings(record as SettingsRecord)),
-      b.listen("toast", (payload) => {
-        const t = payload as ToastEvent;
-        app.pushToast(t.text, t.tone, t.ms > 0 ? t.ms : TOAST_MS);
-      }),
-    ];
-    async function readInfo(): Promise<AppInfo | null> {
-      try {
-        const info = await b.invoke<AppInfo>("app_info");
-        if (!live) return null;
-        useApp.setState({ appInfo: info });
-        return info;
-      } catch {
-        return null;
-      }
-    }
-    void readInfo().then((info) => {
-      if (info && !info.store_ok) app.pushToast(STORE_FAILED, "bad", ERROR_MS);
-    });
-    const infoTimer = setInterval(() => void readInfo(), INFO_MS);
-    b.invoke<SettingsRecord>("settings_get")
-      .then((record) => live && app.setSettings(record))
-      .catch(() => {});
-    const stopRange = followAppliedRange();
-    const stop = startPolling(b);
-    return () => {
-      live = false;
-      clearInterval(infoTimer);
-      stop();
-      stopRange();
-      for (const off of unlisten) off();
-    };
-  }, []);
 
   useEffect(() => {
     const app = useApp.getState();

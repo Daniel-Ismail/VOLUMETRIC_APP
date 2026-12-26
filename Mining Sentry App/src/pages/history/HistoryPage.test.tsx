@@ -166,3 +166,17 @@ test("a maximised card hides the others; nothing can be closed", async () => {
   press("Restore");
   expect(cards.every((c) => !c.classList.contains("hidden"))).toBe(true);
 });
+
+test("Open in a window opens the page's window, or toasts why it could not", async () => {
+  const replies = [Promise.resolve(null), Promise.reject("could not open the window")];
+  replies[1].catch(() => {});
+  const invoke = answer("open_page_window", () => replies.shift()!);
+  render(<HistoryPage />);
+  await screen.findByText("since midnight");
+  press("Open in a window");
+  expect(asked(invoke, "open_page_window")).toEqual([["open_page_window", { page: "history" }]]);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Open in a window" })).toBeEnabled());
+  expect(toasts()).toEqual([]);
+  press("Open in a window");
+  await waitFor(() => expect(toasts()).toEqual([["could not open the window", "bad"]]));
+});
