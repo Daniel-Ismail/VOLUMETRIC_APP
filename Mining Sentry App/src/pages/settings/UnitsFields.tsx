@@ -11,7 +11,11 @@ import { SamplesField } from "../sensors/SamplesField";
 
 const UNIT_CHOICES = UNIT_ORDER.map((u) => ({ value: u, label: u }));
 
-export function UnitsFields({ settings }: { settings: Settings }) {
+export function UnitsFields({ settings, timeBase = true }: {
+  settings: Settings;
+  /** False where the time base already stands beside the belt speed. */
+  timeBase?: boolean;
+}) {
   // Each choice takes no second click until the settings are back.
   const [pending, run] = usePending<"units" | "time_base">();
   return (
@@ -24,13 +28,15 @@ export function UnitsFields({ settings }: { settings: Settings }) {
         onChange={(units) => void run("units", () => save({ units }))}
         className="w-32"
       />
-      <ChoiceRow
-        label="Time base"
-        value={settings.time_base}
-        options={TIME_BASE_CHOICES}
-        disabled={pending.has("time_base")}
-        onChange={(time_base) => void run("time_base", () => save({ time_base }))}
-      />
+      {timeBase && (
+        <ChoiceRow
+          label="Time base"
+          value={settings.time_base}
+          options={TIME_BASE_CHOICES}
+          disabled={pending.has("time_base")}
+          onChange={(time_base) => void run("time_base", () => save({ time_base }))}
+        />
+      )}
       <SamplesField label="Samples" samples={settings.avg_samples} className="w-16" />
     </div>
   );

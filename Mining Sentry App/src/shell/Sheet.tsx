@@ -7,8 +7,15 @@ import { typing } from "../lib/keys";
 import { useApp } from "../state/store";
 import { boxKeys, useFocusInside } from "./useModal";
 
-/** A field that may hold a text not taken yet keeps Escape for itself; a list of choices holds none. */
+/** The inputs that are moved or ticked, not typed into. */
+const NO_TEXT = ["range", "checkbox"];
+
+/**
+ * A field that may hold a text not taken yet keeps Escape for itself; a list of choices, a slider
+ * and a checkbox hold none.
+ */
 function holdsText(target: EventTarget): boolean {
+  if (target instanceof HTMLInputElement && NO_TEXT.includes(target.type)) return false;
   return typing(target) && !(target instanceof HTMLSelectElement);
 }
 

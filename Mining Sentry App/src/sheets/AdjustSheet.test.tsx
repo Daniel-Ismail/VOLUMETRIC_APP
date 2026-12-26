@@ -60,6 +60,31 @@ test("the belt, the units and the time base write their settings", async () => {
   expect(section("Belt").getByLabelText("Belt height (mm)")).toHaveValue("850");
 });
 
+test("the time base takes no second click until the settings are back", async () => {
+  const { invoke } = await open({ time_base: "min" });
+  invoke.mockReturnValue(new Promise(() => {}));
+  const base = within(section("Display").getByRole("group", { name: "Time base" }));
+  expect(base.getAllByRole("button").map((b) => b.textContent)).toEqual(["per min", "per hour"]);
+  const hour = base.getByRole("button", { name: "per hour" });
+  fireEvent.click(hour);
+  fireEvent.click(hour);
+  expect(hour).toBeDisabled();
+  expect(invoke.mock.calls).toEqual([["settings_set", { patch: { time_base: "h" } }]]);
+});
+
+test("Escape closes the sheet from a slider, and is a field's own while text may be typed in it", async () => {
+  await open({ units: "cm" });
+  const field = section("Belt").getByLabelText("Belt height (cm)");
+  field.focus();
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(useApp.getState().sheet).toBe("adjust");
+  const slider = section("Filter").getAllByRole("slider")[0];
+  slider.focus();
+  fireEvent.keyDown(slider, { key: "Escape" });
+  expect(useApp.getState().sheet).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 test("before the first snapshot the sheet waits", () => {
   useApp.setState({ snapshot: null, sheet: "adjust" });
   render(<AdjustSheet />);

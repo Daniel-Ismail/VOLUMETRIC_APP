@@ -1,5 +1,5 @@
-// How figures and pictures are shown: the theme, the units and the time base, the raw view, the
-// palette and its range, and the name of the site.
+// How figures and pictures are shown: the theme, the units, the raw view, the palette and its
+// range, and the name of the site.
 
 import { useEffect, useState } from "react";
 import type { Settings } from "../../backend/types";
@@ -68,7 +68,7 @@ function Controls({ settings }: { settings: Settings }) {
         disabled={pending.has("theme")}
         onChange={write("theme")}
       />
-      <UnitsFields settings={settings} />
+      <UnitsFields settings={settings} timeBase={false} />
       <RawViewChoice settings={settings} />
       <ChoiceRow
         label="Palette"
