@@ -35,12 +35,22 @@ export function useTareEditor({ sending, show, run }: ReturnType<typeof useTareC
   }
   const tareOf = (k: number) => (snap?.tare.exists ? own("tare_dist", k) : null);
 
-  const current = pick ? (tareOf(pick.sensor)?.[pick.zone] ?? Number.NaN) : Number.NaN;
-  const currentText = Number.isFinite(current) ? fmtIn(current, unit) : "";
+  /** The tare in force of a zone as its box shows it, empty when not set. */
+  function textOf(sensor: number, zone: number): string {
+    const mm = tareOf(sensor)?.[zone] ?? Number.NaN;
+    return Number.isFinite(mm) ? fmtIn(mm, unit) : "";
+  }
+  const currentText = pick ? textOf(pick.sensor, pick.zone) : "";
   // The text of the tare in force, for an edit that is answered after a re-render.
   const latest = useRef(currentText);
   latest.current = currentText;
   useEffect(() => setText(currentText), [currentText, pick?.sensor, pick?.zone]);
+
+  function pickZone(sensor: number, zone: number) {
+    // With the pick itself, so that the box holds the text by the time it is selected.
+    if (pick?.sensor !== sensor || pick.zone !== zone) setText(textOf(sensor, zone));
+    setPicked({ sensor, zone, res });
+  }
 
   /** Sends the picked zone's tare, typed in the display unit; empty sets it back to the belt height. */
   function commit() {
@@ -79,9 +89,11 @@ export function useTareEditor({ sending, show, run }: ReturnType<typeof useTareC
   return {
     res,
     unit,
+    /** The picked zone, a new object with each pick, or null. */
+    pick,
     /** The picked zone as "S1  R1 C6", or null. */
     pickedName: pick && `S${pick.sensor + 1}  R${Math.floor(pick.zone / res) + 1} C${(pick.zone % res) + 1}`,
-    pickZone: (sensor: number, zone: number) => setPicked({ sensor, zone, res }),
+    pickZone,
     dropPick: () => setPicked(null),
     text,
     setText,

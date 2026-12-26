@@ -176,7 +176,9 @@ async function allSensorsSheets(at) {
   await tare.waitFor();
   await button(tare, "S2 R1 C6").click();
   await shot(at, "sheet-tare-all");
-  await closeSheet(at);
+  // The box of the picked zone has the focus and keeps Escape for its text.
+  await button(tare, "Close").click();
+  await tare.waitFor({ state: "hidden" });
 }
 
 /** The raw distances of the first sensor, its card scrolled into view. */

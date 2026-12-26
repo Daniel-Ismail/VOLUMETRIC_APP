@@ -3,7 +3,7 @@ import { backend } from "../backend";
 import type { Settings, Snapshot } from "../backend/types";
 import { fixtureSnapshot, mockSettings } from "../panels/testing";
 import { useApp } from "../state/store";
-import { RawValuesSheet } from "./RawValuesSheet";
+import { mapSize, RawValuesSheet } from "./RawValuesSheet";
 
 /** The committed snapshot in cm: sensor k reads 100·k + 0.4 mm in RAW and 5 mm more in AVG. */
 function rawSnapshot(): Snapshot {
@@ -70,4 +70,10 @@ test("before the first snapshot the sheet waits", async () => {
   render(<RawValuesSheet />);
   expect(screen.getByRole("dialog", { name: "Raw values" })).toBeInTheDocument();
   expect(screen.queryByRole("figure")).toBeNull();
+});
+
+test("up to four maps stand on one row of the sheet", () => {
+  // 720 px less the sheet's edge and padding.
+  for (const n of [2, 3, 4]) expect(n * mapSize(n) + (n - 1) * 8).toBeLessThanOrEqual(686);
+  expect(mapSize(4)).toBeGreaterThanOrEqual(160);
 });

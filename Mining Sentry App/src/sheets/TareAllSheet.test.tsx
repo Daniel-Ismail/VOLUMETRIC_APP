@@ -67,6 +67,33 @@ test("a picked zone opens the value box and Apply sends the distance", async () 
   expect(screen.getByRole("log").textContent).toMatch(/ {2}S2 R1 C6 = 790 mm$/);
 });
 
+test("a pick, a typed value and ENTER are enough", async () => {
+  await open();
+  fireEvent.click(zone("S2 R1 C6"));
+  const field = box() as HTMLInputElement;
+  expect(field).toHaveFocus();
+  expect(field.value.substring(field.selectionStart!, field.selectionEnd!)).toBe("900");
+  // Another zone, and the same one again, bring the focus back.
+  for (const name of ["S3 R2 C1", "S3 R2 C1"]) {
+    field.blur();
+    fireEvent.click(zone(name));
+    expect(field).toHaveFocus();
+    expect(field.value.substring(field.selectionStart!, field.selectionEnd!)).toBe("1000");
+  }
+  const invoke = vi.spyOn(backend(), "invoke").mockResolvedValue("S3 R2 C1 = 790 mm");
+  fireEvent.change(field, { target: { value: "790" } });
+  await act(async () => fireEvent.keyDown(field, { key: "Enter" }));
+  expect(invoke).toHaveBeenCalledWith("tare_edit", { sensor: 2, zone: 8, mm: 790 });
+});
+
+test("three grids side by side write inches in full, set closer", async () => {
+  const snap = taredSnapshot();
+  snap.arrays.tare_dist = new Float32Array(192).fill(796.8);
+  await open(snap, { units: "in" });
+  expect(zone("S3 R1 C1").textContent).toBe("31.37");
+  expect(zone("S3 R1 C1").className).toContain("tracking-");
+});
+
 test("one zone is picked at a time, over all sensors; a click on its name drops it", async () => {
   await open();
   fireEvent.click(zone("S2 R1 C6"));

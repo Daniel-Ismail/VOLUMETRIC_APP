@@ -4,7 +4,14 @@
 
 import { ulen, type Unit } from "../../lib/units";
 import { SENSOR_FILL } from "../sensors";
+import { cellText, type CellText } from "./cellText";
 import { tintColour, tintOf } from "./tints";
+
+const FACES: Record<CellText, string> = {
+  mono: "num",
+  sans: "font-sans tabular-nums",
+  tight: "font-sans tabular-nums tracking-[-0.1em]",
+};
 
 export interface TareGridProps {
   /** 1-based sensor number. */
@@ -20,11 +27,15 @@ export interface TareGridProps {
   unit: Unit;
   /** The panel colour the tints are blended over ("#rrggbb"). */
   panel: string;
+  /** The width of a cell (px), where it may be too narrow for its text. */
+  cellWidth?: number;
   onPick(zone: number): void;
 }
 
-export function TareGrid({ k, title, right, res, values, message, selected, unit, panel, onPick }: TareGridProps) {
+export function TareGrid({ k, title, right, res, values, message, selected, unit, panel, cellWidth = Infinity, onPick }: TareGridProps) {
   const tints = values ? tintOf(values) : null;
+  const texts = Array.from(values ?? [], (v) => (Number.isFinite(v) ? ulen(v, unit) : "—"));
+  const face = FACES[cellText(Math.max(0, ...texts.map((t) => t.length)), cellWidth)];
   return (
     <section
       aria-label={`S${k} tare`}
@@ -53,11 +64,11 @@ export function TareGrid({ k, title, right, res, values, message, selected, unit
                 aria-pressed={z === selected}
                 onClick={() => onPick(z)}
                 style={set ? { backgroundColor: tintColour(t, panel) } : undefined}
-                className={`num min-h-0 min-w-0 overflow-hidden text-xs ${
+                className={`${face} min-h-0 min-w-0 overflow-hidden text-xs ${
                   values === null ? "" : set ? "text-ink" : "bg-line/50 text-muted"
                 } ${z === selected ? "outline-3 -outline-offset-3 outline-accent" : ""}`}
               >
-                {values === null ? "" : set ? ulen(v, unit) : "—"}
+                {values === null ? "" : set ? texts[z] : "—"}
               </button>
             );
           })}

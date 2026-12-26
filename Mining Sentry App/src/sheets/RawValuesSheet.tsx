@@ -10,12 +10,13 @@ import { useApp } from "../state/store";
 const WIDTH = 720;
 /** What the sheet's edge and padding leave of its width, and the gap between two maps (px). */
 const ROOM = WIDTH - 34;
-const GAP = 16;
+const GAP = 8;
 /** A map's side: small enough to stand beside the others, large enough for the distances in its cells (px). */
 const MAP_MIN = 160;
 const MAP_MAX = 400;
 
-function mapSize(n: number): number {
+/** The side of each of `n` maps; up to four stand on one row. */
+export function mapSize(n: number): number {
   return Math.min(Math.max(Math.floor((ROOM - (n - 1) * GAP) / n), MAP_MIN), MAP_MAX);
 }
 

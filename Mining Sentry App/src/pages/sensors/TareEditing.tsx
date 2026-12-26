@@ -1,6 +1,6 @@
 // The parts of a tare editor, over `useTareEditor`: the box of the picked zone and a sensor's grid.
 
-import { useMemo, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, type KeyboardEvent } from "react";
 import type { Snapshot } from "../../backend/types";
 import { Button } from "../../components/Button";
 import { FIELD_CLASS } from "../../components/NumberField";
@@ -12,8 +12,24 @@ import type { TareEditorState } from "./useTareEditor";
 
 export const TARE_SUBTITLE = "average distance to the EMPTY belt, per zone  ·  height = tare − distance";
 
-/** The picked zone's name, which drops the pick, and its distance. ENTER sends it, and so does leaving the box if asked. */
-export function ZoneBox({ editor, commitOnBlur = false }: { editor: TareEditorState; commitOnBlur?: boolean }) {
+export interface ZoneBoxProps {
+  editor: TareEditorState;
+  /** Leaving the box sends its text too. */
+  commitOnBlur?: boolean;
+  /** Each pick moves the focus into the box, its text selected. */
+  focusOnPick?: boolean;
+}
+
+/** The picked zone's name, which drops the pick, and its distance, which ENTER sends. */
+export function ZoneBox({ editor, commitOnBlur = false, focusOnPick = false }: ZoneBoxProps) {
+  const box = useRef<HTMLInputElement>(null);
+  const { pick } = editor;
+  useEffect(() => {
+    if (!focusOnPick || !pick) return;
+    box.current?.focus();
+    box.current?.select();
+  }, [focusOnPick, pick]);
+
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === "Enter") editor.commit();
     if (e.key === "Escape") editor.resetText();
@@ -24,6 +40,7 @@ export function ZoneBox({ editor, commitOnBlur = false }: { editor: TareEditorSt
         {editor.pickedName ?? "no zone"}
       </Button>
       <input
+        ref={box}
         type="text"
         inputMode="decimal"
         aria-label="zone distance"
@@ -38,7 +55,12 @@ export function ZoneBox({ editor, commitOnBlur = false }: { editor: TareEditorSt
 }
 
 /** The tare of sensor `k` (0-based); a clicked zone is picked. */
-export function SensorTareGrid({ editor, snap, k }: { editor: TareEditorState; snap: Snapshot; k: number }) {
+export function SensorTareGrid({ editor, snap, k, cellWidth }: {
+  editor: TareEditorState;
+  snap: Snapshot;
+  k: number;
+  cellWidth?: number;
+}) {
   const theme = useApp((s) => s.resolvedTheme);
   const panel = useMemo(() => themeColour("surface"), [theme]);
   const { res, unit } = editor;
@@ -57,6 +79,7 @@ export function SensorTareGrid({ editor, snap, k }: { editor: TareEditorState; s
       selected={editor.zoneOf(k)}
       unit={unit}
       panel={panel}
+      cellWidth={cellWidth}
       onPick={(zone) => editor.pickZone(k, zone)}
     />
   );
