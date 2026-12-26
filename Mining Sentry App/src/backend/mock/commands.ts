@@ -225,6 +225,11 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       const base = `mining_sentry_${part}_${stamp()}`;
       return EXPORT_SHEETS.map((sheet) => `C:\\MiningSentry\\exports\\${base}_${sheet}.csv`);
     },
+    export_workbook: ({ period }) => {
+      const part = EXPORT_FILE_PARTS[String(period)];
+      if (part === undefined) throw `no such period: ${String(period)}`;
+      return `C:\\MiningSentry\\exports\\workbook_${part}_${stamp()}.xlsx`;
+    },
     export_spike_csv: () => {
       const name = `spike_stats_${stamp()}.csv`;
       st.spikeNote = `saved exports\\${name}`;

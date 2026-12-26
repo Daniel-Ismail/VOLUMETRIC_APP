@@ -1,6 +1,6 @@
 //! Files written to the export folder: CSV tables as the viewer's Python `csv` module writes
-//! them (comma, CRLF, UTF-8 without BOM, quotes only where needed) and pictures, and the
-//! engine's export actions that write them (the export window, the spike statistics, the
+//! them (comma, CRLF, UTF-8 without BOM, quotes only where needed), Excel workbooks and
+//! pictures, and the engine's export actions that write them (the export window, the spike statistics, the
 //! volume history, the picture of the window).
 
 use std::fs;
@@ -9,11 +9,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::NaiveDateTime;
 use mining_sentry_core::export::{
-    LiveState, Period, PeriodFigures, SheetContext, export_period, sheets, spike_csv, stamp_name,
-    volume_csv, window_lines,
+    Cell, LiveState, Period, PeriodFigures, Sheet, SheetContext, export_period, sheets, spike_csv,
+    stamp_name, volume_csv, window_lines,
 };
 use mining_sentry_core::flow::fmt_hms;
 use mining_sentry_core::status::belt_state;
+use mining_sentry_core::workbook::workbook_bytes;
 use serde_json::{Value, json};
 
 use crate::engine::Engine;
@@ -50,6 +51,18 @@ pub fn csv_bytes(rows: &[Vec<String>]) -> io::Result<Vec<u8>> {
 /// Writes `rows` to `path` as a CSV table.
 pub fn write_csv(path: &Path, rows: &[Vec<String>]) -> io::Result<()> {
     fs::write(path, csv_bytes(rows)?)
+}
+
+/// The rows of a CSV table of `sheet`: its header, then its cells as text.
+fn text_rows(sheet: &Sheet) -> Vec<Vec<String>> {
+    std::iter::once(sheet.header.clone())
+        .chain(
+            sheet
+                .rows
+                .iter()
+                .map(|row| row.iter().map(Cell::text).collect()),
+        )
+        .collect()
 }
 
 /// Writes ready-made lines to `path`, each ending in CRLF.
@@ -112,15 +125,8 @@ impl Engine {
         )
     }
 
-    /// Writes the five sheets of `period` as CSV files to the export folder.
-    pub(crate) fn export_csv(
-        &mut self,
-        period: &str,
-        now: f64,
-        wall: NaiveDateTime,
-    ) -> Result<Vec<String>, String> {
-        let period = parse_period(period).ok_or_else(|| format!("no such period: {period}"))?;
-        let dir = export_dir_ready(&self.paths).map_err(|e| format!("could not save: {e}"))?;
+    /// The five sheets of `period` with the belt as it is `now`.
+    fn period_sheets(&self, period: Period, now: f64, wall: NaiveDateTime) -> Vec<Sheet> {
         let p = &self.pipe;
         let s = &self.settings;
         let f = self.period_figures(period, wall);
@@ -140,9 +146,9 @@ impl Engine {
             link: self.link.text.clone(),
             settings_file: self.paths.settings_path().display().to_string(),
             volume_log: self.paths.db_path().display().to_string(),
-            export_dir: dir.display().to_string(),
+            export_dir: self.paths.exports_dir.display().to_string(),
         };
-        let tables = sheets(
+        sheets(
             &f,
             s,
             &p.filter_settings,
@@ -152,7 +158,18 @@ impl Engine {
             p.density_kgm3,
             Some(&live),
             wall,
-        );
+        )
+    }
+
+    /// Writes the five sheets of `period` as CSV files to the export folder.
+    pub(crate) fn export_csv(
+        &mut self,
+        period: &str,
+        now: f64,
+        wall: NaiveDateTime,
+    ) -> Result<Vec<String>, String> {
+        let period = known_period(period)?;
+        let dir = export_dir_ready(&self.paths).map_err(|e| format!("could not save: {e}"))?;
         let base = stamp_name(
             &format!("mining_sentry_{}", period.file_part()),
             wall,
@@ -160,13 +177,27 @@ impl Engine {
         );
         let base = base.trim_end_matches(".csv");
         let mut files = Vec::new();
-        for (sheet, rows) in &tables {
-            let path = dir.join(format!("{base}_{sheet}.csv"));
-            write_csv(&path, rows).map_err(|e| format!("could not save: {e}"))?;
+        for sheet in self.period_sheets(period, now, wall) {
+            let path = dir.join(format!("{base}_{}.csv", sheet.name));
+            write_csv(&path, &text_rows(&sheet)).map_err(|e| format!("could not save: {e}"))?;
             files.push(path.display().to_string());
         }
         self.event("export", &format!("{base}_*.csv"), wall);
         Ok(files)
+    }
+
+    /// Writes the five sheets of `period` as one Excel workbook to the export folder.
+    pub(crate) fn export_workbook(
+        &mut self,
+        period: &str,
+        now: f64,
+        wall: NaiveDateTime,
+    ) -> Result<String, String> {
+        let period = known_period(period)?;
+        let bytes = workbook_bytes(&self.period_sheets(period, now, wall))
+            .map_err(|e| format!("could not save: {e}"))?;
+        let name = stamp_name(&format!("workbook_{}", period.file_part()), wall, "xlsx");
+        self.save_in_exports(&name, wall, |path| fs::write(path, &bytes))
     }
 
     /// Writes the spike statistics to the export folder.
@@ -268,4 +299,9 @@ fn parse_period(key: &str) -> Option<Period> {
     ]
     .into_iter()
     .find(|p| p.key() == key)
+}
+
+/// The period of its key, or the refusal of an export.
+fn known_period(key: &str) -> Result<Period, String> {
+    parse_period(key).ok_or_else(|| format!("no such period: {key}"))
 }

@@ -189,6 +189,7 @@ pub fn run(startup: Startup) {
             commands::dashboard_data,
             commands::export_data,
             commands::export_csv,
+            commands::export_workbook,
             commands::export_spike_csv,
             commands::export_volume_csv,
             commands::recording_start,

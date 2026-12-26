@@ -291,6 +291,13 @@ impl AppState {
         self.engine.request(|tx| EngineCmd::ExportCsv(period, tx))?
     }
 
+    /// Writes the sheets of `period` as an Excel workbook; the path of the file.
+    pub fn export_workbook(&self, period: &str) -> Result<String, String> {
+        let period = period.to_string();
+        self.engine
+            .request(|tx| EngineCmd::ExportWorkbook(period, tx))?
+    }
+
     pub fn export_spike_csv(&self) -> Result<String, String> {
         self.engine.request(EngineCmd::ExportSpikeCsv)?
     }

@@ -237,3 +237,10 @@ test("a reset of the spike counters zeroes them", async () => {
   expect(data.note).toBe("counters reset");
   expect(data.subtitle.endsWith("  ·  counters reset")).toBe(true);
 });
+
+test("a workbook is one file named after its period", async () => {
+  const b = mock();
+  const path = await b.invoke<string>("export_workbook", { period: "24h" });
+  expect(path).toMatch(/^C:\\MiningSentry\\exports\\workbook_last_24h_\d{8}_\d{6}\.xlsx$/);
+  await expect(b.invoke("export_workbook", { period: "year" })).rejects.toBe("no such period: year");
+});

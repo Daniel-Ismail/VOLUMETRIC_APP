@@ -2,8 +2,8 @@ use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 use serde_json::json;
 
 use mining_sentry_core::export::{
-    LiveState, Period, PeriodFigures, SheetContext, export_period, sheets, spike_csv, stamp_name,
-    track_sub, track_summary, volume_csv, window_lines,
+    Cell, LiveState, Period, PeriodFigures, Sheet, SheetContext, export_period, sheets, spike_csv,
+    stamp_name, track_sub, track_summary, volume_csv, window_lines,
 };
 use mining_sentry_core::filter::{FillMode, FilterSettings, SpikeStats};
 use mining_sentry_core::flow::{Integrator, MinuteRow};
@@ -68,12 +68,12 @@ fn context() -> SheetContext {
 }
 
 /// The sheets in m per hour without a density.
-fn sheets_m(
+fn typed_sheets_m(
     f: &PeriodFigures,
     settings: &Settings,
     live: Option<&LiveState>,
     now: NaiveDateTime,
-) -> Vec<(String, Vec<Vec<String>>)> {
+) -> Vec<Sheet> {
     sheets(
         f,
         settings,
@@ -85,6 +85,25 @@ fn sheets_m(
         live,
         now,
     )
+}
+
+/// The sheets of [`typed_sheets_m`] as their names and texts, the header row first.
+fn sheets_m(
+    f: &PeriodFigures,
+    settings: &Settings,
+    live: Option<&LiveState>,
+    now: NaiveDateTime,
+) -> Vec<(String, Vec<Vec<String>>)> {
+    typed_sheets_m(f, settings, live, now)
+        .into_iter()
+        .map(|sheet| {
+            let mut rows = vec![sheet.header];
+            for row in &sheet.rows {
+                rows.push(row.iter().map(|cell| cell.text()).collect());
+            }
+            (sheet.name, rows)
+        })
+        .collect()
 }
 
 /// The row of `sheet` whose first cell is `item`.
@@ -534,6 +553,70 @@ fn sheets_have_the_viewer_titles() {
     );
     assert_eq!(days[1], ["2026-12-10 00:00:00", "0.3", "", "72", "15"]);
     assert_eq!(days.len(), 2);
+}
+
+#[test]
+fn cell_texts() {
+    assert_eq!(Cell::Empty.text(), "");
+    assert_eq!(Cell::Text("yes".to_string()).text(), "yes");
+    assert_eq!(Cell::Num(0.1 + 0.2).text(), "0.3");
+    assert_eq!(Cell::Num(-0.0125).text(), "-0.0125");
+    assert_eq!(Cell::Num(3.0).text(), "3");
+    assert_eq!(Cell::Num(f64::NAN).text(), "");
+    assert_eq!(Cell::Num(f64::INFINITY).text(), "");
+    assert_eq!(Cell::Time(at(9, 5, 7)).text(), "2026-12-10 09:05:07");
+}
+
+#[test]
+fn sheets_have_typed_cells_and_widths() {
+    let now = at(10, 30, 20);
+    let f = period_with_running(now);
+    let out = typed_sheets_m(&f, &Settings::default(), None, now);
+    let widths: Vec<&[f64]> = out.iter().map(|s| s.widths.as_slice()).collect();
+    let buckets: &[f64] = &[17.0, 13.0, 12.0, 9.0, 18.0];
+    assert_eq!(
+        widths,
+        [
+            &[28.0, 22.0, 34.0],
+            &[
+                17.0, 13.0, 12.0, 9.0, 16.0, 16.0, 14.0, 14.0, 9.0, 9.0, 10.0
+            ][..],
+            buckets,
+            buckets,
+            &[28.0, 48.0, 10.0],
+        ]
+    );
+    for sheet in &out {
+        assert_eq!(sheet.header.len(), sheet.widths.len(), "{}", sheet.name);
+        for row in &sheet.rows {
+            assert_eq!(row.len(), sheet.header.len(), "{}", sheet.name);
+        }
+    }
+
+    let text = |s: &str| Cell::Text(s.to_string());
+    let value = |sheet: &Sheet, item: &str| {
+        let row = sheet.rows.iter().find(|r| r[0].text() == item);
+        row.unwrap_or_else(|| panic!("no row {item:?}"))[1].clone()
+    };
+    let summary = &out[0];
+    assert_eq!(value(summary, "From"), Cell::Time(at(9, 30, 20)));
+    assert_eq!(value(summary, "Generated"), Cell::Time(now));
+    assert_eq!(value(summary, "Live time"), text("0:01:12"));
+    assert_eq!(value(summary, "Live time (s)"), Cell::Num(72.0));
+    assert_eq!(value(summary, "Minutes with data"), Cell::Num(2.0));
+    assert_eq!(value(summary, "Total mass"), Cell::Empty);
+
+    let first = &out[1].rows[0];
+    assert_eq!(first[0], Cell::Time(at(10, 15, 0)));
+    assert_eq!(first[1], Cell::Num(0.2));
+    assert_eq!(first[2], Cell::Empty);
+    assert_eq!(first[8..], [text("yes"), text("yes"), text("")]);
+    assert_eq!(out[2].rows[1][0], Cell::Time(at(10, 0, 0)));
+    assert_eq!(out[3].rows[0][0], Cell::Time(at(0, 0, 0)));
+
+    assert_eq!(value(&out[4], "Sensors"), Cell::Num(3.0));
+    assert_eq!(value(&out[4], "Resolution"), text("8x8"));
+    assert_eq!(value(&out[4], "Retention (days)"), Cell::Num(30.0));
 }
 
 #[test]

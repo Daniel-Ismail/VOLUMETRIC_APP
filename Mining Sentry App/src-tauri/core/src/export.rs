@@ -1,8 +1,9 @@
-//! The export window's figures and texts, and the tables written as CSV files: the period
-//! sheets (Summary, Minutes, Hours, Days, Settings), the spike statistics and the volume log.
+//! The export window's figures and texts, and the tables written as files: the period sheets
+//! (Summary, Minutes, Hours, Days, Settings) for the CSV files and the workbook, the spike
+//! statistics and the volume log.
 //!
 //! Nothing here reads a clock or writes a file: `now` and every row come in as arguments, and
-//! the tables come out as rows of text cells for the caller to write.
+//! the tables come out as rows of cells for the caller to write.
 
 use chrono::{NaiveDateTime, TimeDelta, Timelike};
 
@@ -369,17 +370,63 @@ pub struct SheetContext {
     pub export_dir: String,
 }
 
-/// A number cell: up to 15 significant digits, no exponent; empty when not finite.
-fn num(x: f64) -> String {
-    fmt_plain(x, CELL_DIGITS)
+/// A cell of a period sheet.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Cell {
+    Empty,
+    Text(String),
+    /// A number; one that is not finite is shown as an empty cell.
+    Num(f64),
+    Time(NaiveDateTime),
+}
+
+impl Cell {
+    /// The cell as a CSV file shows it: a number with up to 15 significant digits and no
+    /// exponent, a time to the second.
+    pub fn text(&self) -> String {
+        match self {
+            Cell::Empty => String::new(),
+            Cell::Text(text) => text.clone(),
+            Cell::Num(x) => fmt_plain(*x, CELL_DIGITS),
+            Cell::Time(t) => stamp(*t),
+        }
+    }
+}
+
+impl From<&str> for Cell {
+    fn from(text: &str) -> Self {
+        Cell::Text(text.to_string())
+    }
+}
+
+impl From<String> for Cell {
+    fn from(text: String) -> Self {
+        Cell::Text(text)
+    }
+}
+
+/// A table of a period export.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sheet {
+    pub name: String,
+    pub header: Vec<String>,
+    /// The rows under the header.
+    pub rows: Vec<Vec<Cell>>,
+    /// The width of each column in a workbook, in characters.
+    pub widths: Vec<f64>,
 }
 
 /// An optional number cell: empty for None.
-fn opt_num(x: Option<f64>) -> String {
-    x.map(num).unwrap_or_default()
+fn opt_num(x: Option<f64>) -> Cell {
+    x.map_or(Cell::Empty, Cell::Num)
 }
 
-/// A time cell.
+/// A count as a number cell.
+fn count(n: usize) -> Cell {
+    Cell::Num(n as f64)
+}
+
+/// A time as text.
 fn stamp(t: NaiveDateTime) -> String {
     t.format(CELL_STAMP).to_string()
 }
@@ -389,8 +436,8 @@ fn cells<const N: usize>(items: [&str; N]) -> Vec<String> {
     items.into_iter().map(str::to_string).collect()
 }
 
-/// The workbook's sheets of the period `f`, one table each (header row first), values in the
-/// display unit `unit` per time base `tb`: Summary, Minutes, Hours, Days and Settings.
+/// The workbook's sheets of the period `f`, one table each, values in the display unit `unit`
+/// per time base `tb`: Summary, Minutes, Hours, Days and Settings.
 /// `filter` and `ctx` give the Settings sheet what the settings file does not hold;
 /// `density` (kg/m³) is the one in force.
 ///
@@ -407,22 +454,22 @@ pub fn sheets(
     density: Option<f64>,
     live: Option<&LiveState>,
     now: NaiveDateTime,
-) -> Vec<(String, Vec<Vec<String>>)> {
+) -> Vec<Sheet> {
     let spec = unit.spec();
     let u = unit.name();
     let (vname, vper) = (spec.vol.0, spec.vol.1);
     let (mname, mper) = spec.mass;
     let flow_u = flow_unit(unit, tb);
     let spd_u = format!("{u}/{}", tb.name());
-    let vol = |mm3: f64| num(mm3 / vper);
+    let vol = |mm3: f64| Cell::Num(mm3 / vper);
     let mass_t = |t: Option<f64>| opt_num(t.map(|t| t * 1000.0 / mper));
-    let flow = |mm3s: f64| num(mm3s * tb.seconds() / vper);
+    let flow = |mm3s: f64| Cell::Num(mm3s * tb.seconds() / vper);
     let length = |mm: Option<f64>| opt_num(mm.filter(|v| v.is_finite()).map(|v| v / spec.f));
     let speed = |mms: f64| {
         if mms > 0.0 {
-            num(mms * tb.seconds() / spec.f)
+            Cell::Num(mms * tb.seconds() / spec.f)
         } else {
-            String::new()
+            Cell::Empty
         }
     };
     let t0 = f.t0.unwrap_or(f.t1);
@@ -430,22 +477,25 @@ pub fn sheets(
     let speed_in_use = match live {
         Some(l) => speed(l.speed_used_mms),
         None if settings.speed_mode == SpeedMode::Manual => speed(settings.speed_mms),
-        None => String::new(),
+        None => Cell::Empty,
     };
     let (measured, direction, direction_sub, centre) = match live {
         Some(l) => (
-            l.measured_mms.map(speed).unwrap_or_default(),
-            l.direction.clone(),
-            l.direction_sub.clone(),
+            l.measured_mms.map_or(Cell::Empty, speed),
+            l.direction.as_str().into(),
+            l.direction_sub.as_str().into(),
             length(Some(l.offset_mm)),
         ),
-        None => Default::default(),
+        None => (Cell::Empty, Cell::Empty, Cell::Empty, Cell::Empty),
     };
     let summary = vec![
-        cells(["Item", "Value", "Unit / note"]),
-        vec!["Period".into(), f.title.clone(), f.label.clone()],
-        vec!["From".into(), stamp(t0), String::new()],
-        vec!["To".into(), stamp(f.t1), String::new()],
+        vec![
+            "Period".into(),
+            f.title.as_str().into(),
+            f.label.as_str().into(),
+        ],
+        vec!["From".into(), Cell::Time(t0), Cell::Empty],
+        vec!["To".into(), Cell::Time(f.t1), Cell::Empty],
         vec!["Total volume".into(), vol(f.vol_mm3), vname.into()],
         vec![
             "Total mass".into(),
@@ -457,46 +507,56 @@ pub fn sheets(
             }
             .into(),
         ],
-        vec!["Live time".into(), fmt_hms(f.live_s), "h:mm:ss".into()],
-        vec!["Live time (s)".into(), num(f.live_s), "s".into()],
-        vec!["Mean flow".into(), flow(f.mean_flow_mm3s()), flow_u.clone()],
+        vec![
+            "Live time".into(),
+            fmt_hms(f.live_s).into(),
+            "h:mm:ss".into(),
+        ],
+        vec!["Live time (s)".into(), Cell::Num(f.live_s), "s".into()],
+        vec![
+            "Mean flow".into(),
+            flow(f.mean_flow_mm3s()),
+            flow_u.as_str().into(),
+        ],
         vec![
             "Peak flow (best minute)".into(),
             flow(f.peak_or_mean_mm3s()),
-            flow_u.clone(),
+            flow_u.as_str().into(),
         ],
-        vec![
-            "Minutes with data".into(),
-            f.minutes.to_string(),
-            "min".into(),
-        ],
+        vec!["Minutes with data".into(), count(f.minutes), "min".into()],
         vec![
             "Minutes with belt wander".into(),
-            f.wander_minutes.to_string(),
+            count(f.wander_minutes),
             format!(
                 "beyond {} {u}",
                 length_text(settings.track_max_mm, unit, None)
-            ),
+            )
+            .into(),
         ],
         vec![
             "Minutes with wobble".into(),
-            f.wobble_minutes.to_string(),
+            count(f.wobble_minutes),
             format!(
                 "over {} {u} peak to peak",
                 length_text(settings.track_wobble_mm, unit, None)
-            ),
+            )
+            .into(),
         ],
         vec![
             "Speed source".into(),
             settings.speed_mode.name().into(),
-            String::new(),
+            Cell::Empty,
         ],
         vec![
             "Belt speed (in use)".into(),
             speed_in_use.clone(),
-            spd_u.clone(),
+            spd_u.as_str().into(),
         ],
-        vec!["Measured speed (now)".into(), measured, spd_u.clone()],
+        vec![
+            "Measured speed (now)".into(),
+            measured,
+            spd_u.as_str().into(),
+        ],
         vec!["Direction (now)".into(), direction, direction_sub],
         vec!["Load centre (now)".into(), centre, u.into()],
         vec![
@@ -504,10 +564,10 @@ pub fn sheets(
             opt_num(density.map(|d| d / spec.dens.1)),
             spec.dens.0.into(),
         ],
-        vec!["Generated".into(), stamp(now), String::new()],
+        vec!["Generated".into(), Cell::Time(now), Cell::Empty],
     ];
 
-    let mut minutes = vec![vec![
+    let minutes_header = vec![
         "Minute".to_string(),
         format!("Volume ({vname})"),
         format!("Mass ({mname})"),
@@ -519,27 +579,28 @@ pub fn sheets(
         "Wander".to_string(),
         "Wobble".to_string(),
         "Note".to_string(),
-    ]];
+    ];
+    let mut minutes = Vec::with_capacity(f.rows.len());
     let last = f.rows.len().saturating_sub(1);
     for (i, r) in f.rows.iter().enumerate() {
         let live = r.live_s;
-        let yes = |flag: bool| if flag { "yes" } else { "" }.to_string();
+        let yes = |flag: bool| Cell::from(if flag { "yes" } else { "" });
         minutes.push(vec![
-            stamp(r.minute),
+            Cell::Time(r.minute),
             vol(r.vol_m3 * 1e9),
             mass_t(r.mass_t),
-            num(live),
+            Cell::Num(live),
             if live > 0.0 {
                 speed(r.speed_mms)
             } else {
-                String::new()
+                Cell::Empty
             },
             length(r.centre_mm),
             length(r.wander_mm),
             if live > 0.0 {
                 flow(r.vol_m3 * 1e9 / live)
             } else {
-                num(0.0)
+                Cell::Num(0.0)
             },
             yes(r.centre_mm.is_some_and(|c| c.abs() > settings.track_max_mm)),
             yes(r.wander_mm.is_some_and(|w| w > settings.track_wobble_mm)),
@@ -548,7 +609,7 @@ pub fn sheets(
             } else {
                 ""
             }
-            .to_string(),
+            .into(),
         ]);
     }
 
@@ -557,32 +618,36 @@ pub fn sheets(
         rows: f.rows.clone(),
         version: 0,
     };
-    let bucket_sheet = |kind: Bucket, what: &str| {
-        let sums = period_log.bucket_rows(t0, f.t1, kind);
-        let mut out = vec![vec![
+    let bucket_sheet = |kind: Bucket, name: &str, what: &str| Sheet {
+        name: name.to_string(),
+        header: vec![
             what.to_string(),
             format!("Volume ({vname})"),
             format!("Mass ({mname})"),
             "Live (s)".to_string(),
             format!("Mean flow ({flow_u})"),
-        ]];
-        for b in sums {
-            out.push(vec![
-                stamp(b.start),
-                vol(b.vol_m3 * 1e9),
-                mass_t(b.mass_t),
-                num(b.live_s),
-                if b.live_s > 0.0 {
-                    flow(b.vol_m3 * 1e9 / b.live_s)
-                } else {
-                    num(0.0)
-                },
-            ]);
-        }
-        out
+        ],
+        rows: period_log
+            .bucket_rows(t0, f.t1, kind)
+            .iter()
+            .map(|b| {
+                vec![
+                    Cell::Time(b.start),
+                    vol(b.vol_m3 * 1e9),
+                    mass_t(b.mass_t),
+                    Cell::Num(b.live_s),
+                    if b.live_s > 0.0 {
+                        flow(b.vol_m3 * 1e9 / b.live_s)
+                    } else {
+                        Cell::Num(0.0)
+                    },
+                ]
+            })
+            .collect(),
+        widths: vec![17.0, 13.0, 12.0, 9.0, 18.0],
     };
 
-    let len = |mm: f64| num(mm / spec.f);
+    let len = |mm: f64| Cell::Num(mm / spec.f);
     let tare_set: Vec<String> = {
         let mut res: Vec<usize> = settings
             .tare
@@ -611,18 +676,17 @@ pub fn sheets(
             length_text(hi, unit, None)
         )
     };
-    let text_row = |a: &str, b: String, c: &str| vec![a.to_string(), b, c.to_string()];
+    let row = |item: &str, value: Cell, unit: &str| vec![item.into(), value, unit.into()];
     let settings_rows = vec![
-        cells(["Setting", "Value", "Unit"]),
-        text_row("Belt height", len(settings.belt_height_mm), u),
-        text_row("Sensor spacing", len(settings.spacing_mm), u),
-        text_row("Sensors", ctx.n.to_string(), ""),
-        text_row("Resolution", format!("{0}x{0}", ctx.res), "zones"),
-        text_row("Mesh samples per zone", ctx.mesh.to_string(), ""),
-        text_row("Speed source", settings.speed_mode.name().into(), ""),
+        row("Belt height", len(settings.belt_height_mm), u),
+        row("Sensor spacing", len(settings.spacing_mm), u),
+        row("Sensors", count(ctx.n), ""),
+        row("Resolution", format!("{0}x{0}", ctx.res).into(), "zones"),
+        row("Mesh samples per zone", count(ctx.mesh), ""),
+        row("Speed source", settings.speed_mode.name().into(), ""),
         // The same speed as the Summary's (the viewer writes `speed_used()` in both).
-        text_row("Belt speed (in use)", speed_in_use, &spd_u),
-        text_row(
+        row("Belt speed (in use)", speed_in_use, &spd_u),
+        row(
             "Time base",
             match tb {
                 TimeBase::Min => "per minute",
@@ -631,45 +695,67 @@ pub fn sheets(
             .into(),
             "",
         ),
-        text_row(
+        row(
             "Density",
             opt_num(density.map(|d| d / spec.dens.1)),
             spec.dens.0,
         ),
-        text_row("Units", u.into(), ""),
-        text_row("Max wander", len(settings.track_max_mm), u),
-        text_row(
+        row("Units", u.into(), ""),
+        row("Max wander", len(settings.track_max_mm), u),
+        row(
             "Wobble limit (peak to peak)",
             len(settings.track_wobble_mm),
             u,
         ),
-        text_row("Load centre reference", len(settings.track_ref_mm), u),
-        text_row("Outlier filter", on_off(filter.on).into(), ""),
-        text_row("Max height", len(filter.max_height_mm), u),
-        text_row("Spike", len(filter.spike_mm), u),
-        text_row("Confirm frames", filter.confirm.to_string(), ""),
-        text_row(
+        row("Load centre reference", len(settings.track_ref_mm), u),
+        row("Outlier filter", on_off(filter.on).into(), ""),
+        row("Max height", len(filter.max_height_mm), u),
+        row("Spike", len(filter.spike_mm), u),
+        row("Confirm frames", Cell::Num(f64::from(filter.confirm)), ""),
+        row(
             "Fill",
-            format!("{}  {}", filter.fill.name(), filter.around),
+            format!("{}  {}", filter.fill.name(), filter.around).into(),
             "",
         ),
-        text_row("Tare", tare, ""),
-        text_row("Palette", settings.palette.name().into(), ""),
-        text_row("Colour range", colour_range, u),
-        text_row("Source", ctx.link.clone(), ""),
-        text_row("Settings file", ctx.settings_file.clone(), ""),
-        text_row("Volume log", ctx.volume_log.clone(), ""),
-        text_row("Export folder", ctx.export_dir.clone(), ""),
-        text_row("Theme", settings.theme.name().into(), ""),
-        text_row("Retention (days)", settings.retention_days.to_string(), ""),
+        row("Tare", tare.into(), ""),
+        row("Palette", settings.palette.name().into(), ""),
+        row("Colour range", colour_range.into(), u),
+        row("Source", ctx.link.as_str().into(), ""),
+        row("Settings file", ctx.settings_file.as_str().into(), ""),
+        row("Volume log", ctx.volume_log.as_str().into(), ""),
+        row("Export folder", ctx.export_dir.as_str().into(), ""),
+        row("Theme", settings.theme.name().into(), ""),
+        row(
+            "Retention (days)",
+            Cell::Num(f64::from(settings.retention_days)),
+            "",
+        ),
     ];
 
+    let header = |names: [&str; 3]| names.map(str::to_string).to_vec();
     vec![
-        ("Summary".to_string(), summary),
-        ("Minutes".to_string(), minutes),
-        ("Hours".to_string(), bucket_sheet(Bucket::Hour, "Hour")),
-        ("Days".to_string(), bucket_sheet(Bucket::Day, "Day")),
-        ("Settings".to_string(), settings_rows),
+        Sheet {
+            name: "Summary".to_string(),
+            header: header(["Item", "Value", "Unit / note"]),
+            rows: summary,
+            widths: vec![28.0, 22.0, 34.0],
+        },
+        Sheet {
+            name: "Minutes".to_string(),
+            header: minutes_header,
+            rows: minutes,
+            widths: vec![
+                17.0, 13.0, 12.0, 9.0, 16.0, 16.0, 14.0, 14.0, 9.0, 9.0, 10.0,
+            ],
+        },
+        bucket_sheet(Bucket::Hour, "Hours", "Hour"),
+        bucket_sheet(Bucket::Day, "Days", "Day"),
+        Sheet {
+            name: "Settings".to_string(),
+            header: header(["Setting", "Value", "Unit"]),
+            rows: settings_rows,
+            widths: vec![28.0, 48.0, 10.0],
+        },
     ]
 }
 

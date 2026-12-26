@@ -16,6 +16,7 @@ pub mod status;
 pub mod tare;
 pub mod track;
 pub mod units;
+pub mod workbook;
 
 /// Version of the core crate.
 pub fn version() -> &'static str {
