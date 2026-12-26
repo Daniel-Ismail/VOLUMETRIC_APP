@@ -15,6 +15,8 @@ import { useApp } from "../state/store";
 const FILL_ALPHA = "24";
 /** From this height on (px) the x axis carries its title. */
 const TITLE_FROM_PX = 200;
+/** Room above the plot (px): half the height of its highest label. */
+const TOP_PX = 8;
 
 /**
  * The profile in the display unit: the positions across the belt and the highest point of
@@ -45,6 +47,7 @@ function options(snap: Snapshot, unit: Unit, w: number, h: number): uPlot.Option
   return {
     width: w,
     height: h,
+    padding: [TOP_PX, null, null, null],
     legend: { show: false },
     cursor: { show: false },
     scales: {

@@ -12,12 +12,13 @@ import { View3DCard } from "./View3DCard";
 
 /**
  * The rows: figures, from above, profile, sensors, events. The 3D card stands beside the middle three.
- * The smallest profile leaves room for a tracking warning on the card above it.
+ * From above takes the height of its content and the profile the rest; only when that would make the profile
+ * the higher of the two do they share.
  */
 const GRID =
   "grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)] " +
-  "grid-rows-[max-content_minmax(min-content,2fr)_minmax(124px,1fr)_max-content_max-content] " +
-  "short:gap-y-2 short:grid-rows-[max-content_minmax(min-content,2fr)_minmax(104px,1fr)_max-content_max-content]";
+  "grid-rows-[max-content_minmax(min-content,1fr)_minmax(104px,1fr)_max-content_max-content] " +
+  "short:gap-y-2 short:grid-rows-[max-content_minmax(min-content,1fr)_minmax(104px,1fr)_max-content_max-content]";
 
 export function LivePage() {
   const maximised = useApp((s) => s.maximised.live !== undefined);

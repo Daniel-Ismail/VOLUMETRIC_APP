@@ -25,6 +25,8 @@ const MARGIN = { left: 56, right: 16, top: 8, bottom: 20 };
 
 /** From this height of the map on (px) its upright axis is named. */
 const AXIS_NAME_FROM_PX = 80;
+/** From this height of the map on (px) the sensors' centres are clear of the names and are marked. */
+const CENTRES_FROM_PX = 32;
 
 /** The palette in 256 steps as CSS colours, as the viewer's colour maps have them. */
 function lut(palette: PaletteName): string[] {
@@ -140,13 +142,15 @@ export function drawTopView(
     ctx.strokeRect(px(sx - half), py(half), 2 * half * kx, 2 * half * ky);
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(px(sx) - 4, py(0));
-    ctx.lineTo(px(sx) + 4, py(0));
-    ctx.moveTo(px(sx), py(0) - 4);
-    ctx.lineTo(px(sx), py(0) + 4);
-    ctx.stroke();
+    if (ph >= CENTRES_FROM_PX) {
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(px(sx) - 4, py(0));
+      ctx.lineTo(px(sx) + 4, py(0));
+      ctx.moveTo(px(sx), py(0) - 4);
+      ctx.lineTo(px(sx), py(0) + 4);
+      ctx.stroke();
+    }
     // The name has an outline: the load under it takes every colour of the palette.
     ctx.strokeStyle = themeColour("surface");
     ctx.lineWidth = 3;

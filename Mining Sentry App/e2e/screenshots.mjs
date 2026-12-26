@@ -4,7 +4,8 @@
 //
 // The page is served beforehand (`npm run build`, then `npx vite preview --port 4173`); this
 // script starts nothing. The files are named <theme>-<page>-<width>x<height>.png. It fails when
-// a request leaves the page's origin, the console reports an error or the Live page scrolls.
+// a request leaves the page's origin, the console reports an error, the Live page scrolls or its
+// profile is too low to read.
 
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -15,6 +16,10 @@ const { chromium } = require("playwright");
 
 const FULL = { width: 1440, height: 900 };
 const SMALLEST = { width: 1280, height: 720 };
+/** A full-HD screen at 125 % scaling. */
+const SCALED = { width: 1536, height: 864 };
+/** The least height of the profile's plot without a warning (px), by the height of the window. */
+const LEAST_PLOT = { 900: 80, 720: 40 };
 /** Long enough for the cards that ask once a second to show their data. */
 const SETTLE_MS = 2000;
 /** Long enough for the next snapshot, short enough that the warning's toast is still up. */
@@ -36,7 +41,7 @@ const origin = new URL(url).origin;
 const requests = new Set();
 const foreign = new Set();
 const errors = [];
-const scrolling = [];
+const misfits = [];
 
 /** Notes what `page` asks for and what goes wrong in it. */
 function watch(page) {
@@ -81,7 +86,12 @@ async function liveShot(at, name, settle) {
   await shot(at, name, settle);
   const over = await at.page.locator("main").evaluate((el) => el.scrollHeight - el.clientHeight);
   const { width, height } = at.page.viewportSize();
-  if (over > 0) scrolling.push(`${at.theme}-${name} at ${width}x${height}: ${over} px`);
+  const where = `${at.theme}-${name} at ${width}x${height}`;
+  if (over > 0) misfits.push(`${where} scrolls by ${over} px`);
+  const least = name === "live" ? LEAST_PLOT[height] : undefined;
+  if (least === undefined) return;
+  const plot = await at.page.getByRole("region", { name: "Profile across the belt" }).locator(".u-over").boundingBox();
+  if (plot.height < least) misfits.push(`${where}: the profile's plot is ${plot.height} px high, less than ${least}`);
 }
 
 /** The page as it opens; the Data page, which keeps its tab, on the first one. */
@@ -268,6 +278,10 @@ try {
     for (const title of titles) await plainPage(at, title);
     await wander(at);
 
+    await page.setViewportSize(SCALED);
+    await plainPage(at, "Live");
+    await wander(at);
+
     await page.setViewportSize(FULL);
     await wander(at);
     await noSpeed(at);
@@ -284,6 +298,6 @@ try {
 console.log(`${requests.size} addresses asked for, all told`);
 if (foreign.size) console.error(["requests outside the page's origin:", ...foreign].join("\n  "));
 if (errors.length) console.error(["errors:", ...errors].join("\n  "));
-if (scrolling.length) console.error(["the Live page scrolls:", ...scrolling].join("\n  "));
+if (misfits.length) console.error(["the Live page does not fit:", ...misfits].join("\n  "));
 if (failure) console.error(failure);
-process.exit(failure || scrolling.length || foreign.size || errors.length ? 1 : 0);
+process.exit(failure || misfits.length || foreign.size || errors.length ? 1 : 0);

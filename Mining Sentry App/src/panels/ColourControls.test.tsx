@@ -62,7 +62,7 @@ test("the row shows the palettes in their order, with the one in force", async (
   await renderWith({ palette: "CLASSIC" });
   const select = screen.getByRole("combobox", { name: "Palette" });
   expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual([
-    "THERMAL", "CLASSIC", "BLUE", "Auto (by theme)",
+    "THERMAL", "CLASSIC", "BLUE", "By theme",
   ]);
   expect(select).toHaveValue("CLASSIC");
 });

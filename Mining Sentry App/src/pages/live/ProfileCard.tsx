@@ -14,7 +14,7 @@ export function ProfileCard({ className = "" }: { className?: string }) {
       page="live"
       title="Profile across the belt"
       subtitle={unit && `max height, ${unit}`}
-      className={`short:gap-1 short:py-1.5 ${className}`}
+      className={`gap-1! py-1.5! ${className}`}
       actions={area && <span title="area under the profile" className="num text-xs text-muted">{area}</span>}
     >
       <Profile />

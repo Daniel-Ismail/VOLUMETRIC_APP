@@ -23,7 +23,7 @@ export function SensorsCard({ className = "" }: { className?: string }) {
       id="sensors"
       page="live"
       title="Sensors"
-      className={`short:gap-1 short:py-1.5 ${className}`}
+      className={`gap-1! py-1.5! ${className}`}
       bodyClassName="overflow-auto"
       actions={
         <Button variant="quiet" className="text-accent!" onClick={() => useApp.getState().setPage("sensors")}>
@@ -35,7 +35,7 @@ export function SensorsCard({ className = "" }: { className?: string }) {
         {snap?.sensors.map((s, i) => {
           const { text, tone } = sensorStatus(active, snap.aside, i + 1, s.age_s !== null);
           return (
-            <li key={i} className="flex h-8 items-center gap-2 text-sm short:h-6.5">
+            <li key={i} className="flex h-7 items-center gap-2 text-sm short:h-6.5">
               <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-sm ${SENSOR_FILL[i % SENSOR_FILL.length]}`} />
               <span className="w-6 shrink-0 font-semibold">{`S${i + 1}`}</span>
               <span className="min-w-0 flex-1 truncate text-muted">{rowText(s, snap.aside[i])}</span>

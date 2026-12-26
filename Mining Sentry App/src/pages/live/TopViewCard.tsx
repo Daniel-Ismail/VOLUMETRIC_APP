@@ -34,13 +34,13 @@ export function TopViewCard({ className = "" }: { className?: string }) {
       page="live"
       title="From above"
       warning={warningOf(active ?? [], ["wander", "wobble"])}
-      className={`short:gap-1 short:py-1.5 ${className}`}
+      className={`gap-1! py-1.5! ${className}`}
       bodyClassName="gap-1!"
     >
       <ColourBar />
       <ColourControls />
       {/* The map keeps a height of its own when the gauge under it leaves little room. */}
-      <div className="flex min-h-12 flex-1 flex-col">
+      <div className="flex min-h-16 flex-1 flex-col short:min-h-12">
         <TopViewMap />
       </div>
       {track && <Tracking track={track} />}

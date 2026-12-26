@@ -9,10 +9,10 @@ import { fixtureSnapshot, mockSettings } from "./testing";
 const strokeStyles: string[] = [];
 
 /** A 2D context that records the calls made on it. */
-function recordingContext() {
+function recordingContext(height = 400) {
   const calls: { name: string; args: unknown[] }[] = [];
   const target: Record<string | symbol, unknown> = {
-    canvas: { width: 600, height: 400 },
+    canvas: { width: 600, height },
     measureText: (text: string) => ({ width: 6 * text.length }),
   };
   const ctx = new Proxy(target, {
@@ -53,6 +53,24 @@ test("drawTopView paints without throwing", () => {
   expect(named("fillText").map((c) => c.args[0])).toEqual(
     expect.arrayContaining(["S1", "S2", "S3"]),
   );
+});
+
+test.each([
+  [400, 3],
+  [64, 3],
+  [48, 0],
+])("on a map %i px high %i sensor centres are marked", (height, marks) => {
+  const { ctx, named } = recordingContext(height);
+  drawTopView(ctx, fixtureSnapshot(), "THERMAL", 0, 800, "mm", "dark");
+  // A mark's level stroke is 8 px long.
+  const starts = named("moveTo").map((c) => c.args as number[]);
+  const level = named("lineTo").filter((c, i) => {
+    const [x, y] = c.args as number[];
+    return y === starts[i][1] && Math.abs(x - starts[i][0] - 8) < 1e-6;
+  });
+  expect(level).toHaveLength(marks);
+  // The names stay.
+  expect(named("fillText").map((c) => c.args[0])).toEqual(expect.arrayContaining(["S1", "S2", "S3"]));
 });
 
 test("drawTopView outlines the blocked zones", () => {
