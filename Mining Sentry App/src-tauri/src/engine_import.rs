@@ -29,7 +29,7 @@ impl Engine {
     /// value checked and followed as a settings patch, the tare per resolution where it is of
     /// this number of sensors. What is not taken stays as it was and is told in the log, a
     /// tare also in the tare terminal. The file is saved once; the reply counts the settings
-    /// taken and names the resolutions of the tare.
+    /// taken and names the resolutions of the tare, taken or not.
     pub(crate) fn import_viewer_settings(
         &mut self,
         path: &str,
@@ -58,14 +58,15 @@ impl Engine {
         if !taken.is_empty() {
             self.settings.tare = self.pipe.tare.to_json();
         }
+        let n = self.pipe.n;
         for key in tare.as_object().into_iter().flat_map(|t| t.keys()) {
             if key.trim().parse().is_ok_and(|res| taken.contains(&res)) {
                 continue;
             }
-            let line = format!(
-                "! tare {key}x{key} of {name} skipped: it does not fit {} sensors",
-                self.pipe.n
-            );
+            reply.push_str(&format!(
+                " · tare {key}x{key} skipped: does not fit {n} sensors"
+            ));
+            let line = format!("! tare {key}x{key} of {name} skipped: does not fit {n} sensors");
             self.log.warn(&line);
             self.tare_line(&line, wall);
         }
@@ -77,7 +78,8 @@ impl Engine {
     }
 
     /// Adds the minutes of the viewer's volume log at `path` that are not stored yet to the
-    /// database and, unless a simulated source runs, to the volume history; a minute already
+    /// database and, unless a simulated source runs, to the volume history and the counted
+    /// total, which is then the one the next connect reads from the database; a minute already
     /// stored stays as it is.
     pub(crate) fn import_viewer_history(
         &mut self,
@@ -86,6 +88,9 @@ impl Engine {
     ) -> Result<String, String> {
         let (name, text) = read_file(path)?;
         let (mut rows, skipped) = minutes_from_viewer_csv(&text);
+        if rows.is_empty() && skipped > 0 {
+            return Err(format!("{name}: not a volume history"));
+        }
         let found = rows.len();
         // The minutes go to the database whatever the source: they are real ones.
         let Some(db) = self.db.as_ref().filter(|_| self.store_serial.is_enabled()) else {
@@ -106,11 +111,20 @@ impl Engine {
         }
         let added = rows.len();
         if added > 0 {
-            self.store_serial
-                .send(StoreMsg::ImportMinutes(rows.clone()));
             if !self.simulated() {
-                self.vlog.load(rows, wall);
+                if let Some(since) = self.settings.total_since {
+                    let (m3, live_s) = db
+                        .sum_change(since, &rows)
+                        .map_err(|e| format!("could not read the total: {e}"))?;
+                    let it = &mut self.pipe.integrator;
+                    let before = it.total_mm3;
+                    it.restore(before + m3 * 1e9, it.total_live_s + live_s, since);
+                    // No second's row carries the imported volume.
+                    self.last_total_mm3 += it.total_mm3 - before;
+                }
+                self.vlog.load(rows.clone(), wall);
             }
+            self.store_serial.send(StoreMsg::ImportMinutes(rows));
         }
         let reply = format!(
             "added {added} minutes · {} already stored · {skipped} lines skipped",

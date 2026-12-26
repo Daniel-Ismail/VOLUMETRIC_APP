@@ -31,7 +31,8 @@ pub const VIEWER_KEYS: [&str; 20] = [
 ];
 
 /// The [`VIEWER_KEYS`] of the viewer's settings file `text`, their values as they stand there;
-/// other keys are left out. An error for a text that is not a JSON object.
+/// other keys are left out. An error for a text that is not a JSON object with at least one of
+/// them.
 pub fn settings_patch_from_viewer(text: &str) -> Result<Value, String> {
     let file: Value =
         serde_json::from_str(text).map_err(|e| format!("not a settings file ({e})"))?;
@@ -42,6 +43,9 @@ pub fn settings_patch_from_viewer(text: &str) -> Result<Value, String> {
         .into_iter()
         .filter(|(key, _)| VIEWER_KEYS.contains(&key.as_str()))
         .collect();
+    if patch.is_empty() {
+        return Err("not a settings file".to_string());
+    }
     Ok(Value::Object(patch))
 }
 

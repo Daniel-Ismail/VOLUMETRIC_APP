@@ -1741,7 +1741,10 @@ fn a_viewer_tare_of_another_sensor_count_is_left_out() {
     let reply = ask(&mut engine, 10.0, wall, |tx| {
         EngineCmd::ImportViewerSettings(path, tx)
     });
-    assert_eq!(reply, Ok("took 3 settings".to_string()));
+    assert_eq!(
+        reply,
+        Ok("took 3 settings · tare 8x8 skipped: does not fit 3 sensors".to_string())
+    );
     assert_eq!(engine.pipeline().tare.to_json(), tare);
     let saved = load_settings(&paths_in(&dir.0).settings_path()).0;
     assert_eq!(saved.tare, tare);
@@ -1749,7 +1752,7 @@ fn a_viewer_tare_of_another_sensor_count_is_left_out() {
     let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
     assert_eq!(
         tare_log(&head).last().unwrap(),
-        "10:00:00  ! tare 8x8 of mining_sentry.json skipped: it does not fit 3 sensors"
+        "10:00:00  ! tare 8x8 of mining_sentry.json skipped: does not fit 3 sensors"
     );
 }
 
@@ -1765,7 +1768,7 @@ fn a_file_that_is_no_settings_file_changes_nothing() {
         let path = path.display().to_string();
         move |tx| EngineCmd::ImportViewerSettings(path, tx)
     };
-    for text in ["not json", "[1,2]", ""] {
+    for text in ["not json", "[1,2]", "", r#"{"window": [1, 2]}"#] {
         fs::write(&path, text).unwrap();
         let error = ask(&mut engine, 10.0, wall, import(&path)).unwrap_err();
         assert!(
@@ -1884,4 +1887,164 @@ fn history_is_not_imported_without_a_database() {
         Err("the database is not open: nothing is imported".to_string())
     );
     assert!(engine.volume_log().rows.is_empty());
+}
+
+/// The total (mm³) and its live seconds.
+fn counted(engine: &Engine) -> (f64, f64) {
+    let total = &engine.pipeline().integrator;
+    (total.total_mm3, total.total_live_s)
+}
+
+/// Imports a volume log of these minutes, 2 m³ and 60 s each, over a serial source with a
+/// total since `since` and `stored_before` in the database; the total before and
+/// after the import, and after the next connect.
+fn totals_around_an_import(
+    name: &str,
+    since: NaiveDateTime,
+    stored_before: &[StoreMsg],
+    minutes: &[NaiveDateTime],
+) -> [(f64, f64); 3] {
+    let dir = scratch(name);
+    let mut db = Store::open(&paths_in(&dir.0).db_path()).unwrap();
+    db.apply(stored_before).unwrap();
+    drop(db);
+    let settings = Settings {
+        total_since: Some(since),
+        ..Settings::default()
+    };
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    let wall = at(10, 0, 0);
+    engine.command(EngineCmd::Connect(serial_spec()), 10.0, wall);
+    let before = counted(&engine);
+    let path = dir.0.join("mining_sentry_volume.csv");
+    let lines: Vec<String> = minutes
+        .iter()
+        .map(|m| m.format("%Y-%m-%dT%H:%M,2,60,,500,,\r\n").to_string())
+        .collect();
+    fs::write(&path, lines.concat()).unwrap();
+    let path = path.display().to_string();
+    ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ImportViewerHistory(path, tx)
+    })
+    .unwrap();
+    let after = counted(&engine);
+    engine.command(EngineCmd::Connect(serial_spec()), 11.0, wall);
+    let again = counted(&engine);
+    assert!((after.0 - again.0).abs() < 1.0, "{after:?}, then {again:?}");
+    assert_eq!(after.1, again.1);
+    // The next second does not carry the imported volume.
+    engine.tick(12.0, at(10, 0, 2));
+    let vol = "SELECT CAST(vol_mm3 AS TEXT) FROM seconds WHERE t >= '2026-12-24 10:00:00'";
+    stored(&dir.0, &store, vol, &[Some("0.0")]);
+    engine.command(EngineCmd::Stop, 13.0, at(10, 0, 3));
+    store.flush_and_stop();
+    [before, after, again]
+}
+
+/// A stored second that counted 1 m³.
+fn counted_second(t_wall: NaiveDateTime) -> StoreMsg {
+    StoreMsg::Second(SecondRow {
+        t_wall,
+        flow_mm3s: 1e9,
+        speed_mms: 500.0,
+        vol_mm3: 1e9,
+        live: true,
+        centre_mm: None,
+        peak_mm: None,
+        mean_mm: None,
+        occ_pct: None,
+        load_mm3: None,
+        warn: String::new(),
+    })
+}
+
+#[test]
+fn imported_minutes_join_the_total_at_once() {
+    // The minute of the start has no seconds: it counts whole, the one before not at all.
+    let minutes = [at(9, 29, 0), at(9, 30, 0), at(9, 31, 0)];
+    let [before, after, _] = totals_around_an_import("import-total", at(9, 30, 20), &[], &minutes);
+    assert_eq!(before, (0.0, 0.0));
+    assert!((after.0 - 4e9).abs() < 1.0, "{after:?}");
+    assert_eq!(after.1, 120.0);
+
+    // It has seconds: they stand for it.
+    let seconds = [counted_second(at(9, 30, 40))];
+    let [before, after, _] =
+        totals_around_an_import("import-total-seconds", at(9, 30, 20), &seconds, &minutes);
+    assert!((before.0 - 1e9).abs() < 1.0, "{before:?}");
+    assert!((after.0 - 3e9).abs() < 1.0, "{after:?}");
+    assert_eq!(after.1, 61.0);
+}
+
+#[test]
+fn an_import_after_the_last_stored_minute_agrees_with_the_next_connect() {
+    // Seconds after the last stored minute count until a later minute is stored.
+    let before = [
+        StoreMsg::Minute {
+            row: minute_row(at(9, 10, 0), 1.0),
+            warn_s: 0,
+        },
+        counted_second(at(9, 11, 5)),
+    ];
+    let minutes = [at(9, 20, 0)];
+    let [before, after, _] =
+        totals_around_an_import("import-total-open", at(9, 0, 0), &before, &minutes);
+    assert!((before.0 - 2e9).abs() < 1.0, "{before:?}");
+    assert!((after.0 - 3e9).abs() < 1.0, "{after:?}");
+}
+
+#[test]
+fn imported_minutes_before_the_total_change_nothing_in_it() {
+    let stored = [counted_second(at(9, 45, 0))];
+    let minutes = [at(8, 0, 0), at(9, 39, 0)];
+    let [before, after, _] =
+        totals_around_an_import("import-total-older", at(9, 40, 0), &stored, &minutes);
+    assert_eq!(before, (1e9, 1.0));
+    assert_eq!(after, before);
+}
+
+#[test]
+fn an_import_leaves_the_simulated_total_alone() {
+    let dir = scratch("import-total-demo");
+    let settings = Settings {
+        total_since: Some(at(9, 0, 0)),
+        ..Settings::default()
+    };
+    let (mut engine, store) = stored_engine(&dir.0, settings);
+    let wall = at(10, 0, 0);
+    engine.command(EngineCmd::Connect(SourceSpec::Demo), 10.0, wall);
+    let before = counted(&engine);
+    let path = viewer_history(&dir.0);
+    ask(&mut engine, 10.0, wall, |tx| {
+        EngineCmd::ImportViewerHistory(path, tx)
+    })
+    .unwrap();
+    assert_eq!(counted(&engine), before);
+    engine.command(EngineCmd::Stop, 11.0, wall);
+    store.flush_and_stop();
+}
+
+#[test]
+fn a_file_without_a_minute_is_no_volume_history() {
+    let dir = scratch("import-no-history");
+    let (mut engine, store) = stored_engine(&dir.0, Settings::default());
+    let path = dir.0.join("tof_rec_frames.csv");
+    let mut import = |text: &str| {
+        fs::write(&path, text).unwrap();
+        let path = path.display().to_string();
+        ask(&mut engine, 10.0, at(10, 0, 0), |tx| {
+            EngineCmd::ImportViewerHistory(path, tx)
+        })
+    };
+    assert_eq!(
+        import("time,t_s,sensor\r\n10:00,1,1\r\n"),
+        Err("tof_rec_frames.csv: not a volume history".to_string())
+    );
+    assert_eq!(
+        import("minute,vol_m3,live_s,mass_t,speed_mms,centre_mm,wander_mm\r\n"),
+        Ok("added 0 minutes · 0 already stored · 0 lines skipped".to_string())
+    );
+    let (head, _) = decode(&engine.encode(10.0, at(10, 0, 0))).unwrap();
+    assert_eq!(recent(&head).len(), 1, "no event for the refused file");
+    store.flush_and_stop();
 }

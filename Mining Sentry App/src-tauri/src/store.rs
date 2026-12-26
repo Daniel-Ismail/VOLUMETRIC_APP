@@ -356,6 +356,43 @@ impl Store {
         Ok((rows_m3 + secs_mm3 * 1e-9, rows_live + secs_live as f64))
     }
 
+    /// What storing `rows`, minutes that have no stored row yet, adds to
+    /// [`Store::sum_since`] of `since`: the volume (m³) and the counted seconds of the later
+    /// minutes, and of the minute of `since` when it has no seconds; less the seconds after the
+    /// last stored row that `rows` reach past, as these count no longer.
+    pub fn sum_change(
+        &self,
+        since: NaiveDateTime,
+        rows: &[MinuteRow],
+    ) -> rusqlite::Result<(f64, f64)> {
+        let Some(newest) = rows.iter().map(|r| r.minute).max() else {
+            return Ok((0.0, 0.0));
+        };
+        let text = |t: NaiveDateTime| t.format(MINUTE_FORMAT).to_string();
+        let minute = text(since);
+        let has_seconds: bool = self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM seconds WHERE t >= ?1 || ':00' AND t <= ?1 || ':59')",
+            params![minute],
+            |r| r.get(0),
+        )?;
+        let (secs_mm3, secs_live): (f64, i64) = self.conn.query_row(
+            "SELECT COALESCE(SUM(vol_mm3), 0.0), COALESCE(SUM(live), 0)
+             FROM seconds WHERE t >= ?2 AND substr(t, 1, 16) <> ?1 AND substr(t, 1, 16) <= ?3
+                 AND substr(t, 1, 16) > (SELECT COALESCE(MAX(minute), '') FROM minutes)",
+            params![minute, since.format(TIME_FORMAT).to_string(), text(newest)],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let mut change = (-secs_mm3 * 1e-9, -(secs_live as f64));
+        for row in rows {
+            let at = text(row.minute);
+            if at > minute || (at == minute && !has_seconds) {
+                change.0 += row.vol_m3;
+                change.1 += row.live_s;
+            }
+        }
+        Ok(change)
+    }
+
     /// Every recording, ascending by id.
     pub fn recordings(&self) -> rusqlite::Result<Vec<RecordingRow>> {
         let mut stmt = self.conn.prepare(

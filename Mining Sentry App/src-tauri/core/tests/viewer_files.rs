@@ -58,7 +58,15 @@ fn viewer_settings_become_a_patch() {
 
 #[test]
 fn garbage_is_refused() {
-    for text in ["not json", "[1,2]", "", "12", "null"] {
+    for text in [
+        "not json",
+        "[1,2]",
+        "",
+        "12",
+        "null",
+        "{}",
+        r#"{"window": 1}"#,
+    ] {
         let error = settings_patch_from_viewer(text).unwrap_err();
         assert!(error.starts_with("not a settings file"), "{text}: {error}");
     }
