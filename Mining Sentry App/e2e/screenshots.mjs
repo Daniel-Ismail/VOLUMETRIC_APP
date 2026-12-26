@@ -152,17 +152,17 @@ async function rawValues(at) {
   await raw.click();
 }
 
-/** The 3D view of the Live page turned with the mouse, then back in its first view. */
-async function turned3D(at) {
+/** The 3D view of the Live page after a drag of `dx`, `dy` px, then back in its first view. */
+async function turned3D(at, name, dx, dy) {
   const { page } = at;
   await open(at, "Live");
   const box = await page.locator("canvas[data-snapshot]").boundingBox();
   const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.mouse.move(x - 300, y + 80, { steps: 12 });
+  await page.mouse.move(x + dx, y + dy, { steps: 12 });
   await page.mouse.up();
-  await shot(at, "3d-turned");
+  await shot(at, name);
   await button(page, "Reset view").click();
 }
 
@@ -223,7 +223,8 @@ try {
       else await plainPage(at, title);
     }
     for (const title of ["Sensors", "History", "Alerts", "Settings"]) await pageEnd(at, title);
-    await turned3D(at);
+    await turned3D(at, "3d-turned", -300, 80);
+    await turned3D(at, "3d-sideways", -300, 0);
     await rawValues(at);
     await tareSheet(at);
     await connectionSheet(at);

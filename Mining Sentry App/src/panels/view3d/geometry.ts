@@ -13,6 +13,9 @@ const FLOOR_MARGIN_ALONG_MM = 40;
 /** The rails along both sides of the floor are so wide (mm). */
 export const RAIL_WIDTH_MM = 20;
 
+/** A point of the scene (mm). */
+export type Point = [x: number, y: number, z: number];
+
 /** The size of the scene (mm): the floor across and along the belt, and the belt height. */
 export interface Extent {
   w: number;
@@ -27,6 +30,18 @@ export function floorExtent(sx: number[], half_mm: number, ys: Float32Array, h_m
     l: ys[ys.length - 1] - ys[0] + 2 * FLOOR_MARGIN_ALONG_MM,
     h: h_mm,
   };
+}
+
+/** Half a sensor body's side: a share of half the footprint, but at least so much (mm). */
+const BODY_SHARE = 0.08;
+const BODY_LEAST_MM = 25;
+/** A body's height as a share of its side. */
+const BODY_HEIGHT = 0.3;
+
+/** The size of a sensor's body over a footprint of ±`half` (mm). */
+export function bodySize(half: number): { side: number; height: number } {
+  const side = 2 * Math.max(BODY_LEAST_MM, BODY_SHARE * half);
+  return { side, height: BODY_HEIGHT * side };
 }
 
 /** Writes every mesh point into `positions`; a point that is not covered lies on the floor. */

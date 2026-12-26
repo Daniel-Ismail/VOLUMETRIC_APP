@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState, type ReactNode } from "react";
 import { act, render, screen } from "@testing-library/react";
-import { Box3, PerspectiveCamera, Sprite, Vector3, type Object3D, type Scene, type SpriteMaterial } from "three";
+import { Box3, PerspectiveCamera, Sprite, Vector3, type Mesh, type Object3D, type Scene, type SpriteMaterial } from "three";
 import type { Snapshot } from "../backend/types";
 import { useApp } from "../state/store";
 import { fixtureSnapshot } from "./testing";
@@ -178,27 +178,34 @@ test("a rail runs along either side of the floor, from its slab to 20 mm over th
   }
 });
 
-test("seen from above the height keeps only its title, seen from the side the floor's labels stand under it", () => {
+test("seen from above the height keeps numbers, seen from the side the floor's labels stand under it", () => {
   const object = showScene();
-  const anchors = () => ["across-title", "travel-title", "height-title"].map((n) => (object(n) as Sprite).center.toArray());
-  const count = () => {
-    let labels = 0;
-    three.scene!.traverse((o) => void (labels += o instanceof Sprite ? 1 : 0));
-    return labels;
-  };
+  const anchor = (name: string) => (object(name) as Sprite).center.toArray();
   const stand = (x: number, y: number, z: number) => {
     three.camera.position.set(x, y, z);
     three.orbit.update();
     act(() => three.controls.onChange());
   };
-  expect(anchors()).toEqual([[1, 0.5], [0, 0.5], [-0.12, 0.5]]);
-  const all = count();
+  expect(["across-title", "travel-title", "height-title"].map(anchor)).toEqual([[1, 0.5], [0, 0.5], [-0.12, 0.5]]);
+  expect(object("height-100")).toBeDefined();
   stand(100, -200, 4000);
-  // 0 to 800 mm in steps of 100.
-  expect(count()).toBe(all - 9);
-  expect(anchors()[2]).toEqual([1.12, 0.5]);
+  expect(object("height-0")).toBeDefined();
+  expect(object("height-100")).toBeUndefined();
   stand(2500, -2500, 500);
-  expect(anchors()).toEqual([[1, 2.1], [0, 2.1], [-0.12, 0.5]]);
+  expect(anchor("across-title")).toEqual([1, 2.1]);
+  expect(object("height-100")).toBeDefined();
+});
+
+test("the arrowhead has bounds of its own at every place of its axis", () => {
+  const object = showScene();
+  const arrow = () => (object("travel-arrow") as Mesh).geometry;
+  // The renderer works the bounds out once and keeps them with the geometry.
+  arrow().computeBoundingSphere();
+  expect(arrow().boundingSphere!.center.x).toBeGreaterThan(0);
+  turnTo(-137);
+  const { boundingSphere } = arrow();
+  if (boundingSphere) expect(boundingSphere.center.x).toBeLessThan(0);
+  expect(arrow().attributes.position.getX(2)).toBeLessThan(0);
 });
 
 test("the gap between an axis and its title keeps its size on the screen as the view zooms", () => {

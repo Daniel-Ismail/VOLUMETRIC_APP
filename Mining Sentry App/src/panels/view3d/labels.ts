@@ -1,6 +1,7 @@
 // Texts of the 3D scene, drawn on canvases of their own in the page's font.
 
 import { CanvasTexture, NoColorSpace, SpriteMaterial } from "three";
+import { chartFont } from "../../lib/chartAxes";
 
 /** Canvas pixels per pixel of the text. */
 const LABEL_DPR = 2;
@@ -38,6 +39,28 @@ export interface LabelTexture {
 }
 
 const cache = new Map<string, LabelTexture>();
+const sizes = new Map<string, { width: number; height: number }>();
+let measuring: CanvasRenderingContext2D | null | undefined;
+
+/** The width of `text` in `font` (of `px` pixels); an estimate where it cannot be measured. */
+function textWidth(ctx: CanvasRenderingContext2D | null, text: string, px: number, font: string): number {
+  if (!ctx) return text.length * CHAR_WIDTH * px;
+  ctx.font = font;
+  return ctx.measureText(text).width;
+}
+
+/** The size on the screen (px) of a label in the page's font of `px` pixels, with its outline if it has one. */
+export function labelSize(text: string, px: number, bold: boolean, halo = false): { width: number; height: number } {
+  const key = `${text}|${px}|${bold}|${halo}`;
+  let size = sizes.get(key);
+  if (!size) {
+    if (measuring === undefined) measuring = document.createElement("canvas").getContext("2d");
+    const width = textWidth(measuring, text, px, chartFont(px, bold)) + (halo ? 2 * HALO * px : 0);
+    size = { width, height: px * LINE_HEIGHT };
+    sizes.set(key, size);
+  }
+  return size;
+}
 
 /**
  * `text` in `colour` and `font` (of `px` pixels) on a canvas that fits it; drawn once and kept.
@@ -50,11 +73,7 @@ export function labelTexture(text: string, px: number, colour: string, font: str
 
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
-  let width = text.length * CHAR_WIDTH * px;
-  if (ctx) {
-    ctx.font = font;
-    width = ctx.measureText(text).width;
-  }
+  let width = textWidth(ctx, text, px, font);
   const pad = halo ? HALO * px : 0;
   width += 2 * pad;
   const height = px * LINE_HEIGHT;
@@ -109,7 +128,8 @@ export function labelMaterial(map: CanvasTexture): SpriteMaterial {
   return material;
 }
 
-/** Forgets every drawn text, for when the font has changed. */
+/** Forgets every drawn text and its size, for when the font has changed. */
 export function clearLabelCache(): void {
   cache.clear();
+  sizes.clear();
 }

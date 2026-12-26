@@ -1,4 +1,4 @@
-import { axisPlacement, labelSteps, type Placement, type ProjectedCorner } from "./placement";
+import { axisPlaces, axisPlacement, labelSteps, type Placement, type ProjectedCorner } from "./placement";
 
 /** The corners (−1, −1), (1, −1), (1, 1) and (−1, 1) at the given places on the screen. */
 function corners(...at: [sx: number, sy: number][]): ProjectedCorner[] {
@@ -65,15 +65,21 @@ test("labels move apart on an axis that looks short", () => {
   const extent = { w: 1200, l: 800, h: 800 };
   const { acrossY, alongX, heightCorner } = axisPlacement(FRONT_RIGHT);
   const placement = { acrossY, alongX, heightCorner };
-  const raised = (px: number) => FRONT_RIGHT.map((c) => ({ ...c, sy: c.sy - px }));
-  // 120 px for eight steps leave each label its line.
-  expect(labelSteps(placement, FRONT_RIGHT, raised(120), extent)).toEqual({ across: 200, along: 200, up: 100 });
-  expect(labelSteps(placement, FRONT_RIGHT, raised(119), extent).up).toBe(200);
-  expect(labelSteps(placement, FRONT_RIGHT, raised(20), extent).up).toBe(1000);
-  // From far above the top of the height axis lies beside its foot.
-  const leaning = raised(100).map((c) => ({ ...c, sx: c.sx - 51 }));
-  expect(labelSteps(placement, FRONT_RIGHT, leaning, extent).up).toBeNull();
+  expect(labelSteps(placement, FRONT_RIGHT, extent)).toEqual({ across: 200, along: 200 });
   // Side by side a label needs more room than one above the other.
   const flat = corners([100, 300], [190, 300], [190, 210], [100, 210]);
-  expect(labelSteps(placement, flat, raised(120), extent)).toMatchObject({ across: 400, along: 200 });
+  expect(labelSteps(placement, flat, extent)).toEqual({ across: 400, along: 200 });
+});
+
+test("the height axis rises from the end of a floor axis at its corner, else from the corner itself", () => {
+  const extent = { w: 1200, l: 800, h: 800 };
+  const foot = (acrossY: -1 | 1, alongX: -1 | 1, x: -1 | 1, y: -1 | 1) => {
+    const { front, side, hx, hy } = axisPlaces(extent, { acrossY, alongX, heightCorner: { x, y } }, 2);
+    return { front, side, at: [hx, hy] };
+  };
+  // 7 px beside the floor, and beyond the rail of 20 mm.
+  expect(foot(-1, 1, -1, -1)).toEqual({ front: -414, side: 634, at: [-600, -414] });
+  expect(foot(-1, -1, -1, 1)).toEqual({ front: -414, side: -634, at: [-634, 400] });
+  // Straight from above the corner may touch neither axis for a moment.
+  expect(foot(-1, 1, -1, 1).at).toEqual([-600, 400]);
 });
