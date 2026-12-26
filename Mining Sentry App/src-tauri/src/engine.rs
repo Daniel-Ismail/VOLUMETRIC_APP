@@ -45,6 +45,7 @@ use crate::args::Args;
 use crate::engine_data::local_ms;
 use crate::engine_rec::Recording;
 use crate::engine_source::not_connected;
+use crate::exports::ReportJob;
 use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::settings_file::save_settings;
@@ -150,8 +151,10 @@ pub enum EngineCmd {
     ExportCsv(String, Sender<Result<Vec<String>, String>>),
     /// The five sheets of the period as one Excel workbook; the reply is its path.
     ExportWorkbook(String, Sender<Result<String, String>>),
-    /// The throughput report of the period; the reply lists the paths of the PDF and the PNG.
-    ExportReport(String, Sender<Result<Vec<String>, String>>),
+    /// The throughput report of the period, for the caller to render and write.
+    ExportReport(String, Sender<Result<ReportJob, String>>),
+    /// The files of a report are written; its PDF is this one.
+    ReportWritten(PathBuf),
     ExportSpikeCsv(Sender<Result<String, String>>),
     ExportVolumeCsv(Sender<Result<String, String>>),
     RecordingStart(Sender<Result<String, String>>),
@@ -1051,6 +1054,7 @@ impl Engine {
             EngineCmd::ExportReport(period, reply) => {
                 let _ = reply.send(self.export_report(&period, now, wall));
             }
+            EngineCmd::ReportWritten(pdf) => self.report_written(&pdf, wall),
             EngineCmd::ExportSpikeCsv(reply) => {
                 let _ = reply.send(self.export_spike_csv(wall));
             }

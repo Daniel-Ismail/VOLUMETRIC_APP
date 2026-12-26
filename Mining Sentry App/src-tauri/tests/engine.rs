@@ -13,6 +13,7 @@ use mining_sentry_core::settings::{Palette, Settings, SpeedMode};
 use mining_sentry_core::tare::TestMode;
 use mining_sentry_lib::args::Args;
 use mining_sentry_lib::engine::{Engine, EngineCmd, EngineHandle, SourceSpec};
+use mining_sentry_lib::exports::{ReportJob, write_report};
 use mining_sentry_lib::logging::Logger;
 use mining_sentry_lib::paths::AppPaths;
 use mining_sentry_lib::settings_file::load_settings;
@@ -239,30 +240,74 @@ fn export_workbook_writes_a_file() {
     assert_eq!(refused, Err("no such period: year".to_string()));
 }
 
-#[test]
-fn export_report_writes_pdf_and_png() {
-    let dir = scratch("report");
-    let mut engine = bare_engine(&dir.0);
+/// The report job of the last 24 hours at 10:00:00, and the name its files share.
+fn report_job(engine: &mut Engine) -> (ReportJob, String) {
     let wall = at(10, 0, 0);
-    let files = ask(&mut engine, 10.0, wall, |tx| {
+    let job = ask(engine, 10.0, wall, |tx| {
         EngineCmd::ExportReport("24h".into(), tx)
     })
     .unwrap();
     let base = wall.format("report_last_24h_%Y%m%d_%H%M%S").to_string();
-    let exports = dir.0.join("exports");
-    let expected = ["pdf", "png"].map(|ext| exports.join(format!("{base}.{ext}")));
-    assert_eq!(files, expected.each_ref().map(|p| p.display().to_string()));
-    assert!(fs::read(&expected[0]).unwrap().starts_with(b"%PDF-"));
-    assert!(fs::read(&expected[1]).unwrap().starts_with(b"\x89PNG"));
-    let (head, _) = decode(&engine.encode(10.0, wall)).unwrap();
-    let events = recent(&head);
-    let exported: Vec<_> = events.iter().filter(|e| e.0 == "export").collect();
-    assert_eq!(exported, [&("export", format!("{base}.*").as_str())]);
+    (job, base)
+}
 
-    let refused = ask(&mut engine, 10.0, wall, |tx| {
+/// The export events of the engine's next snapshot.
+fn export_events(engine: &mut Engine) -> Vec<String> {
+    let (head, _) = decode(&engine.encode(10.0, at(10, 0, 1))).unwrap();
+    recent(&head)
+        .iter()
+        .filter(|(kind, _)| *kind == "export")
+        .map(|(_, text)| text.to_string())
+        .collect()
+}
+
+#[test]
+fn export_report_replies_with_a_job() {
+    let dir = scratch("report-job");
+    let mut engine = bare_engine(&dir.0);
+    let (job, base) = report_job(&mut engine);
+    let exports = dir.0.join("exports");
+    assert!(job.svg.starts_with("<svg"));
+    assert!(job.svg.contains("LAST 24 H"));
+    assert_eq!(job.pdf, exports.join(format!("{base}.pdf")));
+    assert_eq!(job.png, exports.join(format!("{base}.png")));
+    // The engine neither writes nor tells anything before the files are there.
+    assert!(!exports.exists());
+    assert!(export_events(&mut engine).is_empty());
+
+    let refused = ask(&mut engine, 10.0, at(10, 0, 0), |tx| {
         EngineCmd::ExportReport("year".into(), tx)
     });
     assert_eq!(refused, Err("no such period: year".to_string()));
+}
+
+#[test]
+fn export_report_writes_pdf_and_png() {
+    let dir = scratch("report");
+    let mut engine = bare_engine(&dir.0);
+    let (job, base) = report_job(&mut engine);
+    let files = write_report(&job).unwrap();
+    assert_eq!(
+        files,
+        [&job.pdf, &job.png].map(|path| path.display().to_string())
+    );
+    assert!(fs::read(&job.pdf).unwrap().starts_with(b"%PDF-"));
+    assert!(fs::read(&job.png).unwrap().starts_with(b"\x89PNG"));
+
+    engine.command(EngineCmd::ReportWritten(job.pdf), 10.0, at(10, 0, 1));
+    assert_eq!(export_events(&mut engine), [format!("{base}.*")]);
+}
+
+#[test]
+fn a_report_without_its_png_leaves_no_pdf() {
+    let dir = scratch("report-half");
+    let mut engine = bare_engine(&dir.0);
+    let (job, _) = report_job(&mut engine);
+    // A folder in the place of the picture: it cannot be written.
+    fs::create_dir_all(&job.png).unwrap();
+    let error = write_report(&job).unwrap_err();
+    assert!(error.starts_with("could not save: "), "{error}");
+    assert!(!job.pdf.exists());
 }
 
 #[test]

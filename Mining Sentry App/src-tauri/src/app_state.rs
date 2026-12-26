@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::data_reader::{DataReader, Query};
 use crate::engine::{EngineCmd, EngineHandle, SettingsReply, SourceSpec};
-use crate::exports::export_dir_ready;
+use crate::exports::{export_dir_ready, write_report};
 use crate::logging::Logger;
 use crate::paths::AppPaths;
 use crate::snapshot::empty;
@@ -72,6 +72,8 @@ pub struct AppState {
     data_reader: Mutex<Option<Arc<DataReader>>>,
     /// Held by the export that runs: a second one waits, and then finds its name taken.
     exporting: Mutex<()>,
+    /// Held while a report is written: two of the same second have the same files.
+    reporting: Mutex<()>,
 }
 
 fn read_error(e: rusqlite::Error) -> String {
@@ -123,6 +125,7 @@ impl AppState {
             sensors,
             data_reader: Mutex::new(None),
             exporting: Mutex::new(()),
+            reporting: Mutex::new(()),
         }
     }
 
@@ -298,11 +301,23 @@ impl AppState {
             .request(|tx| EngineCmd::ExportWorkbook(period, tx))?
     }
 
-    /// Writes the throughput report of `period`; the paths of the PDF and the PNG.
+    /// Writes the throughput report of `period`; the paths of the PDF and the PNG. The engine
+    /// only composes the page: it is rendered and written on the caller's thread, which can
+    /// take longer than the engine may stand still.
     pub fn export_report(&self, period: &str) -> Result<Vec<String>, String> {
         let period = period.to_string();
-        self.engine
-            .request(|tx| EngineCmd::ExportReport(period, tx))?
+        let job = self
+            .engine
+            .request(|tx| EngineCmd::ExportReport(period, tx))??;
+        let files = {
+            let _writing = self
+                .reporting
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            write_report(&job)?
+        };
+        self.engine.send(EngineCmd::ReportWritten(job.pdf));
+        Ok(files)
     }
 
     pub fn export_spike_csv(&self) -> Result<String, String> {

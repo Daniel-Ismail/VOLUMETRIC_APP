@@ -688,3 +688,44 @@ fn engine_events_become_window_events() {
     assert!(names.contains(&"settings-changed"), "{names:?}");
     app.engine.stop();
 }
+
+/// The texts of the export events in a snapshot head, the newest first.
+fn export_events(head: &Value) -> Vec<String> {
+    head["events_recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "export")
+        .map(|e| e["text"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_report_is_written_and_then_told() {
+    let dir = scratch("report");
+    let app = state(&dir.0);
+    // A file in the place of the export folder: nothing can be written.
+    let exports = dir.0.join("exports");
+    fs::write(&exports, "").unwrap();
+    let error = app.export_report("hour").unwrap_err();
+    assert!(error.starts_with("could not save: "), "{error}");
+    fs::remove_file(&exports).unwrap();
+
+    let files = app.export_report("hour").unwrap();
+    let [pdf, png] = files.as_slice() else {
+        panic!("two files, not {files:?}");
+    };
+    assert!(fs::read(pdf).unwrap().starts_with(b"%PDF-"));
+    assert!(fs::read(png).unwrap().starts_with(b"\x89PNG"));
+    let head = wait_for(&app, Duration::from_secs(2), |h| {
+        !export_events(h).is_empty()
+    });
+    // One event: the failed export left none.
+    let stem = Path::new(pdf).file_stem().unwrap().to_str().unwrap();
+    assert_eq!(export_events(&head), [format!("{stem}.*")]);
+    assert_eq!(
+        app.export_report("year"),
+        Err("no such period: year".to_string())
+    );
+    app.engine.stop();
+}

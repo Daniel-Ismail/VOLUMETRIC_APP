@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 use tauri::ipc::Response;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::app_state::{AppInfo, AppState};
@@ -134,9 +134,12 @@ pub fn export_workbook(state: State<'_, AppState>, period: String) -> Result<Str
     state.export_workbook(&period)
 }
 
-#[tauri::command(async)]
-pub fn export_report(state: State<'_, AppState>, period: String) -> Result<Vec<String>, String> {
-    state.export_report(&period)
+/// Renders the page on a thread for long work, so that the thread pool stays free.
+#[tauri::command]
+pub async fn export_report(app: AppHandle, period: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().export_report(&period))
+        .await
+        .map_err(|e| format!("could not save: {e}"))?
 }
 
 #[tauri::command(async)]

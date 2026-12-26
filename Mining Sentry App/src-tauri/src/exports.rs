@@ -80,6 +80,37 @@ pub fn write_lines(path: &Path, lines: &[String]) -> io::Result<()> {
     fs::write(path, out)
 }
 
+/// A report the engine has composed, for [`write_report`] to render and write.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReportJob {
+    /// The page.
+    pub svg: String,
+    pub pdf: PathBuf,
+    pub png: PathBuf,
+}
+
+/// Renders the page of `job` and writes its files; their paths, the PDF first. After an error
+/// neither file is left. Rendering a long period takes a while: not for the engine's thread.
+pub fn write_report(job: &ReportJob) -> Result<Vec<String>, String> {
+    let report = render_report(&job.svg).map_err(|e| format!("could not save: {e}"))?;
+    let write = || {
+        if let Some(dir) = job.pdf.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        fs::write(&job.pdf, &report.pdf)?;
+        fs::write(&job.png, &report.png)
+    };
+    write().map_err(|e: io::Error| {
+        for path in [&job.pdf, &job.png] {
+            let _ = fs::remove_file(path);
+        }
+        format!("could not save: {e}")
+    })?;
+    Ok([&job.pdf, &job.png]
+        .map(|path| path.display().to_string())
+        .to_vec())
+}
+
 impl Engine {
     /// The export window's figures for `period`: its two lines, title, label, whether the
     /// running minute is in it, and the recording line.
@@ -240,13 +271,14 @@ impl Engine {
         self.save_in_exports(&name, wall, |path| fs::write(path, &bytes))
     }
 
-    /// Writes the throughput report of `period` as a PDF and a PNG to the export folder.
+    /// The throughput report of `period`: the page as it is `now` and the files to write in the
+    /// export folder. The caller writes them and says so with `ReportWritten`.
     pub(crate) fn export_report(
-        &mut self,
+        &self,
         period: &str,
         now: f64,
         wall: NaiveDateTime,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<ReportJob, String> {
         let period = known_period(period)?;
         let p = &self.pipe;
         let s = &self.settings;
@@ -272,18 +304,19 @@ impl Engine {
             now: wall,
             status: self.report_status(&st),
         });
-        let report = render_report(&svg).map_err(|e| format!("could not save: {e}"))?;
-
-        let dir = export_dir_ready(&self.paths).map_err(|e| format!("could not save: {e}"))?;
         let prefix = format!("report_{}", period.file_part());
-        let mut files = Vec::new();
-        for (ext, bytes) in [("pdf", &report.pdf), ("png", &report.png)] {
-            let path = dir.join(stamp_name(&prefix, wall, ext));
-            fs::write(&path, bytes).map_err(|e| format!("could not save: {e}"))?;
-            files.push(path.display().to_string());
-        }
-        self.event("export", &stamp_name(&prefix, wall, "*"), wall);
-        Ok(files)
+        let path = |ext| self.paths.exports_dir.join(stamp_name(&prefix, wall, ext));
+        Ok(ReportJob {
+            svg,
+            pdf: path("pdf"),
+            png: path("png"),
+        })
+    }
+
+    /// An event for the report whose PDF is `pdf`, now that both its files are written.
+    pub(crate) fn report_written(&mut self, pdf: &Path, wall: NaiveDateTime) {
+        let base = pdf.file_stem().unwrap_or_default().to_string_lossy();
+        self.event("export", &format!("{base}.*"), wall);
     }
 
     /// Writes the spike statistics to the export folder.
