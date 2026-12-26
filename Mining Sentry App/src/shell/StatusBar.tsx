@@ -5,7 +5,7 @@ import { TONE_TEXT } from "../components/tone";
 import { withSeparators } from "../lib/format";
 import { useApp } from "../state/store";
 
-const KEY_HINTS = "Space pause · R reset view · ";
+const KEY_HINTS = "Space pause · R reset view · M alerts · D history · E export · A adjust · ";
 
 /** Between the warnings, as between the parts of their texts. */
 const SEP = "  ·  ";

@@ -11,17 +11,24 @@ const VIEWS = [
   { value: "avg", label: "AVG" },
 ] as const;
 
-export function RawViewControls({ settings }: { settings: Settings }) {
+/** RAW or AVG alone, where the number of frames has its place elsewhere. */
+export function RawViewChoice({ settings }: { settings: Settings }) {
   const [pending, run] = usePending<"raw_view">();
   return (
+    <ChoiceRow
+      label="View"
+      value={settings.raw_view}
+      options={VIEWS}
+      disabled={pending.has("raw_view")}
+      onChange={(raw_view) => void run("raw_view", () => save({ raw_view }))}
+    />
+  );
+}
+
+export function RawViewControls({ settings }: { settings: Settings }) {
+  return (
     <div className="flex flex-wrap items-end gap-2">
-      <ChoiceRow
-        label="View"
-        value={settings.raw_view}
-        options={VIEWS}
-        disabled={pending.has("raw_view")}
-        onChange={(raw_view) => void run("raw_view", () => save({ raw_view }))}
-      />
+      <RawViewChoice settings={settings} />
       <SamplesField label="Samples" samples={settings.avg_samples} className="w-16" />
     </div>
   );

@@ -1,6 +1,6 @@
 // The window's keys: Space pause, R reset view, the digits the pages, M alerts, D history,
-// E export, ? the shortcuts sheet, Escape closes a sheet or restores a card (and is left alone
-// when there is neither). Keys typed into a field are the field's.
+// E export, A the adjust sheet, ? the shortcuts sheet, Escape closes a sheet or restores a card
+// (and is left alone when there is neither). Keys typed into a field are the field's.
 
 import { PAGES, type PageId } from "../shell/pages";
 
@@ -17,6 +17,8 @@ export interface KeyHandlers {
   history(): void;
   /** E: the export sheet. */
   exportSheet(): void;
+  /** A: the sheet with the view, filter, belt and units controls. */
+  adjust(): void;
   /** ?: the shortcuts sheet. */
   shortcuts(): void;
   /** Escape: close what is open over the page or restore its card; true when something was. */
@@ -31,6 +33,7 @@ export const KEY_TABLE: readonly (readonly [key: string, action: string])[] = [
   ["M", "Alerts"],
   ["D", "History"],
   ["E", "Export"],
+  ["A", "Adjust the view, filter, belt and units"],
   ["?", "This sheet"],
   ["Esc", "Close a sheet or restore a card"],
 ];
@@ -54,6 +57,7 @@ export function bindKeys(h: KeyHandlers, resting: () => boolean = () => false): 
     m: h.alerts,
     d: h.history,
     e: h.exportSheet,
+    a: h.adjust,
     "?": h.shortcuts,
     ...Object.fromEntries(PAGES.map((p) => [p.key, () => h.page(p.id)])),
   };

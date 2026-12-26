@@ -148,6 +148,14 @@ async function exportSheet(at) {
   await closeSheet(at);
 }
 
+async function adjustSheet(at) {
+  await open(at, "Live");
+  await at.page.keyboard.press("a");
+  await at.page.getByRole("dialog", { name: "Adjust" }).waitFor();
+  await shot(at, "sheet-adjust");
+  await closeSheet(at);
+}
+
 async function shortcutsSheet(at) {
   await at.page.keyboard.press("?");
   await at.page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
@@ -290,11 +298,13 @@ try {
     await allSensorsSheets(at);
     await connectionSheet(at);
     await exportSheet(at);
+    await adjustSheet(at);
     await shortcutsSheet(at);
     await maximised3D(at);
 
     await page.setViewportSize(SMALLEST);
     for (const title of titles) await plainPage(at, title);
+    await adjustSheet(at);
     await wander(at);
 
     await page.setViewportSize(SCALED);

@@ -11,7 +11,7 @@ import { useApp } from "../../state/store";
 
 const View3D = lazy(() => import("../../panels/View3D"));
 
-/** The 3D view's switches, the way back to its first view, and its picture. */
+/** The 3D view's switches, the sheet of its controls, the way back to its first view, and its picture. */
 function View3DActions() {
   const coverage = useApp((s) => s.coverage);
   const mesh = useApp((s) => s.mesh);
@@ -21,6 +21,7 @@ function View3DActions() {
     <>
       <Toggle label="Coverage" on={coverage} onChange={(on) => useApp.getState().setCoverage(on)} />
       <Toggle label="Mesh" on={mesh} onChange={(on) => useApp.getState().setMesh(on)} />
+      <Button onClick={() => useApp.getState().openSheet("adjust")}>Adjust</Button>
       <Button onClick={() => useApp.getState().requestResetView()}>Reset view</Button>
       <Button variant="primary" disabled={pending.has("snapshot")} onClick={() => void run("snapshot", saveSnapshot)}>
         Snapshot

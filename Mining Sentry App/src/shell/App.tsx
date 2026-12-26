@@ -14,6 +14,7 @@ import { LivePage } from "../pages/live/LivePage";
 import { SensorsPage } from "../pages/sensors/SensorsPage";
 import { TareLogSheet } from "../pages/sensors/TareSheet";
 import { SettingsPage } from "../pages/settings/SettingsPage";
+import { AdjustSheet } from "../sheets/AdjustSheet";
 import { ConnectionSheet } from "../sheets/ConnectionSheet";
 import { ExportSheet } from "../sheets/ExportSheet";
 import { RawValuesSheet } from "../sheets/RawValuesSheet";
@@ -126,6 +127,7 @@ export default function App() {
       alerts: () => turnTo("alerts"),
       history: () => turnTo("history"),
       exportSheet: () => app.openSheet("export"),
+      adjust: () => app.openSheet("adjust"),
       shortcuts: () => app.openSheet("shortcuts"),
       escape,
     };
@@ -145,6 +147,7 @@ export default function App() {
       <StatusBar />
       <ConnectionSheet />
       <ExportSheet />
+      <AdjustSheet />
       <ShortcutsSheet />
       <RawValuesSheet />
       <TareAllSheet />

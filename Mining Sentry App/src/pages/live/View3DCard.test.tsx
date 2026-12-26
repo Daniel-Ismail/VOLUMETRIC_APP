@@ -12,7 +12,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   localStorage.clear();
-  useApp.setState({ page: "live", maximised: {}, snapshot: null, coverage: false, mesh: false });
+  useApp.setState({ page: "live", maximised: {}, sheet: null, snapshot: null, coverage: false, mesh: false });
 });
 
 afterEach(() => {
@@ -40,6 +40,14 @@ test("the 3D card holds the switches, the camera reset and the snapshot", async 
   fireEvent.click(snapshot);
   expect(snapshot).toBeDisabled();
   expect(grab).toHaveBeenCalledTimes(1);
+});
+
+test("Adjust stands before Reset view and opens its sheet", () => {
+  render(<View3DCard />);
+  const adjust = screen.getByRole("button", { name: "Adjust" });
+  expect(adjust.nextElementSibling).toBe(screen.getByRole("button", { name: "Reset view" }));
+  fireEvent.click(adjust);
+  expect(useApp.getState().sheet).toBe("adjust");
 });
 
 test("the card carries the picture's subtitle and the message over the view", () => {

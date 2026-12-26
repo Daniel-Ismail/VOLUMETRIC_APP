@@ -496,6 +496,18 @@ test("units, view, samples and the colour range write their keys", async () => {
   expect(toasts()).toEqual([["samples: a whole number 1 .. 1000", "warn"]]);
 });
 
+test("the display card sets the time base too", async () => {
+  const { invoke } = await show({ time_base: "min" });
+  const base = within(card("Display").getByRole("group", { name: "Time base" }));
+  expect(base.getAllByRole("button").map((b) => b.textContent)).toEqual(["per min", "per hour"]);
+  invoke.mockReturnValueOnce(new Promise(() => {}));
+  const hour = base.getByRole("button", { name: "per hour" });
+  fireEvent.click(hour);
+  fireEvent.click(hour);
+  expect(sent(invoke)).toEqual([{ time_base: "h" }]);
+  expect(hour).toBeDisabled();
+});
+
 test("a choice takes no second click until the app has answered", async () => {
   const { invoke } = await show({ theme: "dark", daily_reset: null });
   invoke.mockReturnValue(new Promise(() => {}));

@@ -58,8 +58,10 @@ fill its page and put back again.
             theme, units, palette and site name; how long data is kept and
             where; the connection
 
-Three sheets slide in from the right over any page: Connection (click the link
-in the title bar), Export (the Export button or E) and Keyboard shortcuts (?).
+Four sheets slide in from the right over any page: Connection (click the link
+in the title bar), Export (the Export button or E), Adjust (the Adjust button
+of the 3D view or A), which holds the colour, filter, belt and units controls,
+and Keyboard shortcuts (?).
 
 On the Data page a range of time and a tab choose what is shown. A click on a
 column's title sorts by it, the button beside it filters it, and Columns
@@ -82,6 +84,7 @@ Keys
   M        Alerts, with the spike monitor
   D        History
   E        export
+  A        adjust the view, filter, belt and units
   ?        the list of shortcuts
   Esc      close a sheet, or put a maximised card back
 

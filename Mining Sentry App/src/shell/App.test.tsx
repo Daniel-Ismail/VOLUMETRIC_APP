@@ -217,6 +217,17 @@ test("the raw values, the tare and its log open over the Live page", async () =>
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
 });
 
+test("A opens the adjust sheet, and its way to the spike monitor closes it", async () => {
+  useApp.setState({ page: "live", maximised: {} });
+  render(<App />);
+  await screen.findByRole("button", { name: "Pause" });
+  fireEvent.keyDown(document, { key: "a" });
+  const sheet = screen.getByRole("dialog", { name: "Adjust" });
+  fireEvent.click(await within(sheet).findByRole("button", { name: "SPIKE MONITOR" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(useApp.getState().page).toBe("alerts");
+});
+
 test("the Export button of the title bar opens the export sheet", async () => {
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Export" }));

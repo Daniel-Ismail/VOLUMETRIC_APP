@@ -25,7 +25,9 @@ test("shows frames, the footer warning and the data note", () => {
   expect(status).toHaveTextContent("S2 WINDOW DIRTY");
   expect(status).toHaveClass("text-warn");
   expect(screen.getByText("data beside the exe")).toBeInTheDocument();
-  expect(screen.getByRole("contentinfo")).toHaveTextContent("Space pause · R reset view · ? keys");
+  expect(screen.getByRole("contentinfo")).toHaveTextContent(
+    "Space pause · R reset view · M alerts · D history · E export · A adjust · ? keys",
+  );
   const keys = screen.getByRole("button", { name: "Keyboard shortcuts" });
   expect(keys).toHaveTextContent("? keys");
   fireEvent.click(keys);

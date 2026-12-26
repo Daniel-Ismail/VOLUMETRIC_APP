@@ -89,8 +89,9 @@ in its corner can be made to fill its page and put back again; nothing can be cl
 | Alerts | The warnings now in force, the past ones, and the spike monitor: where and how often the filter finds outliers. |
 | Settings | Belt geometry, speed and density, tracking limits, the daily reset; theme, units, palette and site name; how long data is kept and where; the connection. |
 
-Three sheets slide in from the right over any page: Connection (click the link in the title
-bar), Export (the Export button or E) and Keyboard shortcuts (?). The tare of a sensor opens in
+Four sheets slide in from the right over any page: Connection (click the link in the title
+bar), Export (the Export button or E), Adjust (the Adjust button of the 3D view or A), which holds
+the colour, filter, belt and units controls, and Keyboard shortcuts (?). The tare of a sensor opens in
 a sheet of its own from the Sensors page.
 
 To try the program without the board, press Demo in the Connection sheet (or start it with
@@ -114,6 +115,7 @@ when it is larger than every screen.
 | M | Alerts, with the spike monitor |
 | D | History |
 | E | Export |
+| A | Adjust the view, filter, belt and units |
 | ? | The list of shortcuts |
 | Esc | Close a sheet, or put a maximised card back |
 

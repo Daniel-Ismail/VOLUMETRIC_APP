@@ -8,6 +8,7 @@ function handlers(): KeyHandlers {
     alerts: vi.fn(),
     history: vi.fn(),
     exportSheet: vi.fn(),
+    adjust: vi.fn(),
     shortcuts: vi.fn(),
     escape: vi.fn(),
   };
@@ -27,6 +28,8 @@ test("keys are ignored in inputs", () => {
     press(input, "r");
     press(input, "?");
     press(input, "1");
+    press(input, "a");
+    press(input, "A", { shiftKey: true });
     press(input, "Escape");
     for (const fn of Object.values(h)) expect(fn).not.toHaveBeenCalled();
   } finally {
@@ -44,6 +47,8 @@ test("each key calls its handler", () => {
   press(document, "m");
   press(document, "d");
   press(document, "E", { shiftKey: true });
+  press(document, "a");
+  press(document, "A", { shiftKey: true });
   press(document, "?", { shiftKey: true });
   press(document, "Escape");
   press(document, "d", { ctrlKey: true });
@@ -54,6 +59,7 @@ test("each key calls its handler", () => {
   expect(h.alerts).toHaveBeenCalledTimes(1);
   expect(h.history).toHaveBeenCalledTimes(1);
   expect(h.exportSheet).toHaveBeenCalledTimes(1);
+  expect(h.adjust).toHaveBeenCalledTimes(2);
   expect(h.shortcuts).toHaveBeenCalledTimes(1);
   expect(h.escape).toHaveBeenCalledTimes(1);
 });
@@ -74,6 +80,7 @@ test("the key reference lists every key", () => {
     ["M", "Alerts"],
     ["D", "History"],
     ["E", "Export"],
+    ["A", "Adjust the view, filter, belt and units"],
     ["?", "This sheet"],
     ["Esc", "Close a sheet or restore a card"],
   ]);

@@ -1,27 +1,25 @@
-// How figures and pictures are shown: the theme, the units, the palette and its range, the raw
-// view, and the name of the site.
+// How figures and pictures are shown: the theme, the units and the time base, the raw view, the
+// palette and its range, and the name of the site.
 
 import { useEffect, useState } from "react";
 import type { Settings } from "../../backend/types";
 import { Card } from "../../components/Card";
 import { ChoiceRow } from "../../components/ChoiceRow";
 import { FIELD_CLASS } from "../../components/NumberField";
-import { Select } from "../../components/Select";
 import { Waiting } from "../../components/Waiting";
 import { PALETTE_NAMES, PALETTE_ORDER } from "../../lib/palette";
-import { UNIT_ORDER } from "../../lib/units";
 import { usePending } from "../../lib/usePending";
 import { RangeControls } from "../../panels/TopView";
 import { useApp } from "../../state/store";
-import { RawViewControls } from "../sensors/RawViewControls";
+import { RawViewChoice } from "../sensors/RawViewControls";
 import { save } from "../../lib/save";
+import { UnitsFields } from "./UnitsFields";
 
 const THEMES = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "system", label: "Follow Windows" },
 ] as const;
-const UNIT_CHOICES = UNIT_ORDER.map((u) => ({ value: u, label: u }));
 const PALETTES = PALETTE_ORDER.map((p) => ({ value: p, label: PALETTE_NAMES[p] }));
 
 /** The most characters a site name keeps. */
@@ -59,7 +57,7 @@ function SiteName({ stored }: { stored: string }) {
 function Controls({ settings }: { settings: Settings }) {
   // Each control takes no second click until the settings are back.
   const [pending, run] = usePending<keyof Settings>();
-  const write = <K extends "theme" | "units" | "palette">(key: K) => (value: Settings[K]) =>
+  const write = <K extends "theme" | "palette">(key: K) => (value: Settings[K]) =>
     void run(key, () => save({ [key]: value }));
   return (
     <>
@@ -70,14 +68,8 @@ function Controls({ settings }: { settings: Settings }) {
         disabled={pending.has("theme")}
         onChange={write("theme")}
       />
-      <Select
-        label="Units"
-        value={settings.units}
-        options={UNIT_CHOICES}
-        disabled={pending.has("units")}
-        onChange={write("units")}
-        className="w-32"
-      />
+      <UnitsFields settings={settings} />
+      <RawViewChoice settings={settings} />
       <ChoiceRow
         label="Palette"
         value={settings.palette}
@@ -89,7 +81,6 @@ function Controls({ settings }: { settings: Settings }) {
         autoPending={pending.has("range_auto")}
         onAuto={(patch) => void run("range_auto", () => save(patch))}
       />
-      <RawViewControls settings={settings} />
       <SiteName stored={settings.site_name} />
     </>
   );

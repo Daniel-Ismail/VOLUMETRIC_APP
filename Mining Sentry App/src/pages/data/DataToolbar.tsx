@@ -3,12 +3,12 @@
 
 import { X } from "lucide-react";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import type { DataColumn, DataFilter, DataTab, Settings } from "../../backend/types";
+import type { DataColumn, DataFilter, DataTab } from "../../backend/types";
 import { Button } from "../../components/Button";
 import { Chip } from "../../components/Chip";
 import { Menu, MenuItem } from "../../components/Menu";
 import { FIELD_CLASS } from "../../components/NumberField";
-import { UNIT_ORDER, type TimeBase, type Unit } from "../../lib/units";
+import { TIME_BASE_CHOICES, UNIT_ORDER, type TimeBase, type Unit } from "../../lib/units";
 import { sendSettings } from "../../panels/sendSettings";
 import { columnTitle } from "./cells";
 import { TABS } from "./columns";
@@ -139,20 +139,15 @@ function Tabs({ tab, onTab }: Pick<DataToolbarProps, "tab" | "onTab">) {
   );
 }
 
-const BASES: readonly { value: Settings["time_base"]; label: string }[] = [
-  { value: "min", label: "per min" },
-  { value: "h", label: "per hour" },
-];
-
 /** The display unit and the time base, the same settings as on the Settings page. */
 function UnitsMenu({ unit, tb }: { unit: Unit; tb: TimeBase }) {
   return (
-    <Menu label={`Units ${unit}, ${BASES.find((b) => b.value === tb)!.label}`}>
+    <Menu label={`Units ${unit}, ${TIME_BASE_CHOICES.find((b) => b.value === tb)!.label}`}>
       {UNIT_ORDER.map((u) => (
         <MenuItem key={u} checked={u === unit} onSelect={() => void sendSettings({ units: u })}>{u}</MenuItem>
       ))}
       <hr className="border-line" />
-      {BASES.map((b) => (
+      {TIME_BASE_CHOICES.map((b) => (
         <MenuItem key={b.value} checked={b.value === tb} onSelect={() => void sendSettings({ time_base: b.value })}>
           {b.label}
         </MenuItem>

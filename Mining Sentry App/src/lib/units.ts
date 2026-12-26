@@ -37,6 +37,12 @@ export const UNITS: Readonly<Record<Unit, UnitSpec>> = {
 /** The units in the order the unit button cycles through them. */
 export const UNIT_ORDER: readonly Unit[] = ["mm", "cm", "m", "in", "ft"];
 
+/** The time bases as they are chosen from. */
+export const TIME_BASE_CHOICES: readonly { value: TimeBase; label: string }[] = [
+  { value: "min", label: "per min" },
+  { value: "h", label: "per hour" },
+];
+
 /** Seconds per time base of speeds and flows. */
 export const TBASE: Readonly<Record<TimeBase, number>> = { min: 60, h: 3600 };
 
