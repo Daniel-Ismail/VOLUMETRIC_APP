@@ -259,7 +259,8 @@ saved:
   number, so no export replaces another.
 - History page, Export volume CSV: `volume_log_YYYYmmdd_HHMMSS.csv`.
 - Alerts page, Export CSV of the spike monitor: `spike_stats_YYYYmmdd_HHMMSS.csv`.
-- Snapshot on the 3D card: `tof_snapshot_YYYYmmdd_HHMMSS.png`, a picture of the 3D view.
+- Snapshot on the 3D card: `tof_snapshot_YYYYmmdd_HHMMSS.png`, a picture of the whole window, or
+  of the 3D view alone when the window cannot be captured.
 
 In a file of the seconds the columns of each sensor carry their unit: `vol_s1_mm3`,
 `peak_s1_mm`, `rate_s1_hz` and `blocked_s1` (a number of zones), and so on for the others.

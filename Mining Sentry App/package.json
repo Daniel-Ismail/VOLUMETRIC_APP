@@ -21,6 +21,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0",
     "echarts": "^6.1.0",
     "lucide-react": "^1.91.0",
+    "modern-screenshot": "^4.7.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",

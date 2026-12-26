@@ -2,8 +2,10 @@
 
 import { backend } from "../backend";
 import type { Backend, Tone } from "../backend/types";
+import { baseName } from "../lib/files";
 import { captureView3D } from "../panels/capture";
 import { useApp } from "../state/store";
+import { captureWindow } from "./captureWindow";
 
 /** How long a toast stays unless it says otherwise (ms). */
 export const TOAST_MS = 5000;
@@ -29,21 +31,26 @@ export function togglePause(): Promise<void> {
 }
 
 /**
- * Saves the picture of the 3D view as a PNG. The app reports the outcome in the footer, saved
- * or not; only a window with no 3D view to capture is reported here, as the app never hears
- * of it.
+ * Saves the picture of the whole window as a PNG, or that of the 3D view when the window cannot
+ * be captured, and toasts which it was. A picture the app could not write is reported in the
+ * footer.
  */
 export async function saveSnapshot() {
-  const base64 = await captureView3D();
+  const { pushToast } = useApp.getState();
+  const whole = await captureWindow();
+  const base64 = whole ?? (await captureView3D());
   if (base64 === null) {
-    useApp
-      .getState()
-      .pushToast("could not save the snapshot: nothing to capture", "warn", NOTHING_TO_CAPTURE_MS);
+    pushToast("could not save the snapshot: nothing to capture", "warn", NOTHING_TO_CAPTURE_MS);
     return;
   }
-  await backend()
-    .invoke("save_snapshot_png", { base64 })
-    .catch(() => {});
+  let path: string;
+  try {
+    path = await backend().invoke<string>("save_snapshot_png", { base64 });
+  } catch {
+    return;
+  }
+  if (whole !== null) pushToast(`Snapshot saved · ${baseName(path)}`, "ok", TOAST_MS);
+  else pushToast("Snapshot of the 3D view saved · the window could not be captured", "warn", TOAST_MS);
 }
 
 /** What `open_folder` opens. */

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import * as capture from "../../panels/capture";
 import { fixtureSnapshot } from "../../panels/testing";
+import * as capture from "../../shell/captureWindow";
 import { loadPageState } from "../../shell/persist";
 import { useApp } from "../../state/store";
 import { View3DCard } from "./View3DCard";
@@ -20,7 +20,7 @@ afterEach(() => {
 });
 
 test("the 3D card holds the switches, the camera reset and the snapshot", async () => {
-  const grab = vi.spyOn(capture, "captureView3D").mockReturnValue(new Promise(() => {}));
+  const grab = vi.spyOn(capture, "captureWindow").mockReturnValue(new Promise(() => {}));
   render(<View3DCard />);
   await screen.findByText("THE 3D VIEW NEEDS WEBGL 2");
 
