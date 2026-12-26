@@ -584,6 +584,8 @@ export function publish(st: MockState, seq: number, t: number, dt: number): Uint
       active: active.map((w) => ({ ...w, since_ms: st.warnSince[w.key] })),
     },
     overlay: null,
+    header_subtitle:
+      `${N} × VL53L8CX ${RES}×${RES}${SEP}inverted ranging: height = belt height − distance${SEP}TOF DEV BOARD v4.0`,
     subtitle_3d:
       `belt ${fmtIn(h, unit)} ${unit}${SEP}spacing ${fmtIn(spacing, unit)} ${unit}` +
       `${SEP}footprint ${foot} × ${foot} ${unit} per sensor` +

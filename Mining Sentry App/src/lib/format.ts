@@ -160,6 +160,12 @@ export function clockText(ms: number): string {
   return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
 }
 
+/** An instant (Unix ms) with its day on the local clock: "2026-12-24 09:02:07". */
+export function clockDateText(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${clockText(ms)}`;
+}
+
 /** When something began: "07:12" on the local day of `nowMs`, else "23 Dec 07:12" (both Unix ms). */
 export function sinceText(ms: number, nowMs: number): string {
   const time = clockText(ms).substring(0, 5);

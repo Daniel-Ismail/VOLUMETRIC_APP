@@ -6,9 +6,10 @@ Mining Sentry is a Windows desktop program that shows a conveyor belt as the thr
 time-of-flight distance sensors of the test board see it. It reads the board's serial
 console and draws the load in 3D and from above, works out the key figures, the belt speed,
 the flow and the volume carried, keeps the history in a local database that can be looked
-through row by row, and writes CSV exports and recordings. It uses the same protocol and
-figures as the reference viewer `tof_belt_viewer.py`, kept with the sensor firmware. The
-program is built with Tauri 2: a Rust core and shell with a React and TypeScript interface.
+through row by row, and writes reports, workbooks, CSV files and recordings. It uses the same
+protocol and figures as the reference viewer `tof_belt_viewer.py`, kept with the sensor
+firmware. The program is built with Tauri 2: a Rust core and shell with a React and
+TypeScript interface.
 
 ## What it needs
 
@@ -247,13 +248,14 @@ and the minutes of its `mining_sentry_volume.csv` that are not stored yet.
 
 ### Exports
 
-CSV files and pictures go to `exports\` beside the exe, or to `exports\` inside the data
+Reports, workbooks, CSV files and pictures go to `exports\` beside the exe, or to `exports\` inside the data
 folder when the exe's folder cannot be written. Files are named after the time they were
 saved:
 
-- Export sheet, Export CSV: five files `mining_sentry_<period>_YYYYmmdd_HHMMSS_<sheet>.csv`, one
-  per sheet (Summary, Minutes, Hours, Days, Settings); the period is `since_reset`,
-  `last_hour`, `today`, `last_24h` or `all`.
+- Export sheet, the chosen period as a report (`report_<period>_YYYYmmdd_HHMMSS.pdf` and `.png`),
+  as an Excel workbook (`workbook_<period>_YYYYmmdd_HHMMSS.xlsx`) or, with Export CSV, as five
+  files `mining_sentry_<period>_YYYYmmdd_HHMMSS_<sheet>.csv`, one per sheet (Summary, Minutes,
+  Hours, Days, Settings); the period is `since_reset`, `last_hour`, `today`, `last_24h` or `all`.
 - Data page, Export CSV: `data_<tab>_<from>_<to>.csv`, the rows of the view with all their
   columns. The ends of the range are days (`YYYYmmdd`), or days and times (`YYYYmmdd_HHMMSS`)
   when it is not made of whole days; an open end reads `all`. A name that is taken gets a
@@ -324,5 +326,4 @@ The workflow runs the interface tests, `cargo test` and clippy on Windows before
 
 ## Not in this version
 
-Excel workbooks, PDF reports, an installer, automatic updates, any networking, code
-signing, and macOS or Linux builds.
+An installer, automatic updates, any networking, code signing, and macOS or Linux builds.

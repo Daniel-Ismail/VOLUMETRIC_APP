@@ -8,9 +8,9 @@ use mining_sentry_core::flow::fmt_hms;
 use mining_sentry_core::history::{Bucket, bucket_start};
 use mining_sentry_core::settings::SpeedMode;
 use mining_sentry_core::status::{
-    BeltState, Tone, belt_state, dens_label, dens_text, flow_label, footer, link_pill, mode_pill,
-    outlier_counter, overlay, run_pill, sensor_health, sensor_position_text, speed_label,
-    subtitle_3d, tare_tab_text, track_text,
+    BeltState, Tone, belt_state, dens_label, dens_text, flow_label, footer, header_subtitle,
+    link_pill, mode_pill, outlier_counter, overlay, run_pill, sensor_health, sensor_position_text,
+    speed_label, subtitle_3d, tare_tab_text, track_text,
 };
 use mining_sentry_core::tare::TestMode;
 use mining_sentry_core::track::TrackState;
@@ -349,6 +349,7 @@ impl Engine {
             tare: self.tare_head(now),
             warnings,
             overlay: overlay(p.mode, &self.link, p.frames_total),
+            header_subtitle: header_subtitle(p.n, p.res),
             subtitle_3d: subtitle_3d(geo, unit, self.tare_exists(), p.tare_on),
             raw_lines,
             palette: s.palette.name().into(),

@@ -1,4 +1,4 @@
-import { act, fireEvent, getDefaultNormalizer, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, getDefaultNormalizer, render, screen, waitFor, within } from "@testing-library/react";
 import { backend } from "../backend";
 import { decodeSnapshot } from "../backend/decode";
 import { mockBackend } from "../backend/mock";
@@ -15,7 +15,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const toasts = () => useApp.getState().toasts.map((t) => [t.text, t.tone]);
 
 beforeEach(async () => {
-  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, sheet: "export", toasts: [], exportPeriod: "reset" });
+  useApp.setState({ snapshot: { ...fixtureSnapshot(), recording: false }, sheet: "export", toasts: [], exportPeriod: "reset", lastExport: null, exportError: null });
   useApp.getState().setSettings(await mockSettings());
 });
 
@@ -80,36 +80,91 @@ test("the period stays chosen when the sheet closes", async () => {
   expect(await screen.findByText(/^TODAY {2}· {2}/, exact)).toBeInTheDocument();
 });
 
-test("the export sheet writes the five sheets", async () => {
-  const base = "mining_sentry_since_reset_20261213_101500_";
-  const names = ["Summary", "Minutes", "Hours", "Days", "Settings"].map((sheet) => `${base}${sheet}.csv`);
-  const files = names.map((name) => `C:\\MiningSentry\\exports\\${name}`);
-  const { invoke, release } = answer("export_csv", files);
+const NAMES = {
+  report: ["report_since_reset_20261213_101500.pdf", "report_since_reset_20261213_101500.png"],
+  workbook: "workbook_since_reset_20261213_101500.xlsx",
+  csv: ["Summary", "Minutes", "Hours", "Days", "Settings"].map(
+    (sheet) => `mining_sentry_since_reset_20261213_101500_${sheet}.csv`,
+  ),
+};
+const inFolder = (name: string) => `C:\\MiningSentry\\exports\\${name}`;
+
+/** The lines of the LAST EXPORT fact. */
+const lastExport = () => Array.from(screen.getByTestId("export-last").children, (line) => line.textContent);
+
+test("the actions stand in their order, the report first", async () => {
   render(<ExportSheet />);
   await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
-  expect(screen.getByText("writes Summary, Minutes, Hours, Days and Settings as CSV files")).toBeInTheDocument();
+  const row = button("Export CSV").parentElement!;
+  expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual([
+    "Report · PDF + PNG", "Workbook · XLSX", "Export CSV", "Record", "Open folder",
+  ]);
+  expect(screen.getByText("Export CSV writes Summary, Minutes, Hours, Days and Settings, each to a file of its own")).toBeInTheDocument();
   expect(screen.getByRole("dialog", { name: "Export" })).toHaveStyle({ width: "672px" });
-  const csv = button("Export CSV");
-
-  fireEvent.click(csv);
-  fireEvent.click(csv);
-
-  expect(csv).toBeDisabled();
-  expect(invoke.mock.calls.filter(([cmd]) => cmd === "export_csv")).toEqual([["export_csv", { period: "reset" }]]);
-  await act(async () => release());
-  expect(csv).toBeEnabled();
-  expect(toasts()).toEqual([[names.join(", "), "ok"]]);
+  expect(screen.queryByText("NOTE")).toBeNull();
+  expect(screen.getByTestId("export-last")).toHaveTextContent(/^—$/);
 });
 
-test("Export CSV toasts why it could not write", async () => {
-  const { release } = answer("export_csv", "could not save: access denied", true);
+test.each([
+  ["Report · PDF + PNG", "export_report", NAMES.report.map(inFolder), NAMES.report],
+  ["Workbook · XLSX", "export_workbook", inFolder(NAMES.workbook), [NAMES.workbook]],
+  ["Export CSV", "export_csv", NAMES.csv.map(inFolder), NAMES.csv],
+])("%s writes the period and names its files", async (name, cmd, reply, names) => {
+  useApp.setState({ exportPeriod: "today" });
+  const { invoke, release } = answer(cmd, reply);
+  render(<ExportSheet />);
+  await screen.findByText(/^TODAY {2}· {2}/, exact);
+  const b = button(name);
+
+  fireEvent.click(b);
+  fireEvent.click(b);
+
+  expect(b).toBeDisabled();
+  expect(invoke.mock.calls.filter(([c]) => c === cmd)).toEqual([[cmd, { period: "today" }]]);
+  await act(async () => release());
+  expect(b).toBeEnabled();
+  expect(lastExport()).toEqual(names);
+  // The sheet tells it; no toast says it again.
+  expect(toasts()).toEqual([]);
+});
+
+test.each([
+  ["Report · PDF + PNG", "export_report", "report failed: could not save: access denied"],
+  ["Workbook · XLSX", "export_workbook", "workbook failed: could not save: access denied"],
+  ["Export CSV", "export_csv", "export failed: could not save: access denied"],
+])("%s tells why it failed until the next export", async (name, cmd, text) => {
+  useApp.setState({ lastExport: ["earlier.csv"] });
+  const { release } = answer(cmd, "could not save: access denied", true);
   render(<ExportSheet />);
   await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
 
-  fireEvent.click(button("Export CSV"));
+  fireEvent.click(button(name));
   await act(async () => release());
 
-  expect(toasts()).toEqual([["could not save: access denied", "bad"]]);
+  expect(screen.getByRole("alert")).toHaveTextContent(text);
+  expect(screen.getByRole("alert")).toHaveClass("text-bad");
+  expect(lastExport()).toEqual(["earlier.csv"]);
+  expect(toasts()).toEqual([]);
+
+  fireEvent.click(button(name));
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => release());
+});
+
+test.each([
+  [false, NAMES.report.map(inFolder), [NAMES.report.join(", "), "ok"]],
+  [true, "disk full", ["report failed: disk full", "bad"]],
+])("an export that ends after the sheet has closed is toasted (failed: %s)", async (fails, reply, toast) => {
+  const { release } = answer("export_report", reply, fails);
+  render(<ExportSheet />);
+  await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
+
+  fireEvent.click(button("Report · PDF + PNG"));
+  act(() => useApp.getState().closeSheet());
+  await act(async () => release());
+
+  expect(toasts()).toEqual([toast]);
+  expect(useApp.getState()).toMatchObject({ lastExport: null, exportError: null });
 });
 
 test("Record and Stop follow the snapshot and wait for their replies", async () => {
@@ -211,7 +266,6 @@ test("Open folder opens the export folder without a toast", async () => {
   render(<ExportSheet />);
   await screen.findByText(/^SINCE RESET {2}· {2}/, exact);
   expect(screen.getByText("C:\\MiningSentry\\exports", exact)).toBeInTheDocument();
-  expect(screen.getByText("Reports and workbooks are not part of this version")).toBeInTheDocument();
   const folder = button("Open folder");
 
   fireEvent.click(folder);

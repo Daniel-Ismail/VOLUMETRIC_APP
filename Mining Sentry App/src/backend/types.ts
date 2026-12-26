@@ -263,6 +263,8 @@ export interface SnapshotHead {
   warnings: WarningsHead;
   /** The message over the 3D view. */
   overlay: string | null;
+  /** The line about the device: the sensors, how they measure, the board. */
+  header_subtitle: string;
   subtitle_3d: string;
   /** The RAW DATA terminal. */
   raw_lines: string[];

@@ -60,6 +60,13 @@ test("the mock's snapshot head has exactly the keys of the engine's", () => {
   });
 });
 
+test("the line about the sensors is the same in both", () => {
+  const rust = decodeSnapshot(fixture)!;
+  const mock = decodeSnapshot(publish(newMockState(), 1, 0, 0))!;
+  expect(rust.header_subtitle).toMatch(/^3 × VL53L8CX 8×8 {2}· {2}/);
+  expect(mock.header_subtitle).toBe(rust.header_subtitle);
+});
+
 test("the comparison names a key missing at any depth, in both directions", () => {
   const engine = { a: 1, kpis: { texts: { peak: "1" } }, sensors: [{ rate_hz: 1, health: ["x", "ok"] }] };
   const other = { a: 1, kpis: { texts: {} }, sensors: [{ health: ["x", "ok"], age: 0 }], b: 2 };

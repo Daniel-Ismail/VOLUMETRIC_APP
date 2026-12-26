@@ -1,8 +1,8 @@
-// The pages, with the count of warnings in force on Alerts, and two lines about what is kept:
-// the recording and the data folder. Below 1360 px of window width only the icons stay.
+// The pages, with the count of warnings in force on Alerts, and what is said under them: the
+// recording, the data folder and the sensors. Below 1360 px of window width only the icons stay.
 
 import type { ReactNode } from "react";
-import { Circle, HardDrive } from "lucide-react";
+import { Circle, Cpu, HardDrive } from "lucide-react";
 import { fmtBytes, withSeparators } from "../lib/format";
 import { useApp } from "../state/store";
 import { PAGES, type PageEntry } from "./pages";
@@ -46,6 +46,8 @@ export function Sidebar() {
   const recording = useApp((s) => s.snapshot?.recording ?? false);
   const frames = useApp((s) => s.snapshot?.recording_frames ?? 0);
   const bytes = useApp((s) => s.appInfo?.data_bytes);
+  /** The first part of the line about the device: "3 × VL53L8CX 8×8". */
+  const sensors = useApp((s) => s.snapshot?.header_subtitle.split("·")[0].trim());
   const days = useApp((s) => s.settings?.retention_days);
   return (
     <nav
@@ -66,6 +68,7 @@ export function Sidebar() {
             text={`Data ${fmtBytes(bytes)} · ${days} days`}
           />
         )}
+        {sensors && <Note icon={<Cpu size={12} aria-hidden="true" className="shrink-0" />} text={sensors} />}
       </div>
     </nav>
   );

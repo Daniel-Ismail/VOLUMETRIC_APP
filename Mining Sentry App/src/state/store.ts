@@ -62,6 +62,10 @@ export interface AppState {
   sheet: string | null;
   /** The period of the export sheet. */
   exportPeriod: ExportData["period"];
+  /** The names of the files the last successful export wrote, until its sheet closes. */
+  lastExport: string[] | null;
+  /** Why the last export failed ("report failed: ..."), until the next one or its sheet closes. */
+  exportError: string | null;
   /** The serial port picked in the list and not connected yet. */
   pickedPort: string | null;
   /** The question open over the page. */
@@ -116,6 +120,9 @@ function keepPageState(state: AppState): void {
   if (state.windowPage === null) savePageState(state);
 }
 
+/** What the export sheet tells of its exports before there is one. */
+const NO_EXPORT = { lastExport: null, exportError: null } satisfies Partial<AppState>;
+
 export const useApp = create<AppState>()((set, get) => ({
   snapshot: null,
   settings: null,
@@ -129,6 +136,7 @@ export const useApp = create<AppState>()((set, get) => ({
   historyRange: "day",
   sheet: null,
   exportPeriod: "reset",
+  ...NO_EXPORT,
   pickedPort: null,
   dialog: null,
   range: [0, BELT_HEIGHT_MM],
@@ -165,8 +173,9 @@ export const useApp = create<AppState>()((set, get) => ({
   },
   setDataTab: (tab) => set({ dataTab: tab }),
   setHistoryRange: (range) => set({ historyRange: range }),
-  openSheet: (id) => set({ sheet: id }),
-  closeSheet: () => set({ sheet: null }),
+  // Another sheet closes the one before it.
+  openSheet: (id) => set(id === get().sheet ? {} : { sheet: id, ...NO_EXPORT }),
+  closeSheet: () => set({ sheet: null, ...NO_EXPORT }),
   confirm: (spec) => set({ dialog: spec }),
   closeDialog: () => set({ dialog: null }),
   requestResetView: () => set({ resetViewRequested: get().resetViewRequested + 1 }),

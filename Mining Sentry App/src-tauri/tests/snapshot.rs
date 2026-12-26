@@ -217,6 +217,12 @@ fn write_fixture() {
     let (head, arrays) = decode(&bytes);
     assert_eq!(head["n"], 3);
     assert_eq!(head["res"], 8);
+    assert!(
+        head["header_subtitle"]
+            .as_str()
+            .unwrap()
+            .starts_with("3 × VL53L8CX 8×8  ·  ")
+    );
     assert_eq!(head["nx"], 62);
     assert_eq!(head["ny"], 33);
     assert_eq!(head["link"]["text"], "DEMO · simulated belt");

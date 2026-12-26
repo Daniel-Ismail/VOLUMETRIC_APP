@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clockText, durationText, fmtBytes, fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, liveTimeText, sentenceCase, sinceText, withSeparators } from "./format";
+import { clockDateText, clockText, durationText, fmtBytes, fmtCompact, fmtFixed, fmtGeneral, fmtPlain, fmtSig, g6, liveTimeText, sentenceCase, sinceText, withSeparators } from "./format";
 import {
   fromDisplayLength,
   fromDisplaySpeed,
@@ -117,6 +117,11 @@ test("the counting time takes its two largest units", () => {
 
 test("a wall time is written to the second", () => {
   expect(clockText(new Date(2026, 11, 24, 9, 2, 7).getTime())).toBe("09:02:07");
+});
+
+test("a wall time with its day is written year first", () => {
+  expect(clockDateText(new Date(2026, 11, 24, 9, 2, 7).getTime())).toBe("2026-12-24 09:02:07");
+  expect(clockDateText(new Date(2027, 0, 3).getTime())).toBe("2027-01-03 00:00:00");
 });
 
 test("a duration is written to the second, from an hour on to the minute", () => {

@@ -83,13 +83,28 @@ test("the Export button stands right of the link pill and opens the export sheet
   expect(useApp.getState().sheet).toBe("export");
 });
 
-test("the clock shows the local time", () => {
+test("the recording pill counts the frames while recording, right of the run pill", () => {
+  show();
+  const record = (recording: boolean, recording_frames: number) =>
+    act(() => useApp.setState({ snapshot: { ...fixtureSnapshot(), recording, recording_frames } }));
+  render(<TitleBar />);
+  record(false, 0);
+  expect(screen.queryByText(/^REC/)).toBeNull();
+  record(true, 1234);
+  const pill = screen.getByText("REC · 1,234 frames").parentElement!;
+  expect(pill).toHaveClass("text-bad");
+  expect(pill.previousElementSibling).toBe(screen.getByRole("button", { name: "Pause" }));
+  record(false, 0);
+  expect(screen.queryByText(/^REC/)).toBeNull();
+});
+
+test("the clock shows the local date and time", () => {
   vi.useFakeTimers({ now: new Date(2026, 11, 24, 7, 5, 9) });
   try {
     render(<TitleBar />);
-    expect(screen.getByText("07:05:09")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-24 07:05:09")).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(1000));
-    expect(screen.getByText("07:05:10")).toBeInTheDocument();
+    expect(screen.getByText("2026-12-24 07:05:10")).toBeInTheDocument();
   } finally {
     vi.useRealTimers();
   }

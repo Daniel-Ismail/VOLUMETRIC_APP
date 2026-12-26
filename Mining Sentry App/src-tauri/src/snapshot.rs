@@ -324,6 +324,8 @@ pub struct SnapshotHead {
     pub warnings: WarningsHead,
     /// The message over the 3D view.
     pub overlay: Option<String>,
+    /// The line about the device: the sensors, how they measure, the board.
+    pub header_subtitle: String,
     pub subtitle_3d: String,
     /// The RAW DATA terminal.
     pub raw_lines: Vec<String>,
@@ -406,6 +408,7 @@ impl Default for SnapshotHead {
             tare: TareHead::default(),
             warnings: WarningsHead::default(),
             overlay: None,
+            header_subtitle: String::new(),
             subtitle_3d: String::new(),
             raw_lines: Vec::new(),
             palette: String::new(),

@@ -7,9 +7,9 @@ use mining_sentry_core::parser::Mode;
 use mining_sentry_core::pipeline::Pipeline;
 use mining_sentry_core::settings::{Settings, SpeedMode};
 use mining_sentry_core::status::{
-    LinkState, Tone, belt_state, blocked_duration, fmt_in, footer, link_pill, mode_pill,
-    outlier_counter, overlay, run_pill, sensor_health, sensor_position_text, subtitle_3d,
-    tare_tab_text,
+    LinkState, Tone, belt_state, blocked_duration, fmt_in, footer, header_subtitle, link_pill,
+    mode_pill, outlier_counter, overlay, run_pill, sensor_health, sensor_position_text,
+    subtitle_3d, tare_tab_text,
 };
 use mining_sentry_core::units::{TimeBase, Unit};
 
@@ -264,6 +264,16 @@ fn subtitle_and_tare_tab() {
     assert_eq!(tare_tab_text(false, false, None), "TARE");
     assert_eq!(tare_tab_text(true, true, Some(0.5)), "TARE  50%");
     assert_eq!(tare_tab_text(false, false, Some(0.5)), "TARE  50%");
+}
+
+#[test]
+fn header_subtitles() {
+    assert_eq!(
+        header_subtitle(3, 8),
+        "3 × VL53L8CX 8×8  ·  inverted ranging: height = belt height − distance  ·  \
+         TOF DEV BOARD v4.0"
+    );
+    assert!(header_subtitle(2, 4).starts_with("2 × VL53L8CX 4×4  ·  "));
 }
 
 #[test]

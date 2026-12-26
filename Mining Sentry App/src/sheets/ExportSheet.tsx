@@ -1,23 +1,26 @@
 // EXPORT: the figures of a period (since reset, the last hour, today, the last 24 hours or the
-// whole volume log), its CSV files, the recording of the frames and the export folder. The
+// whole volume log), its report, workbook and CSV files, the recording of the frames and the export folder. The
 // label and the two figure lines come composed from the engine's `export_data`.
 
 import { useState, type ReactNode } from "react";
-import { backend } from "../backend";
 import type { ExportData } from "../backend/types";
 import { Button } from "../components/Button";
 import { Section } from "../components/Section";
-import { baseName } from "../lib/files";
 import { usePending } from "../lib/usePending";
 import { usePolled } from "../lib/usePolled";
 import { PERIODS } from "../panels/export/periods";
-import { ERROR_MS, openFolder, TOAST_MS } from "../shell/actions";
+import { openFolder } from "../shell/actions";
 import { Sheet } from "../shell/Sheet";
 import { useApp } from "../state/store";
+import { exportFiles, type ExportKind } from "./exportActions";
 import { RecordButton } from "./RecordButton";
 
-const CSV_HINT = "writes Summary, Minutes, Hours, Days and Settings as CSV files";
-const NOTE = "Reports and workbooks are not part of this version";
+const EXPORTS: { kind: ExportKind; title: string }[] = [
+  { kind: "report", title: "Report · PDF + PNG" },
+  { kind: "workbook", title: "Workbook · XLSX" },
+  { kind: "csv", title: "Export CSV" },
+];
+const CSV_HINT = "Export CSV writes Summary, Minutes, Hours, Days and Settings, each to a file of its own";
 
 /** A caption with its value, as the viewer's info panel. */
 function Fact({ caption, children }: { caption: string; children: ReactNode }) {
@@ -31,20 +34,12 @@ function Fact({ caption, children }: { caption: string; children: ReactNode }) {
 
 function ExportControls() {
   const period = useApp((s) => s.exportPeriod);
+  const lastExport = useApp((s) => s.lastExport);
+  const exportError = useApp((s) => s.exportError);
   /** Bumped after a recording command so the RECORDING line follows at once. */
   const [asked, setAsked] = useState(0);
   const data = usePolled<ExportData>("export_data", { period }, asked);
-  const [pending, run] = usePending<"csv" | "folder">();
-
-  async function csv() {
-    const { pushToast } = useApp.getState();
-    try {
-      const files = await backend().invoke<string[]>("export_csv", { period });
-      pushToast(files.map(baseName).join(", "), "ok", TOAST_MS);
-    } catch (err) {
-      pushToast(String(err), "bad", ERROR_MS);
-    }
-  }
+  const [pending, run] = usePending<ExportKind | "folder">();
 
   // The figures of an earlier period are not shown under the new one.
   const shown = data?.period === period ? data : null;
@@ -76,15 +71,27 @@ function ExportControls() {
 
       <Section title="Actions">
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="primary" disabled={pending.has("csv")} onClick={() => void run("csv", csv)}>
-            Export CSV
-          </Button>
-          <span className="mr-auto text-xs text-muted">{CSV_HINT}</span>
+          {EXPORTS.map(({ kind, title }) => (
+            <Button
+              key={kind}
+              variant={kind === "report" ? "primary" : "normal"}
+              disabled={pending.has(kind)}
+              onClick={() => void run(kind, () => exportFiles(kind, period))}
+            >
+              {title}
+            </Button>
+          ))}
           <RecordButton onAnswered={() => setAsked((n) => n + 1)} />
           <Button disabled={pending.has("folder")} onClick={() => void run("folder", () => openFolder("exports"))}>
             Open folder
           </Button>
         </div>
+        <p className="mt-2 text-xs text-muted">{CSV_HINT}</p>
+        {exportError !== null && (
+          <p role="alert" className="mt-1 break-words text-xs font-semibold text-bad">
+            {exportError}
+          </p>
+        )}
       </Section>
 
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1 rounded-md border border-line bg-raised p-2">
@@ -99,8 +106,12 @@ function ExportControls() {
         <Fact caption="FOLDER">
           <span className="num break-all text-xs text-ink">{data?.export_dir ?? "—"}</span>
         </Fact>
-        <Fact caption="NOTE">
-          <span className="text-xs text-muted">{NOTE}</span>
+        <Fact caption="LAST EXPORT">
+          <ul data-testid="export-last" className="num break-all text-xs text-ink">
+            {(lastExport ?? ["—"]).map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
         </Fact>
       </dl>
     </div>

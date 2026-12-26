@@ -1,32 +1,27 @@
-// The window's own title bar: brand and site, the link, Export, mode, run and warnings pills, the clock,
-// the theme button and the window buttons. Inside the app the bar drags the window; in a browser the buttons do nothing.
+// The window's own title bar: brand and site, the link, Export, mode, run, recording and warnings
+// pills, the date and time, the theme button and the window buttons. Inside the app the bar drags
+// the window; in a browser the buttons do nothing.
 
 import { useEffect, useState } from "react";
 import { Download, Moon, Pause, Play, Sun } from "lucide-react";
 import { Button } from "../components/Button";
 import { Pill } from "../components/Pill";
+import { clockDateText, withSeparators } from "../lib/format";
 import { usePending } from "../lib/usePending";
 import { sendSettings } from "../panels/sendSettings";
 import { useApp } from "../state/store";
 import { togglePause } from "./actions";
 import { WINDOW_BUTTON, WindowButtons } from "./WindowButtons";
 
-const two = (n: number) => String(n).padStart(2, "0");
-
-/** "HH:MM:SS" in local time. */
-function clockText(d: Date): string {
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-}
-
 function Clock() {
-  const [now, setNow] = useState(() => new Date());
+  const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
   return (
     <span data-tauri-drag-region className="num shrink-0 px-2 text-xs text-muted">
-      {clockText(now)}
+      {clockDateText(now)}
     </span>
   );
 }
@@ -73,12 +68,15 @@ export function TitleBar() {
       <span data-tauri-drag-region className="shrink-0 text-md font-bold tracking-wider text-ink">
         MINING SENTRY
       </span>
-      {head?.site_name && (
-        <span data-tauri-drag-region title={head.site_name} className="max-w-64 truncate text-sm text-muted">
-          {head.site_name}
-        </span>
-      )}
-      <div data-tauri-drag-region className="flex min-w-0 flex-1 items-center justify-end gap-2">
+      {/* The site takes what the pills leave: its name is cut before any of theirs. */}
+      <div data-tauri-drag-region className="min-w-0 flex-1">
+        {head?.site_name && (
+          <span data-tauri-drag-region title={head.site_name} className="block max-w-64 truncate text-sm text-muted">
+            {head.site_name}
+          </span>
+        )}
+      </div>
+      <div data-tauri-drag-region className="flex min-w-0 items-center justify-end gap-2">
         {head && (
           <Pill
             text={head.link_pill[0]}
@@ -103,6 +101,9 @@ export function TitleBar() {
               disabled={pending.has("pause")}
               onClick={() => void run("pause", togglePause)}
             />
+            {head.recording && (
+              <Pill text={`REC · ${withSeparators(String(head.recording_frames))} frames`} tone="bad" />
+            )}
             {warnings > 0 && (
               <Pill
                 text={`${warnings} ${warnings === 1 ? "warning" : "warnings"}`}

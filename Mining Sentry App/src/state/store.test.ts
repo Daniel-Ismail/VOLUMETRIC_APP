@@ -168,6 +168,26 @@ test("coverage and mesh are on at the first start and are kept when they change"
   localStorage.clear();
 });
 
+test("the outcome of an export goes with its sheet", () => {
+  const app = useApp.getState();
+  const outcome = { lastExport: ["a.csv"], exportError: "report failed: disk full" };
+  const none = { lastExport: null, exportError: null };
+  expect(app).toMatchObject(none);
+  app.openSheet("export");
+  useApp.setState(outcome);
+  // Asked for again while open: nothing closes.
+  app.openSheet("export");
+  expect(useApp.getState()).toMatchObject(outcome);
+  app.closeSheet();
+  expect(useApp.getState()).toMatchObject(none);
+
+  app.openSheet("export");
+  useApp.setState(outcome);
+  app.openSheet("connection");
+  expect(useApp.getState()).toMatchObject(none);
+  app.closeSheet();
+});
+
 test("one sheet and one dialog are open at a time", () => {
   const app = useApp.getState();
   app.openSheet("export");

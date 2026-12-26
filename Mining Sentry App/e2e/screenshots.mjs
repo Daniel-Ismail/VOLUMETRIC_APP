@@ -161,11 +161,32 @@ async function connectionSheet(at) {
   await closeSheet(at);
 }
 
+async function openExport({ page }) {
+  await button(page, "Export").click();
+  const sheet = page.getByRole("dialog", { name: "Export" });
+  await sheet.waitFor();
+  return sheet;
+}
+
+/** The Export sheet after a report, with the names of its files. */
 async function exportSheet(at) {
-  await at.page.keyboard.press("e");
-  await at.page.getByRole("dialog", { name: "Export" }).waitFor();
-  await shot(at, "export");
+  const sheet = await openExport(at);
+  await button(sheet, "Report · PDF + PNG").click();
+  await sheet.getByText(/^report_.*\.pdf$/).waitFor();
+  await shot(at, "sheet-export");
   await closeSheet(at);
+}
+
+/** The Live page while a recording runs: the title bar has its most pills. */
+async function recording(at) {
+  await open(at, "Live");
+  await button(await openExport(at), "Record").click();
+  await closeSheet(at);
+  await at.page.getByText(/^REC · /).waitFor();
+  await liveShot(at, "live-recording", TOAST_GONE_MS);
+  await button(await openExport(at), "Stop").click();
+  await closeSheet(at);
+  await at.page.getByText(/^REC · /).waitFor({ state: "detached" });
 }
 
 async function adjustSheet(at) {
@@ -326,6 +347,7 @@ try {
     await page.setViewportSize(SMALLEST);
     for (const title of titles) await plainPage(at, title);
     await adjustSheet(at);
+    await recording(at);
     await wander(at);
 
     await page.setViewportSize(SCALED);

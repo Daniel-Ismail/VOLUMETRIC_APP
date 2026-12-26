@@ -554,9 +554,10 @@ pub fn tare_tab_text(exists: bool, on: bool, test_progress: Option<f32>) -> Stri
     }
 }
 
-/// The line under the title in the header for `n` sensors.
-pub fn header_subtitle(n: usize) -> String {
+/// The line about the device: `n` sensors of `res`×`res` zones, how they measure, the board.
+pub fn header_subtitle(n: usize, res: usize) -> String {
     format!(
-        "{n} × VL53L8CX  ·  inverted ranging: height = belt height − distance  ·  TOF DEV BOARD v4.0"
+        "{n} × VL53L8CX {res}×{res}  ·  inverted ranging: height = belt height − distance  ·  \
+         TOF DEV BOARD v4.0"
     )
 }

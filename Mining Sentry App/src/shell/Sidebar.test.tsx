@@ -55,3 +55,13 @@ test("shows the recording and data lines", async () => {
   expect(screen.getByText("Recording · 1,284 frames")).toBeInTheDocument();
   expect(screen.getByText("Data 2.1 GB · 31 days")).toBeInTheDocument();
 });
+
+test("names the sensors as the snapshot does", () => {
+  const { container } = render(<Sidebar />);
+  // Without a snapshot only the recording line is there.
+  expect(container.querySelectorAll("p")).toHaveLength(1);
+  act(() => show([]));
+  const note = screen.getByTitle("3 × VL53L8CX 8×8");
+  expect(note).toHaveTextContent(/^3 × VL53L8CX 8×8$/);
+  expect(note.querySelector("svg")).toHaveClass("lucide-cpu");
+});
