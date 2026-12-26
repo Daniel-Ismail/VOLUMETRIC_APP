@@ -84,6 +84,25 @@ fn views<T>(v: &[Vec<T>]) -> Vec<&[T]> {
     v.iter().map(|x| &x[..]).collect()
 }
 
+/// The reference case called `name`.
+fn named_case<'a>(vectors: &'a Value, name: &str) -> &'a Value {
+    let cases = vectors["cases"].as_array().unwrap();
+    cases
+        .iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("no case {name:?}"))
+}
+
+/// The smallest and the largest finite value.
+fn finite_range(values: &[f32]) -> (f32, f32) {
+    values
+        .iter()
+        .filter(|v| v.is_finite())
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+            (lo.min(v), hi.max(v))
+        })
+}
+
 /// Repeatable pseudo-random zone heights in 0..800 mm (a linear congruential generator).
 fn random_heights(n: usize, zones: usize) -> Vec<Vec<f32>> {
     let mut state = 12345u32;
@@ -485,6 +504,101 @@ fn a_sensor_set_aside_leaves_no_coverage_of_its_own() {
 }
 
 #[test]
+fn display_surface_never_overshoots_a_box() {
+    let vectors = load("fusion");
+    let case = named_case(&vectors, "box on sensor 2");
+    let geo = case_geometry(case);
+    let heights = case_heights(case);
+    let zones = views(&heights);
+    let all_valid = vec![vec![true; geo.res * geo.res]; geo.n];
+    let box_mm = finite_range(&heights.concat()).1;
+    assert_eq!(box_mm, 200.0);
+
+    // In the whole row the neighbours, which see no box, pull its top down; on the ground
+    // of S2 alone the spline rises above it.
+    let alone = geo.excluding(&[true, false, true]);
+    let (_, crown) = finite_range(&alone.fuse(&zones));
+    assert!(crown > box_mm * 1.1, "no crown to remove: {crown}");
+    for geo in [&geo, &alone] {
+        let display = geo.fuse_display(&zones, &views(&all_valid));
+        let (lo, hi) = finite_range(&display);
+        assert!(lo >= -1e-3 && hi <= box_mm + 1e-3, "{lo}..{hi}");
+    }
+}
+
+#[test]
+fn display_equals_fuse_where_the_spline_stays_inside() {
+    let vectors = load("fusion");
+    let case = named_case(&vectors, "flat 100 mm layer");
+    let geo = case_geometry(case);
+    let heights = case_heights(case);
+    let zones = views(&heights);
+    let all_valid = vec![vec![true; geo.res * geo.res]; geo.n];
+    let fused = geo.fuse(&zones);
+    let display = geo.fuse_display(&zones, &views(&all_valid));
+    assert_eq!(display.len(), fused.len());
+    for (p, (d, f)) in display.iter().zip(&fused).enumerate() {
+        assert_eq!(d.is_nan(), f.is_nan(), "point {p}");
+        assert!(d.is_nan() || (d - f).abs() <= 1e-4, "point {p}: {d} != {f}");
+    }
+}
+
+#[test]
+fn display_stays_between_the_zones_around_each_point() {
+    // One sensor, so that the bounds come from its own zones alone.
+    let geo = Geometry::new(1, 8, 800.0, 300.0, 4);
+    assert_eq!((geo.nx, geo.ny), (33, 33));
+    let heights = random_heights(1, 64);
+    let mut valid = vec![vec![true; 64]];
+    valid[0][0] = false;
+    valid[0][27] = false;
+    let fused = geo.fuse_valid(&views(&heights), &views(&valid));
+    let display = geo.fuse_display(&views(&heights), &views(&valid));
+    // The zones around a mesh line: it has 4 steps a zone and starts half a zone before the
+    // first centre. None for a line through zone centres, where rounding picks the side.
+    let around = |i: i32| match i - 2 {
+        ..0 => Some((0, 0)),
+        29.. => Some((7, 7)),
+        k if k % 4 == 0 => None,
+        k => Some((k / 4, k / 4 + 1)),
+    };
+    let (mut clamped, mut kept) = (0, 0);
+    for p in 0..33 * 33 {
+        let (Some((r0, r1)), Some((c0, c1))) = (around(p / 33), around(p % 33)) else {
+            continue;
+        };
+        let near: Vec<f32> = [(r0, c0), (r0, c1), (r1, c0), (r1, c1)]
+            .iter()
+            .map(|&(r, c)| (r * 8 + c) as usize)
+            .filter(|&z| valid[0][z])
+            .map(|z| heights[0][z])
+            .collect();
+        let (got, plain) = (display[p as usize], fused[p as usize]);
+        if near.is_empty() {
+            assert_eq!(got, plain, "point {p}");
+            kept += 1;
+        } else {
+            let (lo, hi) = finite_range(&near);
+            assert_eq!(got, plain.clamp(lo, hi), "point {p}");
+            clamped += usize::from(got != plain);
+        }
+    }
+    assert!(clamped > 0 && kept > 0, "{clamped} clamped, {kept} kept");
+}
+
+#[test]
+fn invalid_zones_leave_the_fused_value() {
+    // Far enough apart for columns no sensor sees.
+    let geo = Geometry::new(3, 8, 800.0, 900.0, 4);
+    let heights = random_heights(3, 64);
+    let zones = views(&heights);
+    let none_valid = vec![vec![false; 64]; 3];
+    let fused = geo.fuse_valid(&zones, &views(&none_valid));
+    assert!(fused.iter().any(|h| h.is_nan()) && fused.iter().any(|h| h.is_finite()));
+    assert_identical(&geo.fuse_display(&zones, &views(&none_valid)), &fused);
+}
+
+#[test]
 fn volumes_and_shares_are_consistent() {
     let g = Geometry::new(3, 8, 800.0, 300.0, 4);
     let heights = random_heights(3, 64);
@@ -540,6 +654,10 @@ fn wrong_shapes_are_harmless() {
             g.weight_shares(&valid),
             g.weight_shares(&views(&vec![vec![true; 64]; 3]))
         );
+        assert_identical(
+            &g.fuse_display(&zones, &valid),
+            &g.fuse_display(&zones, &views(&vec![vec![true; 64]; 3])),
+        );
     }
     // Heights of another shape give no height.
     let nan =
@@ -547,6 +665,8 @@ fn wrong_shapes_are_harmless() {
     assert!(nan(g.sensor_surface(0, &[100.0; 16])));
     assert!(nan(g.sensor_surface(3, &heights[0])));
     assert!(nan(g.fuse(&zones[..2])));
+    let all_valid = vec![vec![true; 64]; 3];
+    assert!(nan(g.fuse_display(&zones[..2], &views(&all_valid))));
 }
 
 #[test]

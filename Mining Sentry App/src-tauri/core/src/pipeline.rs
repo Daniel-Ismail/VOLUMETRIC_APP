@@ -139,6 +139,9 @@ pub struct Pipeline {
     pub aside: Vec<bool>,
     /// The fused surface of the last render (`geo.ny` x `geo.nx`), empty before the first.
     pub surface: Vec<f32>,
+    /// The surface to draw, laid out as `surface` but kept within the heights of its zones
+    /// (see [`Geometry::fuse_display`]). No figure is computed from it.
+    pub display: Vec<f32>,
     /// Key figures of the last render.
     pub kpis: Kpis,
     /// Per sensor: its figures at the last render.
@@ -219,6 +222,7 @@ impl Pipeline {
             valid: vec![true; n * res * res],
             aside: vec![false; n],
             surface: Vec::new(),
+            display: Vec::new(),
             kpis,
             sensor_figures: vec![SensorFigures::default(); n],
             xsec_mm2: 0.0,
@@ -447,10 +451,11 @@ impl Pipeline {
         self.view_new && !self.paused
     }
 
-    /// Fuses the smoothed heights at `now`, without the sensors set aside: surface, key
-    /// figures, volumes per sensor combination, cross-section and flow, then the load
-    /// centre for the tracking and its offset for the running minute. The figures of each
-    /// sensor, and its own volume in the volume row, do not depend on it being set aside.
+    /// Fuses the smoothed heights at `now`, without the sensors set aside: surface, its
+    /// drawn form, key figures, volumes per sensor combination, cross-section and flow, then
+    /// the load centre for the tracking and its offset for the running minute. The figures
+    /// of each sensor, and its own volume in the volume row, do not depend on it being set
+    /// aside.
     pub fn render(&mut self, now: f64) {
         self.clock = now;
         self.view_new = false;
@@ -462,6 +467,7 @@ impl Pipeline {
         let valid: Vec<&[bool]> = self.valid.chunks(rr).collect();
         let geo = self.geo_active();
         let surface = geo.fuse_valid(&parts, &valid);
+        let display = geo.fuse_display(&parts, &valid);
         let sets: Vec<Vec<usize>> = self.combos.iter().map(|(_, c)| c.clone()).collect();
         // The first `n` combinations are the single sensors.
         let (singles, groups) = sets.split_at(self.n);
@@ -481,6 +487,7 @@ impl Pipeline {
         self.xsec_mm2 = self.kpis.xsec_mm2;
         self.flow_mm3s = self.xsec_mm2 * self.speed.used();
         self.surface = surface;
+        self.display = display;
         self.track.update(centre, now);
         self.integrator.note_offset(self.track.offset_mm());
     }

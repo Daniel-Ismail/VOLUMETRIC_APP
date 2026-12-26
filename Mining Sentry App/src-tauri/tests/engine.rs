@@ -324,6 +324,32 @@ fn frame(sensor: u8, res: u8, mm: f32) -> Frame {
 }
 
 #[test]
+fn the_snapshot_carries_the_display_surface() {
+    let dir = scratch("display");
+    let mut engine = bare_engine(&dir.0);
+    let (tx, rx) = crossbeam_channel::unbounded();
+    for sensor in 1..=3 {
+        let mut frame = frame(sensor, 8, 700.0);
+        for row in 2..6 {
+            frame.values[row * 8 + 2..row * 8 + 6].fill(500.0);
+        }
+        tx.send(ReaderMsg::Event(Event::Frame(frame), 100.0))
+            .unwrap();
+    }
+    engine.drain(&rx);
+    let wall = chrono::Local::now().naive_local();
+    engine.tick(100.0, wall);
+    let (_, arrays) = decode(&engine.encode(100.0, wall)).unwrap();
+    let bits = |v: &[f32]| -> Vec<u32> { v.iter().map(|h| h.to_bits()).collect() };
+    let sent = bits(&f32s(array(&arrays, "surface")));
+    let pipe = engine.pipeline();
+    assert!(sent == bits(&pipe.display), "not the display surface");
+    assert!(sent != bits(&pipe.surface), "nothing was clamped");
+    let profile = f32s(array(&arrays, "profile"));
+    assert_eq!(bits(&profile), bits(&pipe.kpis.profile));
+}
+
+#[test]
 fn a_silent_sensor_shows_no_data() {
     let dir = scratch("silent");
     let mut engine = bare_engine(&dir.0);

@@ -371,6 +371,58 @@ impl Geometry {
         self.fuse_with(heights, Some(valid))
     }
 
+    /// The height map to draw: [`fuse_valid`](Self::fuse_valid), each point kept between the
+    /// lowest and the highest of the valid zones around it, so that the interpolation does
+    /// not rise above the top of a box or dip below its foot. For drawing only; every figure
+    /// comes from the fused map itself.
+    ///
+    /// The zones around a point are, for each sensor that sees it, those whose centres
+    /// bracket it: two by two, fewer at the edge of the patch. Without a valid one the point
+    /// keeps its fused height. Arguments of another shape count as for `fuse_valid`.
+    pub fn fuse_display(&self, heights: &[&[f32]], valid: &[&[bool]]) -> Vec<f32> {
+        let mut out = self.fuse_valid(heights, valid);
+        if !self.fits(heights) {
+            return out;
+        }
+        let valid = Some(valid).filter(|v| self.fits(v));
+        for (p, h) in out.iter_mut().enumerate().filter(|(_, h)| h.is_finite()) {
+            let (x, y) = (self.xs_mm[p % self.nx], self.ys_mm[p / self.nx]);
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for s in self.patches_of(p).iter().map(|pt| pt.sensor) {
+                let (c0, c1, r0, r1) = self.zone_bounds(s, x, y);
+                for row in r0..=r1 {
+                    for col in c0..=c1 {
+                        let z = row * self.res + col;
+                        if valid.is_none_or(|v| v[s][z]) {
+                            lo = lo.min(heights[s][z]);
+                            hi = hi.max(heights[s][z]);
+                        }
+                    }
+                }
+            }
+            if lo <= hi {
+                // The fused map lies within 0..=h_mm, and so do its bounds.
+                let top = self.h_mm as f32;
+                *h = h.clamp(lo.clamp(0.0, top), hi.clamp(0.0, top));
+            }
+        }
+        out
+    }
+
+    /// The zones of sensor `s` whose centres bracket the point (`x`, `y`), mm: the first and
+    /// the last column, then the first and the last row.
+    fn zone_bounds(&self, s: usize, x: f64, y: f64) -> (usize, usize, usize, usize) {
+        let last = (self.res - 1) as f64;
+        let around = |from_edge: f64| {
+            let u = from_edge / self.zone - 0.5;
+            let index = |v: f64| v.clamp(0.0, last) as usize;
+            (index(u.floor()), index(u.ceil()))
+        };
+        let (c0, c1) = around(x - (self.sx[s] - self.half));
+        let (r0, r1) = around(y + self.half);
+        (c0, c1, r0, r1)
+    }
+
     fn fuse_with(&self, heights: &[&[f32]], valid: Option<&[&[bool]]>) -> Vec<f32> {
         let mut out = vec![f32::NAN; self.nx * self.ny];
         if !self.fits(heights) {

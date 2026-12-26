@@ -157,8 +157,9 @@ impl Engine {
         let geo = p.geo_active();
         let rr = p.res * p.res;
         let size = p.n * rr;
-        let surface = if p.surface.len() == geo.nx * geo.ny {
-            p.surface.clone()
+        // The picture shows the display surface; the figures come from the fused one.
+        let surface = if p.display.len() == geo.nx * geo.ny {
+            p.display.clone()
         } else {
             let row: Vec<f32> = geo
                 .col_covered

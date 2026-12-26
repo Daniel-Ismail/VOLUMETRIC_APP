@@ -617,6 +617,36 @@ fn invalid_zones_follow_the_readings() {
 }
 
 #[test]
+fn render_fills_the_display_surface() {
+    let mut p = pipeline();
+    assert!(p.display.is_empty() && p.surface.is_empty());
+    let mut box_on_s2 = flat(2, 8, 700.0);
+    for row in 2..6 {
+        box_on_s2.values[row * 8 + 2..row * 8 + 6].fill(500.0);
+    }
+    for k in 0..5 {
+        let frames = [flat(1, 8, 700.0), box_on_s2.clone(), flat(3, 8, 700.0)];
+        show(&mut p, frames, f64::from(k) * 0.1);
+    }
+    assert_eq!(p.display.len(), p.surface.len());
+    let belt = p.geo.h_mm as f32;
+    let mut moved = 0;
+    for (i, (d, s)) in p.display.iter().zip(&p.surface).enumerate() {
+        assert_eq!(d.is_finite(), s.is_finite(), "point {i}");
+        assert!(d.is_nan() || (0.0..=belt).contains(d), "point {i}: {d}");
+        moved += usize::from((d - s).abs() > 1.0);
+    }
+    assert!(moved > 0, "the display is the fused surface");
+
+    // A sensor set aside leaves the display as it leaves the surface.
+    assert!(p.set_aside(0, true));
+    assert!(p.display.iter().any(|h| h.is_nan()));
+    for (i, (d, s)) in p.display.iter().zip(&p.surface).enumerate() {
+        assert_eq!(d.is_nan(), s.is_nan(), "point {i}");
+    }
+}
+
+#[test]
 fn a_sensor_set_aside_keeps_its_own_figures() {
     let mut p = pipeline();
     let mut box_on_s3 = flat(3, 8, 700.0);
