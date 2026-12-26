@@ -291,6 +291,11 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       if (!(String(kind) in paths)) throw `unknown folder '${String(kind)}'`;
       return paths[String(kind)];
     },
+    open_page_window: ({ page }) => {
+      if (page !== "history" && page !== "alerts") throw `no window for the page '${String(page)}'`;
+      window.open(`?window=${page}`, `page-${page}`, "width=1100,height=760");
+      return null;
+    },
     app_info: (): AppInfo => ({
       version: "0.1.0",
       exe_dir: "C:\\MiningSentry",
@@ -303,6 +308,7 @@ export function mockCommands(ctx: CommandContext): Record<string, Command> {
       build: "0.1.0 mock",
       store_ok: true,
       data_bytes: 48_300_000,
+      baud: BAUD,
     }),
     log_line: ({ level }) => {
       if (level !== "info" && level !== "warn" && level !== "error") {

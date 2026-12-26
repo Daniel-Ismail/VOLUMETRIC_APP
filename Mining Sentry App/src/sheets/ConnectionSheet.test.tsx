@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { backend } from "../backend";
-import type { LinkState, PortEntry } from "../backend/types";
+import { mockBackend } from "../backend/mock";
+import type { AppInfo, LinkState, PortEntry } from "../backend/types";
 import { fixtureSnapshot } from "../panels/testing";
 import { useApp } from "../state/store";
 import { activePort } from "./ConnectionControls";
@@ -43,7 +44,7 @@ const click = (name: string) => act(async () => void fireEvent.click(screen.getB
 const toasts = () => useApp.getState().toasts.map((t) => [t.text, t.tone]);
 
 beforeEach(() => {
-  useApp.setState({ sheet: "connection", toasts: [], pickedPort: null });
+  useApp.setState({ sheet: "connection", toasts: [], pickedPort: null, appInfo: null });
   show();
 });
 
@@ -180,6 +181,17 @@ test("the folders open without a toast", async () => {
   await click("Open exports folder");
   expect(invoke).toHaveBeenLastCalledWith("open_folder", { kind: "exports" });
   expect(toasts()).toEqual([]);
+});
+
+test("the caption of the port list names the baud rate the app runs at", async () => {
+  fakeInvoke();
+  await open();
+  const mock = mockBackend();
+  const info = await mock.invoke<AppInfo>("app_info");
+  mock.dispose();
+  expect(info.baud).toBe(921600);
+  act(() => useApp.setState({ appInfo: { ...info, baud: 115200 } }));
+  expect(screen.getByRole("combobox", { name: "SERIAL PORT · USB-UART 115200 8N1" })).toBeInTheDocument();
 });
 
 test("the port in use is read from every form of the link", () => {

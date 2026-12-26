@@ -19,6 +19,7 @@ const INFO: AppInfo = {
   build: "0.1.0 release",
   store_ok: true,
   data_bytes: 2_100_000_000,
+  baud: 921600,
 };
 const FALLBACK = "Data beside the program could not be written; this folder is used instead.";
 const STORE_FAILED = "database could not be opened · nothing is stored";

@@ -265,3 +265,20 @@ test("the viewer's files are imported from a path only", async () => {
   await expect(b.invoke("import_viewer_settings", { path: "" })).rejects.toBe("no file given");
   await expect(b.invoke("import_viewer_history", { path: "" })).rejects.toBe("no file given");
 });
+
+test("a page window opens the page's own address", async () => {
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  try {
+    const b = mock();
+    await b.invoke("open_page_window", { page: "history" });
+    await b.invoke("open_page_window", { page: "alerts" });
+    expect(open.mock.calls).toEqual([
+      ["?window=history", "page-history", "width=1100,height=760"],
+      ["?window=alerts", "page-alerts", "width=1100,height=760"],
+    ]);
+    await expect(b.invoke("open_page_window", { page: "live" })).rejects.toBe("no window for the page 'live'");
+    expect(open).toHaveBeenCalledTimes(2);
+  } finally {
+    open.mockRestore();
+  }
+});

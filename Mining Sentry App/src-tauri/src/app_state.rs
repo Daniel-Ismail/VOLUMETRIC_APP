@@ -53,6 +53,8 @@ pub struct AppInfo {
     /// The size of what is kept in the data folder, without the browser profile; 0 when the
     /// folder cannot be read.
     pub data_bytes: u64,
+    /// Baud rate of a serial port.
+    pub baud: u32,
 }
 
 /// The state every command shares.
@@ -490,6 +492,7 @@ impl AppState {
             build: format!("{} {profile}", env!("CARGO_PKG_VERSION")),
             store_ok: self.store.is_enabled(),
             data_bytes: self.paths.data_bytes(),
+            baud: self.baud,
         }
     }
 

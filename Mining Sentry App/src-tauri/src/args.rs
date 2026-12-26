@@ -11,6 +11,8 @@ use mining_sentry_core::units::{SpeedArg, parse_speed_arg};
 
 /// Baud rate of the board's serial link.
 const BAUD: u32 = 921600;
+/// The name that stands for the simulated belt where a serial port is named.
+const DEMO_PORT: &str = "DEMO";
 /// Default number of sensors across the belt.
 const NUM_SENSORS: usize = 3;
 /// Default mesh samples per zone, and the bounds `--mesh` is clipped to.
@@ -59,6 +61,11 @@ fn check_speed(text: &str) -> Result<String, String> {
     parse_speed_arg(text).map(|_| text.to_string())
 }
 
+/// `port` is the simulated belt's name, not a serial port's.
+fn names_demo(port: &str) -> bool {
+    port.trim().eq_ignore_ascii_case(DEMO_PORT)
+}
+
 /// The arguments the app accepts.
 #[derive(Debug, Clone, PartialEq, Parser)]
 #[command(
@@ -70,7 +77,7 @@ fn check_speed(text: &str) -> Result<String, String> {
     about = "Live 3D conveyor-belt view of the ToF sensors"
 )]
 pub struct Args {
-    /// serial port, e.g. COM7 (default: auto)
+    /// serial port, e.g. COM7, or DEMO for the simulated belt (default: auto)
     #[arg(long)]
     pub port: Option<String>,
     #[arg(long, default_value_t = BAUD)]
@@ -98,6 +105,17 @@ pub struct Args {
 }
 
 impl Args {
+    /// The simulated belt is asked for: `--demo`, or `--port DEMO` in any letter case, as in
+    /// the viewer.
+    pub fn is_demo(&self) -> bool {
+        self.demo || self.port.as_deref().is_some_and(names_demo)
+    }
+
+    /// The serial port named by `--port`; None when none is given or it names the simulated belt.
+    pub fn port(&self) -> Option<&str> {
+        self.port.as_deref().filter(|port| !names_demo(port))
+    }
+
     /// Applies the arguments that override the settings file: `--height` and `--width` (checked
     /// against the settings' ranges when parsed) win over the saved values, `--speed` sets the speed mode, and a typed speed
     /// also sets the speed with the mode MANUAL (not checked against the largest speed, as in

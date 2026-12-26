@@ -10,6 +10,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::app_state::{AppInfo, AppState};
 use crate::engine::SettingsReply;
+use crate::page_windows::PageWindow;
 use crate::sources::PortEntry;
 
 /// The newest snapshot as raw bytes, or the 16-byte empty frame when it is still `since`.
@@ -224,6 +225,13 @@ pub fn open_folder(
         .open_path(path.clone(), None::<&str>)
         .map_err(|e| format!("could not open {path}: {e}"))?;
     Ok(path)
+}
+
+/// Opens `page` ("history" or "alerts") in a window of its own, or brings that window to the
+/// front.
+#[tauri::command(async)]
+pub fn open_page_window(app: AppHandle, page: String) -> Result<(), String> {
+    PageWindow::of(&page)?.open(&app)
 }
 
 #[tauri::command(async)]

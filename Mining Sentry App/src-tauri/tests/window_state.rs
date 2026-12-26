@@ -249,6 +249,27 @@ fn the_default_place_does_not_replace_the_record() {
 }
 
 #[test]
+fn a_start_maximised_at_the_default_place_does_not_replace_the_record() {
+    let dir = scratch("default-maximised");
+    let path = dir.0.join("window.json");
+    let away = normal(-1800, 40, 1500, 950);
+    save(&path, &away).unwrap();
+    let mut t = WindowTracker::new(path.clone(), Some(maximised(PLACE)));
+    let t0 = Instant::now();
+    // The app maximises the window: its new position is told before its state.
+    for seen in [FULL, maximised(FULL)] {
+        t.seen(seen);
+    }
+    assert!(!t.save_due(t0).unwrap());
+    t.save_now().unwrap();
+    assert_eq!(load(&path), Some(away));
+    // The user restores it.
+    t.seen(PLACE);
+    assert!(t.save_due(t0).unwrap());
+    assert_eq!(load(&path), Some(PLACE));
+}
+
+#[test]
 fn a_failed_write_is_tried_again_later() {
     let dir = scratch("failed");
     let folder = dir.0.join("data");

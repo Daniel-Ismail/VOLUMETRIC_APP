@@ -16,6 +16,7 @@ mod engine_source;
 mod engine_tare;
 pub mod exports;
 pub mod logging;
+pub mod page_windows;
 pub mod paths;
 pub mod settings_file;
 pub mod snapshot;
@@ -206,6 +207,7 @@ pub fn run(startup: Startup) {
             commands::data_export_csv,
             commands::save_snapshot_png,
             commands::open_folder,
+            commands::open_page_window,
             commands::app_info,
             commands::log_line,
         ])
@@ -226,15 +228,25 @@ pub fn run(startup: Startup) {
         // The window is built just before this, not with the app.
         RunEvent::Ready => tracker = place_window(app, &window_path, &log),
         RunEvent::WindowEvent {
+            label,
             event: WindowEvent::Moved(_) | WindowEvent::Resized(_),
             ..
-        } => {
+        } if label == MAIN_WINDOW => {
             if let Some(tracker) = &mut tracker
-                && let Some(now) = app.get_webview_window(MAIN_WINDOW).and_then(window_now)
+                && let Some(now) = app
+                    .get_webview_window(MAIN_WINDOW)
+                    .as_ref()
+                    .and_then(window_now)
             {
                 tracker.seen(now);
             }
         }
+        // The windows of the pages do not keep the app running without the main one.
+        RunEvent::WindowEvent {
+            label,
+            event: WindowEvent::Destroyed,
+            ..
+        } if label == MAIN_WINDOW => app.exit(0),
         // After the events of a turn of the event loop: a change of the window counts whole.
         RunEvent::MainEventsCleared => {
             if let Some(tracker) = &mut tracker {
@@ -267,8 +279,10 @@ pub fn run(startup: Startup) {
 }
 
 /// Puts the window where the record at `path` says when that fits a connected monitor, cut to
-/// the largest one when it is larger than all of them, else leaves it at its default size in the
-/// centre, and the record as it is until the window is moved or resized; the tracker that keeps the record from here on. None without a window.
+/// the largest one when it is larger than all of them. Else, as at the first start, maximises it
+/// from its default place in the centre, and leaves the record as it is until the window is
+/// moved, resized or restored. Returns the tracker that keeps the record from here on; None
+/// without a window.
 fn place_window(app: &AppHandle, path: &Path, log: &Logger) -> Option<WindowTracker> {
     let window = app.get_webview_window(MAIN_WINDOW)?;
     let monitors = window.available_monitors().unwrap_or_else(|e| {
@@ -289,11 +303,14 @@ fn place_window(app: &AppHandle, path: &Path, log: &Logger) -> Option<WindowTrac
         .map(|r| window_state::fitted(r, &monitors))
         .filter(|r| window_state::fits(r, &monitors))
     else {
-        let mut tracker = WindowTracker::new(path.to_path_buf(), None);
-        if let Some(now) = window_now(window) {
-            tracker.seen(now);
-        }
-        return Some(tracker);
+        let default_place = window_now(&window);
+        let maximised = window
+            .maximize()
+            .inspect_err(|e| log.warn(&format!("could not maximise the window: {e}")))
+            .is_ok();
+        // The default place counts as the record, so what the app did itself is not written.
+        let start = default_place.map(|place| WindowRecord { maximised, ..place });
+        return Some(WindowTracker::new(path.to_path_buf(), start));
     };
     // The position first: the size follows the scale of the monitor the window is on.
     let placed = window
@@ -310,7 +327,7 @@ fn place_window(app: &AppHandle, path: &Path, log: &Logger) -> Option<WindowTrac
 }
 
 /// The window's place now; None while it is minimised or cannot tell.
-fn window_now(window: WebviewWindow) -> Option<WindowRecord> {
+fn window_now(window: &WebviewWindow) -> Option<WindowRecord> {
     if window.is_minimized().ok()? {
         return None;
     }

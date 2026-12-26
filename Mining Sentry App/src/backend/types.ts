@@ -321,6 +321,8 @@ export interface AppInfo {
   store_ok: boolean;
   /** Size of the owner's data files under the data folder (bytes), without the browser profile. */
   data_bytes: number;
+  /** Baud rate of a serial port. */
+  baud: number;
 }
 
 /** A column of the data page, as the backend's catalogue lists it. */

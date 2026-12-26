@@ -15,7 +15,6 @@ import { ERROR_MS, openFolder } from "../shell/actions";
 import { useApp } from "../state/store";
 import { RecordButton } from "./RecordButton";
 
-const CAPTION = `SERIAL PORT · USB-UART ${BAUD} 8N1`;
 /** The file dialog's filter for the frames file of a recording. */
 const RECORDING_FILTER = "Frame recordings (*_frames.csv)";
 /** A port's description is cut to this many characters in the list, as the viewer's. */
@@ -66,6 +65,8 @@ export function ConnectionControls() {
   const linkTone = useApp((s) => s.snapshot?.link_pill[1] ?? "muted");
   const recording = useApp((s) => s.snapshot?.recording ?? false);
   const frames = useApp((s) => s.snapshot?.recording_frames ?? 0);
+  // The board's own rate until the app has told the one it runs at.
+  const baud = useApp((s) => s.appInfo?.baud ?? BAUD);
   const [ports, setPorts] = useState<PortEntry[] | null>(null);
   const [port, setPort] = useState<string | null>(null);
   const [pending, run] = usePending<Action>();
@@ -120,7 +121,7 @@ export function ConnectionControls() {
       <Section title="Source" className="gap-2!">
         <div className="flex items-end gap-2">
           <Select
-            label={CAPTION}
+            label={`SERIAL PORT · USB-UART ${baud} 8N1`}
             value={port ?? ""}
             options={portOptions(ports, active)}
             disabled={port === null}

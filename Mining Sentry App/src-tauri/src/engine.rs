@@ -239,11 +239,11 @@ impl EngineHandle {
     ) -> EngineHandle {
         let spec = if let Some(path) = &args.replay {
             SourceSpec::Replay(path.clone())
-        } else if args.demo {
+        } else if args.is_demo() {
             SourceSpec::Demo
         } else {
             SourceSpec::Default {
-                port: args.port.clone(),
+                port: args.port().map(str::to_string),
                 baud: args.baud,
             }
         };

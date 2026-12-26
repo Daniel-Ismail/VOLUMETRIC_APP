@@ -61,7 +61,7 @@ All are optional; `MiningSentry.exe --help` lists them.
 
 | Option | Meaning |
 | --- | --- |
-| `--port COM7` | serial port to open (default: picked automatically) |
+| `--port COM7` | serial port to open (default: picked automatically); `--port DEMO` is the same as `--demo` |
 | `--baud N` | baud rate (default 921600) |
 | `--demo` | start with the simulated belt, no hardware |
 | `--height MM` | sensor to belt distance in mm, 50 to 10000 (default: the saved value, else 800) |
